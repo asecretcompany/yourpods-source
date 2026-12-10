@@ -560,11 +560,13 @@ struct EpisodeDetailSheet: View {
                     Text(formattedDescription)
                         .font(.body)
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 } else {
                     // Lightweight fallback until .task completes
                     Text(description.strippingHTML())
                         .font(.body)
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
             } else {
                 Text("No description available.")
