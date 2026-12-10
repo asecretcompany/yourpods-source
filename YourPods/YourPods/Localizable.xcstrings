@@ -7642,6 +7642,41 @@
         }
       }
     },
+    "Auto-Play Downloaded Episodes Only" : {
+      "comment" : "Toggle in Settings -> Playback: when an episode finishes, continue only with queued episodes that are already downloaded, skipping ones that would stream. Undownloaded episodes stay in the queue.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur geladene Folgen automatisch abspielen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproducir automáticamente solo episodios descargados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture auto des épisodes téléchargés uniquement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riproduci automaticamente solo gli episodi scaricati"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen gedownloade afleveringen automatisch afspelen"
+          }
+        }
+      }
+    },
     "Auto-Sync Notes" : {
       "comment" : "Toggle label: push the user's episode notes to Nextcloud on every sync cycle. 'Notes' are the user's own written notes on episodes; Nextcloud is a product name.",
       "localizations" : {
