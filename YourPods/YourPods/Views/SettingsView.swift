@@ -303,6 +303,14 @@ struct SettingsView: View {
                                 set: { settings.skipOutroSeconds = $0 }
                             ), in: 0...999, step: 5)
                     
+                    Toggle("Auto-Play Downloaded Episodes Only", isOn: Binding(
+                        get: { settings.autoAdvanceDownloadedOnly },
+                        set: {
+                            settings.autoAdvanceDownloadedOnly = $0
+                            playerManager.audioManager.autoAdvanceDownloadedOnly = $0
+                        }
+                    ))
+
                     NavigationLink {
                         P3SettingsView()
                     } label: {

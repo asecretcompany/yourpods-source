@@ -244,6 +244,7 @@ struct YourPodsApp: App {
         
         // Apply headphone/remote command action settings at startup
         audio.nextTrackAction = settings.nextTrackAction
+        audio.autoAdvanceDownloadedOnly = settings.autoAdvanceDownloadedOnly
         audio.previousTrackAction = settings.previousTrackAction
         
         // Wire media intent donation so episodes appear in Control Center suggestions

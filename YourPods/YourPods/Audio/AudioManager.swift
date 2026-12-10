@@ -174,6 +174,9 @@ final class AudioManager {
     // Remote command actions (AirPods double/triple-tap, lock screen controls)
     var nextTrackAction: RemoteCommandAction = .nextEpisode
     var previousTrackAction: RemoteCommandAction = .skipBack
+
+    /// When true, auto-advance skips queue items that aren't downloaded; they stay queued.
+    var autoAdvanceDownloadedOnly = false
     
     /// When enabled, uses time-domain pitch algorithm for better quality
     /// and applies a minor speed boost during low-volume segments.
@@ -1084,7 +1087,13 @@ private let isRunningTests = NSClassFromString("XCTestCase") != nil
             return
         }
         
-        let next = queue.removeFirst()
+        guard let nextIndex = nextAutoAdvanceIndex() else {
+            logger.info("No downloaded episode in queue — stopping (downloaded-only auto-advance)")
+            isAdvancingQueue = false
+            stop()
+            return
+        }
+        let next = queue.remove(at: nextIndex)
         logger.info("Auto-advancing to: \(next.title)")
         
         Task {
@@ -1457,6 +1466,16 @@ private let isRunningTests = NSClassFromString("XCTestCase") != nil
         }
     }
     
+    /// Queue index auto-advance should play next: the head of the queue, or with
+    /// `autoAdvanceDownloadedOnly` the first item whose download exists on disk.
+    private func nextAutoAdvanceIndex() -> Int? {
+        guard autoAdvanceDownloadedOnly else { return queue.isEmpty ? nil : 0 }
+        return queue.firstIndex { item in
+            guard let url = item.localFileUrl ?? localFileResolver?(item.id) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
+        }
+    }
+
     // MARK: - Now Playing Info (Lock Screen / CarPlay)
 
     /// The playback rate to publish to Now Playing (CarPlay / lock screen).
@@ -2022,8 +2041,16 @@ private let isRunningTests = NSClassFromString("XCTestCase") != nil
             isAdvancingQueue = false
             return (completed, nil)
         }
-        
-        let next = queue.removeFirst()
+
+        guard let nextIndex = nextAutoAdvanceIndex() else {
+            currentItem = nil
+            currentPosition = 0
+            currentDuration = 0
+            isPlaying = false
+            isAdvancingQueue = false
+            return (completed, nil)
+        }
+        let next = queue.remove(at: nextIndex)
 
         if let outgoing = currentItem, outgoing.id != next.id {
             onItemWillChange?(outgoing)

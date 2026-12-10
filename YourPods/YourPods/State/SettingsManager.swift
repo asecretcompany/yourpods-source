@@ -94,6 +94,19 @@ final class SettingsManager {
         }
     }
     
+    /// Auto-advance only to queued episodes that are downloaded (skips streaming ones).
+    var autoAdvanceDownloadedOnly: Bool {
+        get {
+            access(keyPath: \.autoAdvanceDownloadedOnly)
+            return defaults.bool(forKey: "autoAdvanceDownloadedOnly")
+        }
+        set {
+            withMutation(keyPath: \.autoAdvanceDownloadedOnly) {
+                defaults.set(newValue, forKey: "autoAdvanceDownloadedOnly")
+            }
+        }
+    }
+
     var previousTrackAction: RemoteCommandAction {
         get {
             access(keyPath: \.previousTrackAction)
