@@ -4,9 +4,10 @@ import Foundation
 // MARK: - Queue & library verbs
 
 struct CheckForNewEpisodesIntent: AppIntent {
-    static var title: LocalizedStringResource = "Check for New Episodes"
-    static var description = IntentDescription("Refresh your podcasts and sync, then report how many new episodes arrived.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Check for New Episodes"
+    static let description = IntentDescription("Refresh your podcasts and sync, then report how many new episodes arrived.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Check for new episodes") }
 
     @MainActor
@@ -17,9 +18,10 @@ struct CheckForNewEpisodesIntent: AppIntent {
 }
 
 struct DownloadQueueIntent: AppIntent {
-    static var title: LocalizedStringResource = "Download My Queue"
-    static var description = IntentDescription("Download every episode currently in your queue.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Download My Queue"
+    static let description = IntentDescription("Download every episode currently in your queue.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Download all episodes in my queue") }
 
     @MainActor
@@ -30,9 +32,10 @@ struct DownloadQueueIntent: AppIntent {
 }
 
 struct DownloadLatestIntent: AppIntent {
-    static var title: LocalizedStringResource = "Download Latest Episode"
-    static var description = IntentDescription("Download the latest episode of a podcast from your library.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Download Latest Episode"
+    static let description = IntentDescription("Download the latest episode of a podcast from your library.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary {
         Summary("Download the latest episode of \(\.$podcast)")
     }
@@ -48,9 +51,10 @@ struct DownloadLatestIntent: AppIntent {
 }
 
 struct MarkPlayedAndPlayNextIntent: AudioPlaybackIntent {
-    static var title: LocalizedStringResource = "Mark Played and Play Next"
-    static var description = IntentDescription("Mark the current episode played and play the next one in your queue.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Mark Played and Play Next"
+    static let description = IntentDescription("Mark the current episode played and play the next one in your queue.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Mark the current episode played and play the next") }
 
     @MainActor
@@ -61,9 +65,10 @@ struct MarkPlayedAndPlayNextIntent: AudioPlaybackIntent {
 }
 
 struct ClearQueueIntent: AppIntent {
-    static var title: LocalizedStringResource = "Clear Queue"
-    static var description = IntentDescription("Remove every episode from your Up Next queue.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Clear Queue"
+    static let description = IntentDescription("Remove every episode from your Up Next queue.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Clear my queue") }
 
     @MainActor

@@ -20,8 +20,8 @@ final class LargeLibrarySyncPerformanceTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-large-lib"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         cleanupActionMapFile()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -31,13 +31,13 @@ final class LargeLibrarySyncPerformanceTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         cleanupActionMapFile()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -47,6 +47,7 @@ final class LargeLibrarySyncPerformanceTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
         ]

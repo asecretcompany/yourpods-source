@@ -1,0 +1,8 @@
+{
+  "fixture": "translations-delta-response.json",
+  "source": "yourpods-pro commit ceb312c09ba7ae025af6b2369c56a7786365bb39 docs/sync-contract/fixtures/translations-delta-response.json, vendored byte for byte (sha256 ba94c3cf7bff0e48652623ecdf288cba3702386226c3e8d58f8156a1efc84450, 2591 bytes, git blob e8bff046f889947184e7f8d7b387b10060323d0d)",
+  "server_main_commit_checked": "ceb312c09ba7ae025af6b2369c56a7786365bb39",
+  "server_commit_that_last_changed_the_fixture": "03da9c2510223c7dc13926b69465b739c52b7fb8",
+  "server_commit_that_added_the_fixture": "df43f8cf60d9e746071c08c4a8a63550ca6a0cab",
+  "used_by": "TranslationsFixtureWireTests.test_deltaResponse_decodes_aRecordAnEnclosureOnlyTranscriptAndAStampedTombstone_withNoCues and test_Scenario_theDeltaFixture_appliedToTheLibrary"
+}

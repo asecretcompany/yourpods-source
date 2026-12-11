@@ -14,8 +14,8 @@ final class ActionMapKeyingTests: XCTestCase {
     private var context: ModelContext!
     private var syncStore: SyncStore!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -23,12 +23,12 @@ final class ActionMapKeyingTests: XCTestCase {
         UserDefaults.standard.set("test-keying", forKey: "activeProfileId")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "activeProfileId")
         syncStore = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// Build a service with given podcasts available for index lookup.
@@ -120,5 +120,31 @@ final class ActionMapKeyingTests: XCTestCase {
         let key = svc.canonicalActionKey(for: action, index: index)
         XCTAssertEqual(key, "orphan-guid",
                        "Must fall back to GUID when episode is not in index")
+    }
+
+    // MARK: - A batch (audit 05.7)
+
+    /// A bulk mark resolves its keys with one batched fetch. The keys are the ones the single-action path gives, and each
+    /// action is filed untouched, with the stamp it carries (its observation time).
+    func test_enqueueOutboxActions_keysABatchLikeTheSingleActionPath_andKeepsEachStamp() {
+        defer { try? FileManager.default.removeItem(at: EpisodeActionSyncService.actionMapFileURL(forProfile: "test-keying")) }
+        let (podcast, _) = makePodcast(guid: "ep-123", audioUrl: "https://example.com/ep.mp3")
+        let svc = makeService(podcasts: [podcast])
+        func action(episode: String, guid: String?, at timestamp: Int) -> EpisodeAction {
+            EpisodeAction(podcast: "https://example.com/feed", episode: episode, guid: guid, action: "play",
+                          timestamp: timestamp, position: 3600, started: 0, total: 3600, device: "test-device")
+        }
+        let batch = [
+            action(episode: "https://example.com/ep.mp3", guid: "ep-123", at: 1_700_000_001),
+            action(episode: "https://x/unknown.mp3", guid: nil, at: 1_700_000_002),
+            action(episode: "https://x/orphan.mp3", guid: "orphan-guid", at: 1_700_000_003),
+        ]
+
+        let keys = svc.enqueueOutboxActions(batch)
+
+        XCTAssertEqual(keys, ["ep-123", "https://x/unknown.mp3", "orphan-guid"])
+        XCTAssertEqual(keys, batch.map { svc.canonicalActionKey(for: $0) }, "the same keys the single-action path gives")
+        XCTAssertEqual(keys.map { svc.actionMap[$0]?.timestamp }, [1_700_000_001, 1_700_000_002, 1_700_000_003],
+                       "each action keeps its own stamp")
     }
 }

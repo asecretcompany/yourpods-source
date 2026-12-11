@@ -1,0 +1,8 @@
+{
+  "fixture": "list-queue-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-queue-response.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 6288ec64982ef7ffbb3a8a1bc9c121e4e75ac9260c1abe3a495b5f404f257332, 209 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "4a8eff93b8fdda632043174a5cd309d0a2fb8cbb",
+  "server_commit_that_added_the_fixture": "4a8eff93b8fdda632043174a5cd309d0a2fb8cbb",
+  "used_by": "none: iOS fills Up Next with `POST /queue/sync`, never `POST /lists/{id}/queue`"
+}

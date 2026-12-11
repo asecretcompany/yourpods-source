@@ -1,0 +1,8 @@
+{
+  "fixture": "sync-conflicts-resolve-all-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/sync-conflicts-resolve-all-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 000960d09e06bbf1ca7fceaad44aa03deaf4f3d9a3d5e4f6804acec00b748af0, 1152 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_syncConflictsResolveAllRequest_matchesCanonicalExactly: the real resolveAllConflicts(strategy:) body equals canonical"
+}

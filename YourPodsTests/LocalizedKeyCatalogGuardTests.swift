@@ -26,6 +26,7 @@ final class LocalizedKeyCatalogGuardTests: XCTestCase {
 
     /// Source root → the catalog that root's target compiles.
     private static let targets: [(root: String, catalog: String)] = [
+        ("YourPodsMenuBarKit",   "YourPodsMenuBarKit/Localizable.xcstrings"),
         ("YourPodsWidgets",      "YourPodsWidgets/Localizable.xcstrings"),
         ("YourPodsWatch",        "YourPodsWatch/Localizable.xcstrings"),
         ("YourPodsComplication", "YourPodsComplication/Localizable.xcstrings"),
@@ -54,7 +55,7 @@ final class LocalizedKeyCatalogGuardTests: XCTestCase {
     /// dead at an interpolation rather than backtracking to some later quote,
     /// so an interpolated key yields no literal at all.
     private static let literalKey = try! NSRegularExpression(
-        pattern: #"String\(\s*localized:\s*"([^"\\]*)""#)
+        pattern: #"(?:String\(\s*localized:\s*|KitLocalization\.(?:text|format)\(\s*)"([^"\\]*)""#)
 
     /// A key built at runtime: `String(localized: "More Info for \(name)")`.
     private static let interpolatedKey = try! NSRegularExpression(
@@ -104,6 +105,12 @@ final class LocalizedKeyCatalogGuardTests: XCTestCase {
                 try body(relative, contents)
             }
         }
+    }
+
+    func test_kitLiteralLookupIsScannedAndAttributedToKitCatalog() {
+        let uses = keyUses(in: #"KitLocalization.text("Missing kit key")"#, path: "YourPodsMenuBarKit/Fixture.swift")
+        XCTAssertEqual(uses.map(\.key), ["Missing kit key"])
+        XCTAssertEqual(catalogFor("YourPodsMenuBarKit/Fixture.swift"), "YourPodsMenuBarKit/Localizable.xcstrings")
     }
 
     // MARK: - The invariant

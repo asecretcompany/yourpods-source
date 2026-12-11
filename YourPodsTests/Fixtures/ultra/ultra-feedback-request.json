@@ -1,0 +1,24 @@
+{
+  "endpoint": "POST /api/yourpods/ultra/feedback",
+  "contract": "SYNC_CONTRACT.md §10.12",
+  "note": "One listener's whole vote on one section of an episode's Ultra results. camelCase only: unlike the other ultra request bodies there is no snake_case form, and a snake_case key is simply not read (client_updated_at alone is 400 feedback_invalid). The episode is addressed by guid, or by enclosureUrl when the client has no guid (canonicalAudio). generation is the generation of the results the listener was shown (§10.3), a positive integer written as an integer. target.kind is summary, topics, moments, chapters or transcript. rating is up or down. comment is optional and is trimmed; the client caps it at 280 code points and the server accepts 320. An absent comment clears a reason stored earlier. locale (the app's UI language) and shownLanguage (sent only when the section was shown translated) are optional, each up to 35 bytes. clientUpdatedAt is when the listener tapped (§1.7), never the send time. A DELETE has no body: its keys ride the query string (§10.12).",
+  "canonical": {
+    "feedUrl": "https://feeds.example.com/show.xml",
+    "guid": "ep-412",
+    "generation": 1,
+    "target": { "kind": "moments" },
+    "rating": "down",
+    "comment": "The quote was cut off in the middle of a sentence.",
+    "locale": "de-DE",
+    "shownLanguage": "de",
+    "clientUpdatedAt": "2026-11-05T18:20:00Z"
+  },
+  "canonicalAudio": {
+    "feedUrl": "https://feeds.example.com/show.xml",
+    "enclosureUrl": "https://cdn.example.com/412.mp3",
+    "generation": 1,
+    "target": { "kind": "summary" },
+    "rating": "up",
+    "clientUpdatedAt": "2026-11-05T18:20:00Z"
+  }
+}

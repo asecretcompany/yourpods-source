@@ -1,4 +1,4 @@
-/// Row-4 playback conflict resolution, per the sync contract (iOS side).
+/// Playback conflict resolution (a version mismatch on a playback push), per the sync contract (iOS side).
 ///
 /// The sync contract replaces the older server-side merge (`GREATEST` on position,
 /// event-time branches, the `now_playing` write gate) with per-episode CAS: the client
@@ -25,9 +25,12 @@ final class PlaybackReconcilerTests: XCTestCase {
     private func local(
         _ position: Double,
         completed: Bool = false,
-        nowPlaying: Bool = false
+        nowPlaying: Bool = false,
+        stamped: Bool = true,
+        durationSec: Double? = nil
     ) -> PlaybackSnapshot {
-        PlaybackSnapshot(positionSec: position, completed: completed, nowPlaying: nowPlaying)
+        PlaybackSnapshot(
+            positionSec: position, completed: completed, nowPlaying: nowPlaying, stamped: stamped, durationSec: durationSec)
     }
 
     private func server(
@@ -73,7 +76,9 @@ final class PlaybackReconcilerTests: XCTestCase {
         )
     }
 
-    /// EDGE: exactly 5s apart is inside the tolerance; 5.01s is not.
+    /// EDGE: exactly 5s apart is inside the tolerance; 5.01s is not. The second half runs under Device Wins, where (d)
+    /// keeps the device's smaller position: under `.ask` a gap short of 10 s is not asked about either, and takes the
+    /// larger as (a) does (see `test_ladderD_underAsk_asksOnlyAboutADivergenceTheServerFiles`).
     func test_ladderA_boundary() {
         XCTAssertEqual(
             PlaybackReconciler.resolve(
@@ -84,10 +89,10 @@ final class PlaybackReconcilerTests: XCTestCase {
         )
         XCTAssertEqual(
             PlaybackReconciler.resolve(
-                local: local(100), baseline: baseline(), server: server(105.01), strategy: .ask
+                local: local(100), baseline: baseline(), server: server(105.01), strategy: .deviceWins
             ),
-            .prompt(localPosition: 100, serverPosition: 105.01),
-            "beyond the tolerance with neither side playing is a genuine (d)"
+            .rePushLocal(position: 100, completed: false, baseVersion: 12),
+            "beyond the tolerance with neither side playing falls through to (d), where the strategy decides"
         )
     }
 
@@ -100,12 +105,14 @@ final class PlaybackReconcilerTests: XCTestCase {
             ),
             .rePushLocal(position: 100, completed: false, baseVersion: 12)
         )
+        // A stop takes the playing side's position and re-asserts its own flag: the row still says
+        // now-playing, so taking it wholesale would not be an agreement.
         XCTAssertEqual(
             PlaybackReconciler.resolve(
                 local: local(100), baseline: baseline(),
                 server: server(900, nowPlaying: true), strategy: .ask
             ),
-            .adoptServer(position: 900, completed: false, version: 12)
+            .rePushLocal(position: 900, completed: false, baseVersion: 12)
         )
     }
 
@@ -157,6 +164,41 @@ final class PlaybackReconcilerTests: XCTestCase {
         }
     }
 
+    /// (d) under `.ask` asks only about a divergence the server files a `sync_conflicts` row for (the server's
+    /// `db.PositionsConflict`): at least 10 s apart (`conflictGapSeconds`), and not both past 95% of a duration
+    /// over 60 s. That row is what lets the sheet resolve the prompt by naming a side. Short of
+    /// it, `.ask` takes the larger, as (a) does. The duration is the one the push sent, as on the server, and without one
+    /// there is no "finished". The other strategies never prompt, so the bar leaves them alone.
+    func test_ladderD_underAsk_asksOnlyAboutADivergenceTheServerFiles() {
+        let rows: [(name: String, local: PlaybackSnapshot, server: Double, strategy: SyncStrategy, expected: PlaybackResolution)] = [
+            ("7 s apart, the server ahead", local(100), 107, .ask,
+             .adoptServer(position: 107, completed: false, version: 12)),
+            ("9.99 s apart, the device ahead", local(109.99), 100, .ask,
+             .rePushLocal(position: 109.99, completed: false, baseVersion: 12)),
+            ("exactly 10 s apart", local(100), 110, .ask,
+             .prompt(localPosition: 100, serverPosition: 110)),
+            ("both past 95% of the hour", local(3500, durationSec: 3600), 3550, .ask,
+             .adoptServer(position: 3550, completed: false, version: 12)),
+            ("one side short of 95%", local(3000, durationSec: 3600), 3550, .ask,
+             .prompt(localPosition: 3000, serverPosition: 3550)),
+            ("both near the end of a duration the push did not send", local(3500), 3550, .ask,
+             .prompt(localPosition: 3500, serverPosition: 3550)),
+            ("both near the end of a zero duration", local(3500, durationSec: 0), 3550, .ask,
+             .prompt(localPosition: 3500, serverPosition: 3550)),
+            ("7 s apart under Device Wins", local(100), 107, .deviceWins,
+             .rePushLocal(position: 100, completed: false, baseVersion: 12)),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackReconciler.resolve(
+                    local: row.local, baseline: baseline(), server: server(row.server), strategy: row.strategy
+                ),
+                row.expected,
+                row.name
+            )
+        }
+    }
+
     // MARK: - `completed` resolves first, and independently of position
 
     /// The sync contract's worked example: the device is playing at 12:04, the user
@@ -194,12 +236,13 @@ final class PlaybackReconcilerTests: XCTestCase {
     }
 
     /// Both sides agree on `completed` → the rule is inert and must not perturb the
-    /// ladder, including when both are already `true`.
+    /// ladder, including when both are already `true`. The server side is not playing (a stop against a playing row
+    /// re-asserts its flag), so the ladder's server win is decided by the strategy.
     func test_completed_agreeing_leavesTheLadderAlone() {
         XCTAssertEqual(
             PlaybackReconciler.resolve(
                 local: local(100, completed: true), baseline: baseline(completed: true),
-                server: server(900, completed: true, nowPlaying: true), strategy: .ask
+                server: server(900, completed: true, nowPlaying: false), strategy: .serverWins
             ),
             .adoptServer(position: 900, completed: true, version: 12)
         )
@@ -266,5 +309,77 @@ final class PlaybackReconcilerTests: XCTestCase {
             ),
             .rePushLocal(position: 2400, completed: false, baseVersion: 12)
         )
+    }
+
+    // MARK: - An absent local position is the server's
+
+    /// A push without `positionSec` asserts nothing about the playhead: the device could not
+    /// say when it observed one. Whatever the ladder step or the strategy, the position it
+    /// resolves to is the server's. Only `completed` can still be the device's to win.
+    func test_absentLocalPosition_resolvesToTheServersPosition() {
+        let unclaimed = PlaybackSnapshot(positionSec: nil, completed: false, nowPlaying: false)
+        let unclaimedButFinished = PlaybackSnapshot(positionSec: nil, completed: true, nowPlaying: false)
+        let rows: [(name: String, local: PlaybackSnapshot, server: ServerPlaybackConflict,
+                    baseline: PlaybackBaseline?, strategy: SyncStrategy, expected: PlaybackResolution)] = [
+            ("neither playing, Ask", unclaimed, server(900), baseline(), .ask,
+             .adoptServer(position: 900, completed: false, version: 12)),
+            ("neither playing, Device Wins", unclaimed, server(900), baseline(), .deviceWins,
+             .adoptServer(position: 900, completed: false, version: 12)),
+            // The server's position, and the stop's own flag re-asserted against a row that still plays.
+            ("server playing", unclaimed, server(900, nowPlaying: true), baseline(), .deviceWins,
+             .rePushLocal(position: 900, completed: false, baseVersion: 12)),
+            ("no baseline", unclaimed, server(900), nil, .ask,
+             .adoptServer(position: 900, completed: false, version: 12)),
+            ("the device's finish still wins", unclaimedButFinished, server(900), baseline(), .ask,
+             .rePushLocal(position: 900, completed: true, baseVersion: 12)),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackReconciler.resolve(local: row.local, baseline: row.baseline, server: row.server, strategy: row.strategy),
+                row.expected,
+                row.name
+            )
+        }
+    }
+
+    // MARK: - A stop is a write about the flag
+
+    /// A stop (`nowPlaying: false`) answered by a row that still shows the episode as
+    /// now-playing is never an agreement, whatever position and `completed` say. An adopt would leave the row playing
+    /// for every device, and `applyPlaybackAdopt` drops it anyway (nothing is loaded after a stop, another episode is
+    /// after a switch-away), so nothing would record the stop. The position still follows the ladder and the
+    /// strategy; the stop re-asserts only its flag, with the conflict's version.
+    ///
+    /// An unstamped stop (no `clientUpdatedAt`) never re-asserts: the versioned arm would land its NULL stamp verbatim.
+    /// It settles as before. Those two rows and the not-now-playing control are green by design.
+    func test_stop_againstAServerStillShowingNowPlaying_isNeverAnAgreement() {
+        let flagsOnlyStop = PlaybackSnapshot(positionSec: nil, completed: false, nowPlaying: false)
+        let unstampedFlagsOnlyStop = PlaybackSnapshot(positionSec: nil, completed: false, nowPlaying: false, stamped: false)
+        let rows: [(name: String, local: PlaybackSnapshot, baseline: PlaybackBaseline?, server: ServerPlaybackConflict,
+                    strategy: SyncStrategy, expected: PlaybackResolution)] = [
+            ("ladder (b), positioned stop", local(100), baseline(), server(900, nowPlaying: true), .ask,
+             .rePushLocal(position: 900, completed: false, baseVersion: 12)),
+            ("ladder (a), within tolerance", local(898), baseline(), server(900, nowPlaying: true), .ask,
+             .rePushLocal(position: 900, completed: false, baseVersion: 12)),
+            ("flags-only stop", flagsOnlyStop, baseline(), server(900, nowPlaying: true), .deviceWins,
+             .rePushLocal(position: 900, completed: false, baseVersion: 12)),
+            ("no baseline, step (0)", local(100), nil, server(2167.4, nowPlaying: true), .ask,
+             .rePushLocal(position: 2167.4, completed: false, baseVersion: 12)),
+            ("control: a server not now-playing is still an agreement", local(898), baseline(), server(900), .ask,
+             .adoptServer(position: 900, completed: false, version: 12)),
+            ("unstamped positioned stop settles as before", local(100, stamped: false), baseline(),
+             server(900, nowPlaying: true), .ask,
+             .adoptServer(position: 900, completed: false, version: 12)),
+            ("unstamped flags-only stop settles as before", unstampedFlagsOnlyStop, baseline(),
+             server(900, nowPlaying: true), .deviceWins,
+             .adoptServer(position: 900, completed: false, version: 12)),
+        ]
+        for row in rows {
+            XCTAssertEqual(
+                PlaybackReconciler.resolve(local: row.local, baseline: row.baseline, server: row.server, strategy: row.strategy),
+                row.expected,
+                row.name
+            )
+        }
     }
 }

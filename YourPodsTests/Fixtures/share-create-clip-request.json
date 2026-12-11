@@ -1,0 +1,29 @@
+{
+  "endpoint": "POST /api/yourpods/share/create",
+  "contract": "SYNC_CONTRACT.md §5, §10.9",
+  "note": "A share link for a clip: a moment (ultra-moment:<uuid>) in canonical, or a topic (ultra-topic:<uuid>) in canonicalTopic; kind stays episode. It is sent with the Firebase Bearer token and WITHOUT the X-Firebase-AppCheck header: a request that carries the header has no user, so the server cannot know whose unlock it is and answers clip_not_found every time, with a valid Bearer attached. The account must have the Ultra flag on and have unlocked the moment's episode, except a clip of a ready episode of a showcase podcast (§10.10), which any Pro account can add and share. podcastUrl and episodeUrl or episodeGuid must still be present and non-empty (the body checks run first), and they are checked by the private-feed rule (ultra.IsPrivateFeed; private-feed-cases.json states it): a podcastUrl or episodeUrl that looks like a private or paid feed is refused with privateFeed (400 private_feed) before the per-IP daily cap, ahead of clip_not_found. Apart from that check they and startSec are ignored: the link's feed, audio address, guid, start, end and title (and, for a topic, its parts, with startSec and endSec the outer bounds) are copied from the server's own episode and moment or topic. Those stored addresses are checked by the same rule just before the link is stored, so a moment or topic whose own feed or audio address looks private is refused with privateFeed too, after the daily cap. Nothing is stored on either refusal. startSec is whole seconds; since 2026.10.391 a fraction decodes and is ignored here like any startSec (before that build it was a 400). clip_not_found is one 400 for every reason the clip cannot be shared: a malformed id, a kind other than episode, an account whose Ultra flag is off (except a showcase podcast's clip, as above), a moment or topic of an episode the account has not unlocked, one that no longer exists, a request that carried the App Check header; it is spelled with an underscore here, while POST /queue/add says 'clip not found' with a space. This endpoint decodes with encoding/json alone, so it reads only these camelCase keys: the file has no legacySnake and is not in the casing guard. The shareId in created is a placeholder: the server mints ten characters of a-z, A-Z and 0-9 today, which is not a contract promise (treat it as opaque), and shareUrl is https://share.yourpods.app/s/ followed by it. The episode and ids are those of queue-sync-clips-request.json.",
+  "canonical": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "startSec": 300,
+    "clipId": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57"
+  },
+  "canonicalTopic": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "startSec": 100,
+    "clipId": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31"
+  },
+  "responses": {
+    "created": {
+      "status": 200,
+      "body": { "shareId": "qZ7mK3vR9t", "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t", "enhanced": false }
+    },
+    "clipNotFound": { "status": 400, "body": { "error": "clip_not_found" } },
+    "privateFeed": { "status": 400, "body": { "error": "private_feed" } }
+  }
+}

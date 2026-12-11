@@ -3,6 +3,17 @@ import XCTest
 
 /// Tests for the sync-conflict API DTOs and encoding contracts.
 /// These test the wire-format round-trip without hitting a server.
+///
+/// **History note.** This file was once deleted because its decode fixtures were
+/// written against a `GET /sync-conflicts` shape the server has never emitted — an
+/// invented `id`, a `devicePosition` the handler spells `localPosition`, a `createdAt`
+/// it spells `updatedAt`, and `Int` positions for `float64` fields — so they passed forever
+/// while the production decode threw `keyNotFound` on every non-empty response.
+/// It was restored because other work still modified it, with the fixtures repaired
+/// to the shapes the handler actually sends. The end-to-end decodes driven through
+/// the real client live in `ProSyncConflictsWireFormatTests`; these are the DTO-level
+/// round-trips, kept for the response fields added since (`updated`, and its absence
+/// on older server deployments).
 final class YourPodsProClientConflictTests: XCTestCase {
 
     // MARK: - DTO Decoding
@@ -13,16 +24,20 @@ final class YourPodsProClientConflictTests: XCTestCase {
     /// `{oldUrl, newUrl}`. Asserting the storage format rather than the wire format is
     /// how a response the app could not decode went unnoticed.
     func test_syncConflictsResponse_decodesPositionAndUrlRewriteConflicts() throws {
+        // The handler's real shapes: no `id`, `localPosition`/`updatedAt`, float64
+        // positions, and a `urlRewrites` array that is a DIFFERENT shape
+        // (`oldUrl`/`newUrl`/`occurrenceCount`/`updatedAt`), not a conflict variant.
         let json = """
         {
             "conflicts": [
-                {"episodeUrl": "https://e.test/ep1.mp3", "podcastUrl": "https://f.test/feed.xml",
-                 "localPosition": 120, "serverPosition": 300, "duration": 3600,
+                {"episodeUrl": "https://e.test/ep1.mp3", "episodeGuid": "guid-ep-1",
+                 "podcastUrl": "https://f.test/feed.xml",
+                 "localPosition": 120.5, "serverPosition": 300.25, "duration": 3600.75,
                  "deviceId": "yourpods-iPhone-a1b2c3d4",
                  "occurrenceCount": 1, "updatedAt": "2026-06-12T10:00:00Z"}
             ],
             "urlRewrites": [
-                {"oldUrl": "https://old.cdn/ep.mp3", "newUrl": "https://new.cdn/ep.mp3",
+                {"oldUrl": "https://old.cdn/feed.xml", "newUrl": "https://new.cdn/feed.xml",
                  "occurrenceCount": 1, "updatedAt": "2026-06-12T10:00:00Z"}
             ],
             "total": 2
@@ -34,12 +49,12 @@ final class YourPodsProClientConflictTests: XCTestCase {
         XCTAssertEqual(response.urlRewrites.count, 1)
         XCTAssertEqual(response.total, 2)
         XCTAssertEqual(response.conflicts[0].episodeUrl, "https://e.test/ep1.mp3")
-        XCTAssertEqual(response.conflicts[0].localPosition, 120)
-        XCTAssertEqual(response.conflicts[0].serverPosition, 300)
-        XCTAssertEqual(response.conflicts[0].duration, 3600)
+        XCTAssertEqual(response.conflicts[0].localPosition, 120.5)
+        XCTAssertEqual(response.conflicts[0].serverPosition, 300.25)
+        XCTAssertEqual(response.conflicts[0].duration, 3600.75)
         XCTAssertEqual(response.conflicts[0].deviceId, "yourpods-iPhone-a1b2c3d4")
-        XCTAssertEqual(response.urlRewrites[0].oldUrl, "https://old.cdn/ep.mp3")
-        XCTAssertEqual(response.urlRewrites[0].newUrl, "https://new.cdn/ep.mp3")
+        XCTAssertEqual(response.urlRewrites[0].oldUrl, "https://old.cdn/feed.xml")
+        XCTAssertEqual(response.urlRewrites[0].newUrl, "https://new.cdn/feed.xml")
     }
 
     func test_syncConflictsResponse_decodesEmptyLists() throws {
@@ -61,11 +76,14 @@ final class YourPodsProClientConflictTests: XCTestCase {
     /// end-to-end shape is pinned through the production client in
     /// `SyncConflictFetchWireTests`; this stays as the narrow optionality check.
     func test_serverConflict_decodesWithOptionalFieldsMissing() throws {
+        // `episodeUrl` is the only non-optional field — everything else is `omitempty`
+        // on the handler, so a conflict carrying nothing but the URL must still decode.
         let json = """
         {"episodeUrl": "https://e.test/ep.mp3"}
         """.data(using: .utf8)!
         let conflict = try JSONDecoder().decode(ProServerConflict.self, from: json)
         XCTAssertEqual(conflict.episodeUrl, "https://e.test/ep.mp3")
+        XCTAssertNil(conflict.episodeGuid)
         XCTAssertNil(conflict.podcastUrl)
         XCTAssertNil(conflict.localPosition)
         XCTAssertNil(conflict.serverPosition)
@@ -73,21 +91,27 @@ final class YourPodsProClientConflictTests: XCTestCase {
         XCTAssertNil(conflict.deviceId)
         XCTAssertNil(conflict.occurrenceCount)
         XCTAssertNil(conflict.updatedAt)
+        XCTAssertNil(conflict.episodeTitle)
+        XCTAssertNil(conflict.podcastTitle)
+        XCTAssertNil(conflict.artUrl)
     }
 
     // MARK: - Request Encoding
 
-    // NOTE: the resolve-conflict request is asserted in `ConflictResolutionWireTests`,
-    // which drives the real client. A test here would build its own `JSONEncoder` and so
-    // would assert `episodeUrl` while the client's encoder carries `.convertToSnakeCase`
-    // and sends `episode_url` — a green test for bytes we never put on the wire.
-
+    // NOTE: the resolve-conflict request is asserted in `ConflictResolutionWireTests`
+    // and `ProConflictWireFormatTests`, both of which drive the real client. A test
+    // here would build its own `JSONEncoder` and so could never see a client-encoder
+    // bug — which is exactly how the endpoint's snake_case body stayed green for its
+    // entire broken life.
 
     func test_resolveAllConflictsRequest_encodesCorrectly() throws {
-        let request = ProResolveAllConflictsRequest(resolution: "local")
+        // The property is `strategy`, not `resolution`: `strategy` is the field the
+        // handler decodes, and `resolution` was never a field it has had.
+        let request = ProResolveAllConflictsRequest(strategy: "local")
         let data = try JSONEncoder().encode(request)
         let dict = try JSONSerialization.jsonObject(with: data) as! [String: String]
-        XCTAssertEqual(dict["resolution"], "local")
+        XCTAssertEqual(dict["strategy"], "local")
+        XCTAssertNil(dict["resolution"])
     }
 
     func test_resolveUrlRewriteRequest_encodesCorrectly() throws {

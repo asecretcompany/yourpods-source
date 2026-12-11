@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-sync-request-positionless-claim.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-sync-request-positionless-claim.json at 6d463caa7188eabc9024009c81814b3d4adf7d0a, vendored with its descriptive text shortened for this repository (sha256 6f0ca0251fe384e1da0cddd6ba7551f129e3c20cb08c44ed00c834cb6384ee5c)",
+  "server_main_commit_checked": "6d463caa7188eabc9024009c81814b3d4adf7d0a",
+  "server_commit_that_last_changed_the_fixture": "a20aa70eb67584c36267fb86bc9ea3d0cdbf8b33",
+  "server_commit_that_added_the_fixture": "d5c3d695cd2ce9013a28e8b00f605a5e1d1e5e06",
+  "used_by": "PlaybackCASWireTests.test_positionlessClaim_matchesTheServersPositionlessClaimFixture (the real client's snake_case body compared with legacySnake, the stamp as an instant); NowPlayingObservationTests.test_Scenario_theQ7StopAndTheQ4Claim_recordTheServersFixtureShape_table (the funnel's syncPlayback call holds the fixture's keys)"
+}

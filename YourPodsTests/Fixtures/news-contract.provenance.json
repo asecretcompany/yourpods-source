@@ -1,0 +1,6 @@
+{
+  "fixture": "news-contract.json",
+  "source": "yourpods-site origin/main contract/fixtures/news.json at 97651ddac8c4939df570a77a6578c4515610122c and vendored byte for byte (sha256 27fc1335ca4f611b7cc623dd20455fe88d0f82857a2d53e22f235963d7b8a6c6, 3525 bytes)",
+  "site_commit": "97651ddac8c4939df570a77a6578c4515610122c",
+  "used_by": "AnnouncementContractFixtureTests (SHA-256 pin and in-bundle check) and the news decoder and visibility rules tests (the site's expected shown/hidden table)"
+}

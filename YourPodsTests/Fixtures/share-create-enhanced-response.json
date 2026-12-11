@@ -1,0 +1,97 @@
+{
+  "endpoint": "POST /api/yourpods/share/create",
+  "contract": "SYNC_CONTRACT.md §5, §10.13",
+  "note": "Every answer a share create gives once enhanced sharing is in play (SYNC_CONTRACT §5), as a client decodes them: a 200 whose body is shareId, shareUrl and enhanced, plus enhancedReason and enhancedLeft in the cases below. An old client reads only shareUrl. This file holds the seven answers of share-create-enhanced-request.json (the bodies are identical, and a test fails if they ever differ) and three more it does not: notAsked, showcaseSignedIn and podcast. enhanced is always present. enhancedReason is present only when enhanced: true was sent and not granted (limit_reached, not_unlocked, not_ready, not_ultra). enhancedLeft, the episodes the account can still enhance this allowance period after this request, is present only when the launch switch (ultra_settings.enhanced_share_open) is open, the share is of kind 'episode' and the request carries the Firebase Bearer token and no App Check header, from an account whose Ultra flag is on. So it is on granted, limitReached (0), notUnlocked, notReady, notAsked and showcaseSignedIn, and absent on notUltra (the account has no Ultra flag), on plain (the switch is off), on showcase (no user), and on podcast (not an episode share). enhanced: true does not promise the page shows the Ultra section: the page decides each time it is opened, and shows the plain page when the episode is not ready, is on the publisher take-down list, its podcast is on the publisher opt-out list, or the switch is off. shareId and shareUrl are placeholders; the server mints ten characters of a-z, A-Z and 0-9 today, which is not a contract promise (treat it as opaque). Which answer the server gives, and the state each is driven from, is in the server's contract test.",
+  "responses": {
+    "granted": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": true,
+        "enhancedLeft": 2
+      }
+    },
+    "limitReached": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "limit_reached",
+        "enhancedLeft": 0
+      }
+    },
+    "notUltra": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_ultra"
+      }
+    },
+    "notUnlocked": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_unlocked",
+        "enhancedLeft": 3
+      }
+    },
+    "notReady": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_ready",
+        "enhancedLeft": 3
+      }
+    },
+    "plain": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false
+      }
+    },
+    "showcase": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": true
+      }
+    },
+    "notAsked": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedLeft": 3
+      }
+    },
+    "showcaseSignedIn": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": true,
+        "enhancedLeft": 3
+      }
+    },
+    "podcast": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false
+      }
+    }
+  }
+}

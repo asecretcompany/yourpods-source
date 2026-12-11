@@ -1,0 +1,6 @@
+{
+  "follows": [
+    { "feedUrl": "https://feeds.example.com/show.xml", "createdAt": "2026-10-01T17:40:00Z", "pausedSince": null, "podcastTitle": "Deep Frontier" },
+    { "feedUrl": "https://feeds.example.com/other.xml", "createdAt": "2026-09-28T08:12:00Z", "pausedSince": "2026-10-20T06:15:00Z", "podcastTitle": "Small Hours" }
+  ]
+}

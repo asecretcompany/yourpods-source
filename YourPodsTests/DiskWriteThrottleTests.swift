@@ -18,8 +18,8 @@ final class DiskWriteThrottleTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-throttle"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -28,12 +28,12 @@ final class DiskWriteThrottleTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -61,6 +61,29 @@ final class DiskWriteThrottleTests: XCTestCase {
         manager.associateWithCurrentProfile(url: podcastUrl)
         manager.loadSubscriptions()
         return (podcast, episode)
+    }
+
+    // MARK: - Which episode (lifecycle-6)
+
+    /// The tick is addressed by podcast URL AND guid, and two feeds can carry the same guid. Resolving by guid alone
+    /// (the bounded fetch the fix uses) must still end at the named podcast's episode.
+    func test_updateEpisodeProgress_updatesTheNamedPodcastsEpisode_whenAnotherSubscribedFeedSharesTheGuid() {
+        let (_, first) = insertPodcastWithEpisode(podcastUrl: "https://example.com/feed-a", episodeGuid: "shared-guid")
+        let (_, second) = insertPodcastWithEpisode(podcastUrl: "https://example.com/feed-b", episodeGuid: "shared-guid")
+
+        manager.updateEpisodeProgress(podcastUrl: "https://example.com/feed-b", episodeGuid: "shared-guid", position: 42)
+
+        XCTAssertEqual(second.listenedSeconds, 42)
+        XCTAssertEqual(first.listenedSeconds, 0, "the other feed's episode with the same guid is untouched")
+    }
+
+    /// EDGE: a podcast the profile does not subscribe to is not written, as before.
+    func test_updateEpisodeProgress_ignoresAPodcastThatIsNotSubscribed() {
+        let (_, episode) = insertPodcastWithEpisode(podcastUrl: "https://example.com/feed-a", episodeGuid: "ep-x")
+
+        manager.updateEpisodeProgress(podcastUrl: "https://example.com/not-subscribed", episodeGuid: "ep-x", position: 9)
+
+        XCTAssertEqual(episode.listenedSeconds, 0)
     }
 
     // MARK: - Throttle Behavior

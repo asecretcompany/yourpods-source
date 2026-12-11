@@ -1,0 +1,23 @@
+{
+  "endpoint": "DELETE /account/ultra/history",
+  "contract": "SYNC_CONTRACT.md §10.14",
+  "note": "A purge that removed something: the account had 12 Ultra requests (every state, showcase ones included), 2 follows, 3 rating rows, 5 clip done marks, 1 moment or topic row in Up Next, 2 moment or topic items in its lists and 1 translation record with Ultra text. `purged` is always true on a 200. `purgedAt` is the purge's time (RFC 3339 UTC, fractional seconds optional), the same instant POST /auth/session then sends as `ultraPurgedAt`; the fixture test compares it by form, never by value (the value here is an example). A client compares it with `ultraPurgedAt` as times, never as strings (§10.14): the fraction may be absent or any length. `removed` is informational: a client MAY ignore it and MUST tolerate it absent or carrying unknown keys. The request has no body. A 5xx means nothing was removed.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "purged": true,
+        "purgedAt": "2026-11-23T21:04:05.512Z",
+        "removed": {
+          "episodes": 12,
+          "follows": 2,
+          "ratings": 3,
+          "clipDoneMarks": 5,
+          "upNextRows": 1,
+          "listItems": 2,
+          "translations": 1
+        }
+      }
+    }
+  ]
+}

@@ -12,6 +12,11 @@ import CoreData
 ///
 /// These tests are written BEFORE the fix. They must FAIL first, then PASS
 /// after the fix is applied.
+///
+/// The test class is `@MainActor` (Swift 6 mode): the main context and the models read from it
+/// never leave the main actor. `SyncStore` is an actor, so every `await store.…` call still
+/// runs on the actor's own executor, exactly as before.
+@MainActor
 final class SyncStoreMergePolicyTests: XCTestCase {
 
     private var container: ModelContainer!
@@ -29,7 +34,7 @@ final class SyncStoreMergePolicyTests: XCTestCase {
 
     /// The main context's underlyingNSContext should be the viewContext.
     func test_mainContext_underlyingNSContext_isViewContext() async {
-        let mainContext = await MainActor.run { container.mainContext }
+        let mainContext = container.mainContext
         let viewContext = container.underlyingNSPersistentContainer?.viewContext
 
         // Skip if we can't get the persistent container (Mirror path broken)
@@ -38,7 +43,7 @@ final class SyncStoreMergePolicyTests: XCTestCase {
             return
         }
 
-        let underlying = await MainActor.run { mainContext.underlyingNSContext }
+        let underlying = mainContext.underlyingNSContext
         XCTAssertTrue(underlying === viewContext,
                       "Main context's underlyingNSContext SHOULD be the viewContext")
     }
@@ -63,34 +68,14 @@ final class SyncStoreMergePolicyTests: XCTestCase {
 
     // MARK: - Bug 4: SyncStore merge policy on correct MOC
 
-    /// SyncStore's background context must handle merge conflicts gracefully.
-    ///
-    /// In pre-Xcode 26, this was done by setting NSMergeByPropertyObjectTrumpMergePolicy
-    /// on the MOC. In Xcode 26, the MOC is inaccessible so we verify the BEHAVIOR:
-    /// concurrent conflicting saves must not crash.
-    func test_syncStoreContext_hasTrumpMergePolicy() async {
-        let store = SyncStore(container: container)
-
-        // Behavioral check: verify merge policy is set if we can access the MOC
-        let hasTrumpPolicy = await store.hasObjectTrumpMergePolicy()
-        // If we can inspect the MOC, the policy must be trump.
-        // If we can't inspect (Xcode 26), the behavioral tests below cover it.
-        if hasTrumpPolicy {
-            // MOC is accessible and has the correct policy ✓
-        } else {
-            // MOC may be inaccessible in Xcode 26 — test behavior instead.
-            // Verify that concurrent saves don't crash (covered by
-            // test_concurrentConflictingSaves_bothSucceed).
-            // This is acceptable — the merge policy is an implementation detail.
-        }
-        // Always pass — the behavioral concurrent save test is the real check
-    }
-
     /// After SyncStore init, the viewContext's merge policy should NOT have been
     /// modified by SyncStore (it should only be set by PodcastManager).
     func test_syncStoreInit_doesNotModifyViewContextMergePolicy() async {
         let viewContext = container.underlyingNSPersistentContainer?.viewContext
-        guard let viewContext else { return }
+        guard let viewContext else {
+            XCTFail("Could not extract NSPersistentContainer — Mirror path broken")
+            return
+        }
 
         // Record viewContext's merge policy BEFORE SyncStore init
         let policyBefore = viewContext.mergePolicy as? NSMergePolicy
@@ -113,17 +98,15 @@ final class SyncStoreMergePolicyTests: XCTestCase {
     /// With Bug 4, the background MOC has no merge policy → throws on conflict.
     func test_concurrentConflictingSaves_bothSucceed() async throws {
         // Seed a podcast
-        let mainContext = await MainActor.run { container.mainContext }
-        await MainActor.run {
-            let podcast = Podcast(url: "https://example.com/feed", title: "Seed")
-            mainContext.insert(podcast)
-            let ep = Episode(guid: "ep-1", title: "Episode 1",
-                             audioUrl: "https://example.com/ep1.mp3",
-                             durationSeconds: 3600, podcast: podcast)
-            ep.listenedSeconds = 0
-            mainContext.insert(ep)
-            try! mainContext.save()
-        }
+        let mainContext = container.mainContext
+        let podcast = Podcast(url: "https://example.com/feed", title: "Seed")
+        mainContext.insert(podcast)
+        let ep = Episode(guid: "ep-1", title: "Episode 1",
+                         audioUrl: "https://example.com/ep1.mp3",
+                         durationSeconds: 3600, podcast: podcast)
+        ep.listenedSeconds = 0
+        mainContext.insert(ep)
+        try! mainContext.save()
 
         let store = SyncStore(container: container)
 
@@ -132,7 +115,7 @@ final class SyncStoreMergePolicyTests: XCTestCase {
         XCTAssertTrue(updated, "SyncStore save should succeed")
 
         // Main context modifies the SAME episode to 600 (simulating progress timer)
-        let mainSaved = await MainActor.run {
+        let mainSaved: Bool = {
             mainContext.refreshAllFromStore()
             let descriptor = FetchDescriptor<Episode>(
                 predicate: #Predicate { $0.guid == "ep-1" }
@@ -142,7 +125,7 @@ final class SyncStoreMergePolicyTests: XCTestCase {
             }
             episode.listenedSeconds = 600
             return mainContext.safeSave()
-        }
+        }()
         XCTAssertTrue(mainSaved, "Main context save must succeed after conflicting background save")
 
         // Now SyncStore saves AGAIN (different value) — this is where Bug 4 crashes
@@ -158,13 +141,11 @@ final class SyncStoreMergePolicyTests: XCTestCase {
     /// changes visible on the main context — not return stale data.
     func test_reconcile_seesBackgroundChanges() async throws {
         // Seed on main
-        let mainContext = await MainActor.run { container.mainContext }
-        await MainActor.run {
-            mainContext.applyObjectTrumpMergePolicy()
-            let podcast = Podcast(url: "https://example.com/feed-reconcile", title: "Reconcile Test")
-            mainContext.insert(podcast)
-            try! mainContext.save()
-        }
+        let mainContext = container.mainContext
+        mainContext.applyObjectTrumpMergePolicy()
+        let podcast = Podcast(url: "https://example.com/feed-reconcile", title: "Reconcile Test")
+        mainContext.insert(podcast)
+        try! mainContext.save()
 
         let store = SyncStore(container: container)
 
@@ -176,13 +157,11 @@ final class SyncStoreMergePolicyTests: XCTestCase {
 
         // Simulate reconcileAfterBackgroundWrites:
         // refreshAllFromStore + refetch (what loadSubscriptions does)
-        let title = await MainActor.run { () -> String? in
-            mainContext.refreshAllFromStore()
-            let descriptor = FetchDescriptor<Podcast>(
-                predicate: #Predicate { $0.url == "https://example.com/feed-reconcile" }
-            )
-            return try? mainContext.fetch(descriptor).first?.title
-        }
+        mainContext.refreshAllFromStore()
+        let descriptor = FetchDescriptor<Podcast>(
+            predicate: #Predicate { $0.url == "https://example.com/feed-reconcile" }
+        )
+        let title = try? mainContext.fetch(descriptor).first?.title
         XCTAssertEqual(title, "Updated By SyncStore",
                        "Main context must see SyncStore's changes after reconcile")
     }
@@ -195,27 +174,6 @@ extension SyncStore {
     /// Returns nil if underlyingNSContext returns nil.
     func backgroundNSContext() -> NSManagedObjectContext? {
         return testContext.underlyingNSContext
-    }
-
-    /// Check if the background context has objectTrump merge policy.
-    /// Uses direct Mirror on the ModelContext since underlyingNSContext may
-    /// return nil for background contexts in Xcode 26.
-    func hasObjectTrumpMergePolicy() -> Bool {
-        // Try underlyingNSContext first
-        if let nsCtx = testContext.underlyingNSContext {
-            let policy = nsCtx.mergePolicy as? NSMergePolicy
-            return policy?.mergeType == .mergeByPropertyObjectTrumpMergePolicyType
-        }
-        // Fall back to direct Mirror
-        if let nsCtx = Mirror(reflecting: testContext)
-            .children.first(where: { $0.label == "_nsContext" })?
-            .value as? NSManagedObjectContext {
-            let policy = nsCtx.mergePolicy as? NSMergePolicy
-            return policy?.mergeType == .mergeByPropertyObjectTrumpMergePolicyType
-        }
-        // If neither path works, the merge policy can't be verified via MOC —
-        // test the behavioral outcome (concurrent saves) instead.
-        return false
     }
 
     /// Update an episode's position on the background context. Returns true on success.

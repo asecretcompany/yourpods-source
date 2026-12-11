@@ -1,0 +1,96 @@
+{
+  "endpoint": "POST /auth/sync-unlock",
+  "note": "Every answer of POST /auth/sync-unlock, and the locked answer of the sync routes. A 200's `accountTier` is the only verdict: `pending` = sync locked, `sync` or `pro` = unlocked. A revoke, a re-sent proof and a proof that changes nothing are all 200 with the account's current tier. A client shows one generic \"couldn't verify the purchase\" sentence for every 422 and logs the `reason`; a `reason` it does not know is treated the same. Not listed: 401 (no or bad Firebase token), 403 `account deleted`, and the 429 of the rate limit, whose body is plain text, not JSON.",
+  "responses": {
+    "unlocked": {
+      "status": 200,
+      "body": {
+        "accountTier": "sync"
+      }
+    },
+    "unlocked_pro": {
+      "status": 200,
+      "body": {
+        "accountTier": "pro"
+      }
+    },
+    "still_locked": {
+      "status": 200,
+      "body": {
+        "accountTier": "pending"
+      }
+    },
+    "invalid_request": {
+      "status": 400,
+      "body": {
+        "error": "invalid request"
+      }
+    },
+    "unlock_limit": {
+      "status": 409,
+      "body": {
+        "error": "unlock limit reached",
+        "reason": "unlock_limit",
+        "limit": 3
+      }
+    },
+    "bad_signature": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "bad_signature"
+      }
+    },
+    "wrong_app": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "wrong_app"
+      }
+    },
+    "wrong_product": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "wrong_product"
+      }
+    },
+    "revoked": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "revoked"
+      }
+    },
+    "after_cutoff": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "after_cutoff"
+      }
+    },
+    "sandbox_app_transaction": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "sandbox_app_transaction"
+      }
+    },
+    "sandbox_disabled": {
+      "status": 422,
+      "body": {
+        "error": "proof rejected",
+        "reason": "sandbox_disabled"
+      }
+    }
+  },
+  "syncRouteLocked": {
+    "note": "What any route behind RequireSync answers a `pending` account. A client keys on `error == \"account pending\"` only, pauses that profile, and shows its own wording, never `hint`.",
+    "status": 403,
+    "body": {
+      "error": "account pending",
+      "action": "subscribe",
+      "hint": "Complete your Pro subscription to access this feature."
+    }
+  }
+}

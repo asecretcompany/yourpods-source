@@ -19,7 +19,10 @@ protocol NetworkMonitoring {
 /// `@Observable` so SwiftUI views react to connectivity changes instantly.
 /// Property updates are dispatched to MainActor to ensure UI thread safety.
 @Observable
-final class NetworkMonitor: NetworkMonitoring {
+// Concurrency-safety: all access to the mutable state is on the main thread. `isConnected` / `isExpensive` are
+// written only inside the DispatchQueue.main.async hop; `onConnectivityRestored` is assigned from @MainActor
+// AudioManager; readers are @MainActor (PodcastManager, AudioManager, CarPlayService) or a view (OfflineBanner).
+final class NetworkMonitor: NetworkMonitoring, @unchecked Sendable {
     @ObservationIgnored private let logger = Logger(subsystem: "com.yourpods", category: "NetworkMonitor")
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private let queue = DispatchQueue(label: "com.yourpods.networkmonitor")

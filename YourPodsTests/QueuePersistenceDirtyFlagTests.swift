@@ -13,24 +13,29 @@ import XCTest
 final class QueuePersistenceDirtyFlagTests: XCTestCase {
 
     private var audioManager: AudioManager!
+    private var fixture: AudioPersistenceFixture?
 
-    override func setUp() {
-        super.setUp()
-        audioManager = AudioManager()
+    override func setUp() async throws {
+        try await super.setUp()
+        let fixture = try AudioPersistenceFixture()
+        self.fixture = fixture
+        audioManager = try await fixture.makeManager()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         audioManager = nil
-        super.tearDown()
+        try fixture?.cleanUp()
+        fixture = nil
+        try await super.tearDown()
     }
 
     // MARK: - Dirty Flag Behavior
 
     /// When the queue hasn't changed and playback is idle, the persistence
     /// timer should NOT write to disk.
-    func test_persistenceTimer_skipsWhenCleanAndIdle() {
+    func test_persistenceTimer_skipsWhenCleanAndIdle() async throws {
         // GIVEN: A clean queue with no changes and no playback
-        audioManager.restoreQueue()  // Sets up initial state
+        try await audioManager.restoreQueue()  // Sets up initial state
         XCTAssertFalse(audioManager.isPlaying, "Precondition: not playing")
 
         // Reset dirty flag after restore
@@ -44,10 +49,8 @@ final class QueuePersistenceDirtyFlagTests: XCTestCase {
                        "Timer should skip persistence when queue is clean and player is idle")
     }
 
-    /// When the queue has been modified but the didSet already persisted,
-    /// the dirty flag should be false (already saved). This verifies the
-    /// persist-on-mutation path works correctly.
-    func test_queueMutation_setsAndClearsDirtyViaDidSet() {
+    /// A successful persistence receipt clears the dirty flag after a mutation.
+    func test_queueMutation_setsAndClearsDirtyViaDidSet() async throws {
         // GIVEN: A queue mutation via appendToQueue
         let item = QueueItem(
             id: "ep-1", title: "Episode 1", podcastTitle: "Podcast",
@@ -58,7 +61,9 @@ final class QueuePersistenceDirtyFlagTests: XCTestCase {
         )
         audioManager.appendToQueue([item])
 
-        // THEN: Dirty flag should already be cleared (didSet → persistQueue → clear)
+        _ = try await audioManager.flushQueuePersistence()
+
+        // THEN: Dirty flag should be cleared after the write receipt
         XCTAssertFalse(audioManager.testIsQueueDirty(),
                        "Dirty flag should be cleared after didSet triggers persistQueue")
 
@@ -69,16 +74,16 @@ final class QueuePersistenceDirtyFlagTests: XCTestCase {
 
     /// When we manually set the dirty flag (simulating a position change),
     /// the timer SHOULD persist.
-    func test_persistenceTimer_persistsWhenManuallyDirtied() {
+    func test_persistenceTimer_persistsWhenManuallyDirtied() async throws {
         // GIVEN: A queue that was externally dirtied (e.g., position update)
-        audioManager.restoreQueue()
+        try await audioManager.restoreQueue()
         // Simulate the dirty flag being set by some non-didSet path
         // (e.g., currentPosition change should dirty the queue for position safety)
         audioManager.testClearQueueDirty()
         
         // Manually dirty it (simulating what would happen from external mutation)
-        audioManager.persistQueueToDisk()  // This sets dirty=true then persists
-        audioManager.testClearQueueDirty()  // Reset after forced persist
+        audioManager.persistQueueToDisk()
+        _ = try await audioManager.flushQueuePersistence()
 
         // Now verify the idle path doesn't persist
         XCTAssertFalse(audioManager.testShouldTimerPersist(),
@@ -101,13 +106,15 @@ final class QueuePersistenceDirtyFlagTests: XCTestCase {
     }
 
     /// `persistQueueToDisk()` should always persist (force path), even if clean.
-    func test_persistQueueToDisk_alwaysPersists() {
+    func test_persistQueueToDisk_alwaysPersists() async throws {
         // GIVEN: A clean queue (nothing dirty)
-        audioManager.restoreQueue()
+        try await audioManager.restoreQueue()
         audioManager.testClearQueueDirty()
 
         // WHEN: We call the force-persist path
         audioManager.persistQueueToDisk()
+
+        _ = try await audioManager.flushQueuePersistence()
 
         // THEN: The dirty flag should be cleared after the forced persist
         XCTAssertFalse(audioManager.testIsQueueDirty(),

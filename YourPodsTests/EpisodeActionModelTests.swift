@@ -79,18 +79,6 @@ final class EpisodeActionModelTests: XCTestCase {
         XCTAssertEqual(SyncStrategy.allCases.count, 3)
     }
     
-    // MARK: - QueueSyncStrategy
-    
-    func test_queueSyncStrategy_rawValues() {
-        XCTAssertEqual(QueueSyncStrategy.serverWins.rawValue, "serverWins")
-        XCTAssertEqual(QueueSyncStrategy.deviceWins.rawValue, "deviceWins")
-        XCTAssertEqual(QueueSyncStrategy.ask.rawValue, "ask")
-    }
-    
-    func test_queueSyncStrategy_allCasesCount() {
-        XCTAssertEqual(QueueSyncStrategy.allCases.count, 3)
-    }
-    
     // MARK: - AutoQueueMode
     
     func test_autoQueueMode_allCases() {

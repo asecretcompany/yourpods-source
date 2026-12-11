@@ -211,7 +211,7 @@ final class WatchAudioManagerFreezeTests: XCTestCase {
                       "After stop, same URL should be fetchable again")
     }
 
-    // MARK: - W34: Sleep-timer stall race — twin coverage note
+    // MARK: - Sleep-timer stall race — twin coverage note
     //
     // Production bug: timerFired()'s sleep-timer expiry called togglePlayPause(),
     // which branched on AVPlayer.timeControlStatus — during a buffer stall
@@ -239,7 +239,7 @@ final class WatchAudioManagerFreezeTests: XCTestCase {
         XCTAssertFalse(state.isPlaying,
                        "From isPlaying, togglePlayPause() must always pause — the twin " +
                        "has no timeControlStatus-style branch that could resume instead " +
-                       "(unlike the production bug this mirrors, W34)")
+                       "(unlike the production bug this mirrors)")
         XCTAssertEqual(state.statusText, "Paused")
     }
 

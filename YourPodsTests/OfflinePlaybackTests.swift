@@ -50,9 +50,14 @@ final class OfflinePlaybackTests: XCTestCase {
             podcastUrl: "https://example.com/feed", pubDate: nil
         )
 
-        // Use a real local file path (doesn't need to exist for the URL check)
+        // A downloaded fixture must exist so the engine selects local audio.
         let tempDir = FileManager.default.temporaryDirectory
-        let localFile = tempDir.appendingPathComponent("test_ep_local.mp3")
+        let localFile = tempDir.appendingPathComponent("test_ep_local_\(UUID().uuidString).mp3")
+        guard FileManager.default.createFile(atPath: localFile.path, contents: Data([0x00])) else {
+            XCTFail("Could not create the downloaded audio fixture")
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: localFile) }
         item.localFileUrl = localFile
 
         // Play the episode
@@ -64,6 +69,9 @@ final class OfflinePlaybackTests: XCTestCase {
         // The local file URL should be preserved on the current item
         XCTAssertNotNil(audioManager.currentItem?.localFileUrl,
                         "localFileUrl should be preserved on the current item")
+        XCTAssertEqual(audioManager.currentItem?.localFileUrl, localFile)
+        XCTAssertEqual(audioManager.testablePlayerItemUrl, localFile,
+                       "The engine must select the downloaded file instead of the remote URL")
 
         // Cleanup
         audioManager.stop()
@@ -115,8 +123,8 @@ final class OfflinePlaybackTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: localFile) }
 
         // The download exists on disk and the resolver knows it by GUID...
-        audioManager.rehydrateLocalFileUrls { guid in
-            guid == "ep-downloaded" ? localFile : nil
+        audioManager.rehydrateLocalFileUrls { item in
+            item.id == "ep-downloaded" ? localFile : nil
         }
 
         // ...but the QueueItem snapshot is nil (e.g. queued before download finished).

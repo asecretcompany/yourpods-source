@@ -50,7 +50,7 @@ def english_shape(key, entry):
 def export(chunks):
     """Every distinct key once, with its comment and English shape."""
     rows = collections.OrderedDict()
-    for path in sorted(glob.glob(os.path.join(ROOT, "**", "*.xcstrings"), recursive=True)):
+    for path in xcstrings.catalog_paths(ROOT):
         catalog = xcstrings.load(path)
         for key, entry in catalog["strings"].items():
             if key in rows:
@@ -172,7 +172,7 @@ def main():
         sys.exit(1 if problems else 0)
 
     written = 0
-    for path in sorted(glob.glob(os.path.join(ROOT, "**", "*.xcstrings"), recursive=True)):
+    for path in xcstrings.catalog_paths(ROOT):
         catalog = xcstrings.load(path)
         touched = 0
         for key, entry in catalog["strings"].items():

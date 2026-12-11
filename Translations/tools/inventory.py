@@ -26,7 +26,7 @@ SPECIFIER = re.compile(r"%(\d+\$)?[@a-zA-Z.0-9]*[@dfusxX]|%lld|%%")
 SYMBOLIC = re.compile(r"^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)+")
 
 #: Sample values, URLs and product names. Copy that must survive translation
-#: unchanged, per the spec's do-not-translate list (§3.6).
+#: unchanged, per the do-not-translate list.
 DO_NOT_TRANSLATE = {
     "YourPods", "gPodder", "Nextcloud", "CarPlay", "AirPlay", "Siri",
     "Obsidian", "YourPods Notes", "WebDAV", "P3", "yourpods-ios",
@@ -109,7 +109,7 @@ def key_sites(derived_data, root):
 
 def catalog_keys(root):
     keys = set()
-    for path in glob.glob(root + "/**/Localizable.xcstrings", recursive=True):
+    for path in (p for p in xcstrings.catalog_paths(root) if os.path.basename(p) == "Localizable.xcstrings"):
         keys |= set(xcstrings.load(path)["strings"])
     return keys
 

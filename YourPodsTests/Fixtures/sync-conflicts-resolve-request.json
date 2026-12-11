@@ -1,0 +1,19 @@
+{
+  "endpoint": "POST /api/yourpods/sync-conflicts/resolve",
+  "contract": "SYNC_CONTRACT.md §1.6",
+  "note": "iOS 26.8 ships the snake_case explicit-position body with no `resolution` field; iOS 26.9.0 sends this shape only for a conflict it detected itself, and the `resolution` shape (sync-conflicts-resolve-resolution-request.json) for a server-recorded one. An explicit `position` is a complete answer and does not require a pending conflict row. `resolution` (\"local\"/\"server\", with \"device\" accepted as a third spelling of \"local\") is the alternative shape: it reads the chosen side off the stored conflict and therefore does require one. `position` is nullable — absent is NOT 0 — and a request with neither `position` nor `resolution` is a 400, never a write. duration 0 is read as absent (§1.6 rule 9).",
+  "canonical": {
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "podcastUrl": "https://feeds.example.com/show.xml",
+    "episodeGuid": "ep-42-guid",
+    "position": 828,
+    "duration": 3600
+  },
+  "legacySnake": {
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "podcast_url": "https://feeds.example.com/show.xml",
+    "episode_guid": "ep-42-guid",
+    "position": 828,
+    "duration": 3600
+  }
+}

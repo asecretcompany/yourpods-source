@@ -20,6 +20,7 @@ final class GPodderNetCustomServerTests: XCTestCase {
             baseUrl: "https://mygpodder.example.com",
             username: "alice",
             password: "secret",
+            deviceId: "yourpods-ios",
             flavor: .gpodderNet,
             session: recorder.session
         )
@@ -48,6 +49,7 @@ final class GPodderNetCustomServerTests: XCTestCase {
             baseUrl: "https://mygpodder.example.com",
             username: "alice",
             password: "secret",
+            deviceId: "yourpods-ios",
             flavor: .gpodderNet,
             session: recorder.session
         )

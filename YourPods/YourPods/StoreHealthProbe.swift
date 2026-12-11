@@ -252,15 +252,44 @@ enum StoreHealthProbe {
         sqlite3_close(db)
         return .healthy
     }
+
+    // MARK: - Store Readability
     
-    // MARK: - Verdict-based Preflight Check
+    /// Whether the store file's bytes can be read right now.
+    ///
+    /// Launch uses this to decide whether it may delete the store. Before the
+    /// first unlock after a restart, data protection makes the store unreadable,
+    /// and every SQLite and SwiftData call on it then fails in ways that look
+    /// like corruption, so a launch that happens in that state must not delete
+    /// anything. Reading the first bytes asks the question of this file rather
+    /// than of the device's lock state: the store uses the default protection
+    /// class, which stays readable while the phone is locked once it has been
+    /// unlocked since the restart.
+    ///
+    /// A missing file reports readable: there is nothing to protect, and a
+    /// first launch must be free to create the store.
+    static func storeIsReadable(storeURL: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: storeURL.path) else {
+            return true
+        }
+        do {
+            let handle = try FileHandle(forReadingFrom: storeURL)
+            defer { try? handle.close() }
+            _ = try handle.read(upToCount: 16)
+            return true
+        } catch {
+            return false
+        }
+    }
     
+    // MARK: - Preflight SQLite Integrity Check
+
     /// Error codes that indicate definitive corruption — the store MUST be deleted.
     private static let corruptionCodes: Set<Int32> = [
         11,  // SQLITE_CORRUPT
         26,  // SQLITE_NOTADB
     ]
-    
+
     /// Error codes that indicate transient/environmental failures — the store
     /// may be perfectly healthy and must NOT be deleted.
     private static let transientCodes: Set<Int32> = [
@@ -272,7 +301,7 @@ enum StoreHealthProbe {
         3,   // SQLITE_PERM
         8,   // SQLITE_READONLY
     ]
-    
+
     /// Classify a sqlite3 error code into a health verdict.
     private static func classifyError(_ rc: Int32, context: String) -> StoreHealthVerdict {
         if corruptionCodes.contains(rc) {
@@ -281,12 +310,15 @@ enum StoreHealthProbe {
         // Any other non-OK code is indeterminate (we can't tell if it's corruption or transient)
         return .indeterminate(reason: "\(context): sqlite3 error \(rc)")
     }
-    
-    /// Pre-validate the SQLite store using the raw sqlite3 C API, returning
-    /// a tri-state verdict instead of a bare Bool.
+
+    /// Pre-validate the SQLite store using the raw sqlite3 C API BEFORE
+    /// SwiftData/Core Data ever opens it, returning a tri-state verdict.
+    /// Launch decides whether it may delete the store from this
+    /// (`YourPodsApp.openStore`).
     ///
     /// `.corrupt` = definitive corruption (SQLITE_CORRUPT, SQLITE_NOTADB, quick_check ≠ "ok").
-    /// `.indeterminate` = transient failure (CANTOPEN, IOERR, BUSY, LOCKED, FULL, PERM, etc.).
+    /// `.indeterminate` = transient failure (CANTOPEN, IOERR, BUSY, LOCKED, FULL, PERM, etc.),
+    ///   or the suspension assertion was declined and the checks were skipped.
     /// `.healthy` = all checks passed.
     ///
     /// - Parameter storeURL: Path to the `default.store` SQLite file.
@@ -300,20 +332,76 @@ enum StoreHealthProbe {
         // The preflight performs writes and a TRUNCATE checkpoint (an
         // ftruncate site) — protect against suspension mid-write. App.init
         // runs this during BGAppRefreshTask cold launches in the background.
-        return SuspensionGuard.shared.withProtection("preflightVerdict") {
-            preflightVerdictBody(storeURL: storeURL)
+        //
+        // If the system DECLINES the assertion (no background budget), SKIP the
+        // checks and report `.indeterminate`. A declined assertion is not
+        // evidence of corruption — running the ftruncate unprotected risks a
+        // suspension-straddling kill, and a `.corrupt` verdict would DELETE the
+        // user's store. A genuinely corrupt store is still caught downstream,
+        // when ModelContainer creation fails with a corruption error.
+        return SuspensionGuard.shared.withProtectionOrSkip(
+            "preflightVerdict",
+            declined: .indeterminate(reason: "suspension assertion declined — checks skipped")
+        ) {
+            preflightBody(storeURL: storeURL)
         }
     }
-
-    private static func preflightVerdictBody(storeURL: URL) -> StoreHealthVerdict {
+        
+    /// The Bool form of `preflightVerdict`, answering the only question a Bool
+    /// caller can act on: is it safe to open this store, or must it be replaced?
+    ///
+    /// This delegates rather than re-deriving, because the two forms had already
+    /// drifted. It used to answer `preflightBody(...) == .healthy`, which
+    /// reported `.indeterminate` — "a transient error prevented diagnosis" — with
+    /// the same `false` it gives definitive corruption. That is the one
+    /// distinction the tri-state exists to draw, and it is the exact bug
+    /// `preflightVerdict` was introduced to fix; the Bool kept it, and was simply
+    /// no longer wired to anything destructive.
+    ///
+    /// `isCorrupt` is the documented gate for destructive recovery, so it is also
+    /// the right Bool: an exclusively locked or busy store is healthy and
+    /// unreadable at this instant, and the honest answer is "don't destroy it".
+    /// Under load that mattered even in tests — contention on a real SQLite file
+    /// yields SQLITE_BUSY, the body correctly returns `.indeterminate`, and the
+    /// old Bool turned that into "unhealthy" at random.
+    ///
+    /// The file-exists guard and the suspension wrapper live in `preflightVerdict`
+    /// now; duplicating them here is what let the two drift apart in the first place.
+    ///
+    /// - Parameter storeURL: Path to the `default.store` SQLite file.
+    /// - Returns: `false` only for definitive corruption. `true` if the store is
+    ///   healthy, doesn't exist yet, or could not be diagnosed — including when
+    ///   the suspension assertion was declined.
+    static func preflightCheck(storeURL: URL) -> Bool {
+        !preflightVerdict(storeURL: storeURL).isCorrupt
+    }
+        
+    /// The preflight both entry points run: quick_check, then the write probe,
+    /// then a TRUNCATE checkpoint, in that order.
+    ///
+    /// `preflightVerdict` used to carry its own copy, which checkpointed BEFORE
+    /// the write probe and never emptied the WAL afterwards. It left the probe's
+    /// frames for Core Data to checkpoint on open, the pread() crash path this
+    /// preflight exists to close (16,512 bytes of WAL in
+    /// `test_preflightVerdict_truncatesWALToZeroBytes`). One body keeps the
+    /// verdict launch decides from on the steps the Bool check's tests pin down.
+    private static func preflightBody(storeURL: URL) -> StoreHealthVerdict {
         // Step 0: Delete the SHM (WAL index) file before opening.
-        // See preflightCheck for full rationale.
+        //
+        // The SHM (-shm) file is a shared-memory WAL index that SQLite can
+        // always rebuild from the WAL file. If a previous crash (guarded_pwrite_np
+        // during save) left the SHM in a corrupt state, pread() will crash with
+        // a signal when sqlite3_prepare_v2 reads walIndexReadHdr — creating an
+        // infinite crash loop. Deleting the SHM breaks the loop and lets SQLite
+        // rebuild the index from the WAL.
         let shmPath = storeURL.path + "-shm"
         if FileManager.default.fileExists(atPath: shmPath) {
             try? FileManager.default.removeItem(atPath: shmPath)
         }
-        
-        // Step 1: Open read-write and run PRAGMA quick_check
+
+        // Step 1: Read-write quick_check — validates B-tree page integrity.
+        // Opened READ-WRITE (not read-only) so SQLite can recreate the SHM
+        // file that was deleted above. PRAGMA quick_check itself is read-only.
         var db: OpaquePointer?
         let rwFlags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         let openRc = sqlite3_open_v2(storeURL.path, &db, rwFlags, nil)
@@ -321,10 +409,7 @@ enum StoreHealthProbe {
             sqlite3_close(db)
             return classifyError(openRc, context: "open")
         }
-        
-        // Set busy timeout to tolerate transient lock contention
-        sqlite3_busy_timeout(db, 2000)
-        
+
         var stmt: OpaquePointer?
         let prepareRc = sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, nil)
         guard prepareRc == SQLITE_OK else {
@@ -342,7 +427,7 @@ enum StoreHealthProbe {
             }
             return .indeterminate(reason: "prepare quick_check: unknown error \(prepareRc)")
         }
-        
+
         let stepRc = sqlite3_step(stmt)
         guard stepRc == SQLITE_ROW else {
             let extRc = sqlite3_extended_errcode(db)
@@ -358,7 +443,7 @@ enum StoreHealthProbe {
             }
             return .indeterminate(reason: "step quick_check: unknown error \(stepRc)")
         }
-        
+
         guard let resultPtr = sqlite3_column_text(stmt, 0) else {
             sqlite3_finalize(stmt)
             sqlite3_close(db)
@@ -367,145 +452,28 @@ enum StoreHealthProbe {
         let quickCheckResult = String(cString: resultPtr)
         sqlite3_finalize(stmt)
         sqlite3_close(db)
-        
+
         guard quickCheckResult == "ok" else {
             return .corrupt(reason: "quick_check returned: \(quickCheckResult)")
         }
-        
-        // Step 2: WAL checkpoint probe
-        let walPath = storeURL.path + "-wal"
-        if FileManager.default.fileExists(atPath: walPath) {
-            var rwDb: OpaquePointer?
-            let walOpenRc = sqlite3_open_v2(storeURL.path, &rwDb, rwFlags, nil)
-            guard walOpenRc == SQLITE_OK else {
-                sqlite3_close(rwDb)
-                return classifyError(walOpenRc, context: "open for WAL checkpoint")
-            }
-            
-            sqlite3_busy_timeout(rwDb, 2000)
-            
-            var walFrames: Int32 = 0
-            var checkpointed: Int32 = 0
-            let rc = sqlite3_wal_checkpoint_v2(
-                rwDb,
-                nil,
-                SQLITE_CHECKPOINT_TRUNCATE,
-                &walFrames,
-                &checkpointed
-            )
-            sqlite3_close(rwDb)
-            
-            // BUSY/LOCKED = another connection has the WAL locked (not corruption)
-            if rc != SQLITE_OK && rc != SQLITE_BUSY && rc != SQLITE_LOCKED {
-                return classifyError(rc, context: "WAL checkpoint")
-            }
-        }
-        
-        // Step 3: Raw write probe
-        guard rawWriteProbe(storeURL: storeURL) else {
-            return .corrupt(reason: "raw write probe failed")
-        }
-        
-        return .healthy
-    }
-    
-    // MARK: - Preflight SQLite Integrity Check
-    
-    /// Pre-validate the SQLite store using the raw sqlite3 C API
-    /// BEFORE SwiftData/CoreData ever opens it.
-    ///
-    /// Runs `PRAGMA quick_check` which reads all database pages and detects
-    /// corruption that would cause `pread()` to crash during a WAL checkpoint.
-    ///
-    /// - Parameter storeURL: Path to the `default.store` SQLite file.
-    /// - Returns: `true` if the store is healthy or doesn't exist yet.
-    ///   `false` if corruption is detected and the caller should delete the store.
-    static func preflightCheck(storeURL: URL) -> Bool {
-        // No file = first launch or already deleted. Nothing to validate.
-        guard FileManager.default.fileExists(atPath: storeURL.path) else {
-            return true
-        }
 
-        // The preflight performs writes and a TRUNCATE checkpoint (an
-        // ftruncate site) — protect against suspension mid-write. App.init
-        // runs this during BGAppRefreshTask cold launches in the background.
-        //
-        // If the system DECLINES the assertion (no background budget), SKIP the
-        // checkpoint and report healthy (`declined: true`). A declined assertion
-        // is not evidence of corruption — running the ftruncate unprotected
-        // risks a suspension-straddling kill, and returning false here would
-        // DELETE the user's store (see App.init). A genuinely corrupt store is
-        // still caught by the guarded `containerInit` try/catch downstream.
-        return SuspensionGuard.shared.withProtectionOrSkip("preflightCheck", declined: true) {
-            preflightCheckBody(storeURL: storeURL)
-        }
-    }
-
-    private static func preflightCheckBody(storeURL: URL) -> Bool {
-        // Step 0: Delete the SHM (WAL index) file before opening.
-        //
-        // The SHM (-shm) file is a shared-memory WAL index that SQLite can
-        // always rebuild from the WAL file. If a previous crash (guarded_pwrite_np
-        // during save) left the SHM in a corrupt state, pread() will crash with
-        // a signal when sqlite3_prepare_v2 reads walIndexReadHdr — creating an
-        // infinite crash loop. Deleting the SHM breaks the loop and lets SQLite
-        // rebuild the index from the WAL.
-        let shmPath = storeURL.path + "-shm"
-        if FileManager.default.fileExists(atPath: shmPath) {
-            try? FileManager.default.removeItem(atPath: shmPath)
-        }
-        
-        // Step 1: Read-write quick_check — validates B-tree page integrity.
-        // Opened READ-WRITE (not read-only) so SQLite can recreate the SHM
-        // file that was deleted above. PRAGMA quick_check itself is read-only.
-        var db: OpaquePointer?
-        let rwFlags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
-        guard sqlite3_open_v2(storeURL.path, &db, rwFlags, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return false  // Can't even open → treat as corrupted
-        }
-        
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return false  // Can't prepare statement → corrupted
-        }
-        
-        guard sqlite3_step(stmt) == SQLITE_ROW else {
-            sqlite3_finalize(stmt)
-            sqlite3_close(db)
-            return false  // No result → corrupted
-        }
-        
-        guard let resultPtr = sqlite3_column_text(stmt, 0) else {
-            sqlite3_finalize(stmt)
-            sqlite3_close(db)
-            return false
-        }
-        let quickCheckResult = String(cString: resultPtr)
-        sqlite3_finalize(stmt)
-        sqlite3_close(db)
-        
-        guard quickCheckResult == "ok" else {
-            return false  // B-tree corruption detected
-        }
-        
         // Step 2: Raw write probe — validates the store can handle INSERT + DELETE
         // using the sqlite3 C API. Returns error codes instead of crashing with
         // a signal, unlike the previous ModelContext.save() probe.
         //
         // Must run BEFORE the TRUNCATE checkpoint (Step 3) so the probe's WAL
-        // frames get checkpointed and truncated. rawWriteProbe disables
+        // frames get checkpointed and truncated. The probe disables
         // wal_autocheckpoint to avoid the dangerous ftruncate path internally,
         // which means it leaves un-checkpointed frames. The TRUNCATE in Step 3
         // cleans those up.
-        guard rawWriteProbe(storeURL: storeURL) else {
-            return false  // Write probe failed → corruption in writable pages
+        let writeVerdict = rawWriteVerdict(storeURL: storeURL)
+        guard writeVerdict == .healthy else {
+            return writeVerdict
         }
-        
+
         // Step 3: WAL TRUNCATE checkpoint — exercises the exact pread() path
-        // that crashed in an earlier release, and cleans up any WAL frames left by
-        // rawWriteProbe (which disables auto-checkpoint to avoid ftruncate
+        // that crashed in a shipped build, and cleans up any WAL frames left by
+        // the write probe (which disables auto-checkpoint to avoid ftruncate
         // during writes).
         //
         // Why TRUNCATE instead of PASSIVE:
@@ -521,20 +489,20 @@ enum StoreHealthProbe {
         //   not corruption. We proceed and let Core Data handle it normally.
         //
         // Unconditional: always run even if no WAL file is visible, because
-        // rawWriteProbe may have created one during its writes.
+        // the write probe may have created one during its writes.
         //
         // Delete the SHM before opening so the TRUNCATE connection gets clean
-        // exclusive access (same rationale as Step 0). rawWriteProbe's close
+        // exclusive access (same rationale as Step 0). The write probe's close
         // may leave a stale SHM that blocks exclusive WAL access.
         let shmPath2 = storeURL.path + "-shm"
         if FileManager.default.fileExists(atPath: shmPath2) {
             try? FileManager.default.removeItem(atPath: shmPath2)
         }
         var rwDb: OpaquePointer?
-        guard sqlite3_open_v2(storeURL.path, &rwDb,
-                              SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else {
+        let checkpointOpenRc = sqlite3_open_v2(storeURL.path, &rwDb, rwFlags, nil)
+        guard checkpointOpenRc == SQLITE_OK else {
             sqlite3_close(rwDb)
-            return false
+            return classifyError(checkpointOpenRc, context: "open for WAL checkpoint")
         }
         
         var walFrames: Int32 = 0
@@ -547,13 +515,14 @@ enum StoreHealthProbe {
             &checkpointed
         )
         sqlite3_close(rwDb)
-        
+
+        // BUSY/LOCKED = another connection has the WAL locked (not corruption)
         if rc != SQLITE_OK && rc != SQLITE_BUSY && rc != SQLITE_LOCKED {
-            return false  // WAL checkpoint failed → corruption
+            return classifyError(rc, context: "WAL checkpoint")
         }
         
         // After TRUNCATE returns SQLITE_OK, the WAL file may still have stale
-        // content. This happens when rawWriteProbe's sqlite3_close passively
+        // content. This happens when the write probe's sqlite3_close passively
         // checkpointed all frames — TRUNCATE sees walFrames=-1 (no valid frames)
         // and skips truncation. Zero the file manually since all data is safely
         // in the main DB file.
@@ -564,6 +533,6 @@ enum StoreHealthProbe {
             }
         }
         
-        return true
+        return .healthy
     }
 }

@@ -8,7 +8,10 @@ import CoreMedia
 /// Persistent audio manager for the watch app.
 /// Owns the AVPlayer and survives view lifecycle — the key fix for background playback.
 /// Injected at the app root via @StateObject / .environmentObject().
-class WatchAudioManager: NSObject, ObservableObject {
+// Concurrency-safety: published state is written on the main queue: observers use queue: .main, play() hops
+// via Task { @MainActor }, the 1 Hz timer runs on the main run loop; the @Sendable remote-command handlers
+// in setupRemoteCommands() assume main delivery (undocumented).
+class WatchAudioManager: NSObject, ObservableObject, @unchecked Sendable {
     
     // MARK: - Singleton
     /// Singleton — survives SwiftUI App struct recreation during background wakes.
@@ -22,7 +25,7 @@ class WatchAudioManager: NSObject, ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var playbackSource: PlaybackSource = .none
-    @Published private(set) var statusText: String = "No episode"
+    @Published private(set) var statusText: String = WatchStatusText.noEpisode
     @Published private(set) var hasSetupAudio = false
 
     /// Watch-local speed override. nil = follow the phone's synced speed.
@@ -40,6 +43,17 @@ class WatchAudioManager: NSObject, ObservableObject {
     // MARK: - Private
     
     private var player: AVPlayer?
+    /// Resolves a protected feed's stream before its login is attached. Public streams never
+    /// use it.
+    private let urlResolver = URLResolver()
+    /// Asks, with no login, whether a protected feed's audio on another host wants one. Public
+    /// streams and audio on the feed's own host never use it.
+    private let loginProbe = EnclosureLoginProbe()
+    /// Bumped by every `play(episode:)` that reaches the player and by `stop()`, so a protected stream whose redirect
+    /// resolve a newer play or a Stop overtook doesn't start after it. Main queue only: `play(episode:)` and `stop()`
+    /// run on main (both write published state synchronously) and bump it there, and play's `Task { @MainActor }`
+    /// reads it.
+    private var playGeneration: UInt = 0
     private var timer: Timer?
     private var lastSyncTime = Date()
     private var bufferStallStart: Date?
@@ -47,7 +61,14 @@ class WatchAudioManager: NSObject, ObservableObject {
     private var remoteCommandsConfigured = false
     private var lastPublishedProgress: Double?
     private var lastNowPlayingUpdate: Date?
-    private var cachedArtworkUrl: String?
+    /// Now Playing artwork already decoded, and the URL it came from. Survives
+    /// an auto-advance on purpose: the next episode of the same show usually
+    /// has the same artwork. Main actor only.
+    private var cachedArtwork: (url: URL, artwork: MPMediaItemArtwork)?
+    /// Artwork URLs that would not load this session. `cachedArtwork` records
+    /// only successes, so without this a dead URL is requested again on every
+    /// play and auto-advance. Bounded, and cleared on `stop()`. Main actor only.
+    private var failedArtworkURLs: Set<URL> = []
     private var artworkFetchTask: Task<Void, Never>?
     private var endOfTrackObserver: Any?
 
@@ -147,7 +168,7 @@ class WatchAudioManager: NSObject, ObservableObject {
     // MARK: - Play
 
     func play(episode: WatchEpisode) {
-        statusText = "Setting up..."
+        statusText = WatchStatusText.settingUp
         var urlToPlay: URL?
         
         // 1. Try Local File
@@ -165,14 +186,18 @@ class WatchAudioManager: NSObject, ObservableObject {
             if let streamUrl = episode.streamUrl, let remote = URL(string: streamUrl) {
                 if isBatteryTooLow {
                     playbackSource = .none
-                    statusText = "Battery too low to stream"
+                    statusText = WatchStatusText.batteryLow
+                    // A play that bails still supersedes an earlier one still waiting below.
+                    playGeneration &+= 1
                     return
                 }
                 playbackSource = .streaming
                 urlToPlay = remote
             } else {
                 playbackSource = .none
-                statusText = "No audio source"
+                statusText = WatchStatusText.noAudioSource
+                // A play that bails still supersedes an earlier one still waiting below.
+                playGeneration &+= 1
                 return
             }
         }
@@ -183,6 +208,14 @@ class WatchAudioManager: NSObject, ObservableObject {
         stopTimer()
         player?.pause()
 
+        // Every play that gets this far bumps it, local and public ones included, so any newer play supersedes a
+        // protected stream still resolving below.
+        playGeneration &+= 1
+        let generation = playGeneration
+        // Taken now, not after an await: a newer play overwrites `playbackSource` meanwhile. A local file never reads
+        // the Keychain.
+        let streamFeedUrl = url.isFileURL ? nil : episode.feedUrl
+
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -192,18 +225,93 @@ class WatchAudioManager: NSObject, ObservableObject {
                 // (or prompts for) the mandatory Bluetooth route. Synchronous
                 // setActive(true) just throws when no route is connected.
                 _ = try await session.activate(options: [])
-                self.beginPlayback(of: episode, at: url)
+                var streamURL = url
+                var authHeaders: [String: String]?
+                // A feed with a login, mirroring AudioManager.playEpisode: resolve the
+                // redirect chain with the login first, then attach the login only where RedirectAuthPolicy lets it
+                // follow that chain. On the raw enclosure URL it would reach every cross-host tracking hop (the
+                // August 2026 bug). A feed without one skips all of this and plays as it always has.
+                if let feedUrl = streamFeedUrl,
+                   let credential = await Task.detached(operation: {
+                       WatchFeedCredentialStore.shared.credential(forFeedUrl: feedUrl)
+                   }).value {
+                    // Audio on another host gets the login only when that host asks for it: one
+                    // probe with no login decides. Audio on the feed's own host, and a host that answered 401, take
+                    // the login path below; any other answer streams with no login. `url` is the address actually
+                    // contacted (the payload already applied P3), so the route compares that host.
+                    var takesLoginPath = true
+                    if StreamLoginPolicy.route(feedURL: feedUrl, audioURL: url.absoluteString) == .otherHost {
+                        let target = StreamLoginPolicy.target(after: await self.loginProbe.probe(url.absoluteString),
+                                                              audioURL: url.absoluteString)
+                        // The probe can wait up to its 5 s timeout. A play superseded meanwhile stops here, before the
+                        // asked path's resolve sends the login.
+                        guard self.playGeneration == generation else {
+                            self.logger.info("dropped a play during its login probe: a newer play or Stop superseded it: \(episode.id)")
+                            return
+                        }
+                        takesLoginPath = target.sendsLogin
+                        // Never the URL. On the asked path the line below it says whether the login actually went.
+                        if target.sendsLogin {
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) on its login path: otherHostAsked")
+                        } else if target.isResolved {
+                            // The probe already followed the open chain to its end, so the resolve is skipped.
+                            streamURL = URL(string: target.url) ?? url
+                            authHeaders = nil
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) without its login: otherHostOpen")
+                        } else {
+                            streamURL = url
+                            authHeaders = nil
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) without its login: otherHostUnknown")
+                        }
+                    }
+                    if takesLoginPath {
+                        // nil when the resolve failed or timed out (5 s). Then the chain is unknown, and AVFoundation
+                        // would follow it carrying any header it got, so the original URL streams with no login
+                        // (stricter than the iPhone's offline branch).
+                        let resolved = await self.urlResolver.resolveUrlIfPossible(
+                            url.absoluteString, headers: ["Authorization": credential.basicAuthHeader])
+                        let resolvedURL = resolved.flatMap { URL(string: $0) }
+                        streamURL = resolvedURL ?? url
+                        authHeaders = WatchAuthPolicy.streamingHeaders(credential: credential, requested: url,
+                                                                       resolved: resolvedURL)
+                        // Always say why the login was dropped; never the URL.
+                        if authHeaders != nil {
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) with its login")
+                        } else if resolvedURL == nil {
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) without its login: unresolved")
+                        } else {
+                            self.logger.info("⟦watch-logins⟧ streaming \(episode.id) without its login: refusedByPolicy")
+                        }
+                    }
+                }
+                // Every play waits above (the audio session, and the Keychain read for any feed), so a Stop or a newer
+                // play may have superseded this one meanwhile, protected or not.
+                guard self.playGeneration == generation else {
+                    self.logger.info("dropped a play: a newer play or Stop superseded it: \(episode.id)")
+                    return
+                }
+                self.beginPlayback(of: episode, at: streamURL, authHeaders: authHeaders)
             } catch {
                 self.playbackSource = .none
-                self.statusText = "Connect Bluetooth headphones and try again"
+                self.statusText = WatchStatusText.connectHeadphones
                 self.logger.error("Audio session activation failed: \(error.localizedDescription)")
             }
         }
     }
 
     /// Player construction after the audio session is active. Main actor.
-    private func beginPlayback(of episode: WatchEpisode, at url: URL) {
-        let item = AVPlayerItem(url: url)
+    /// - Parameter authHeaders: a protected feed's login as `WatchAuthPolicy.streamingHeaders` allowed it for `url`;
+    ///   nil for every other stream and for a local file.
+    private func beginPlayback(of episode: WatchEpisode, at url: URL, authHeaders: [String: String]?) {
+        // `AVPlayerItem(url:)` offers no way to set a User-Agent; constructing
+        // the asset explicitly does. A watch download and a phone download of
+        // the same episode are two separate requests to the host, so the watch
+        // identifies itself as the watch.
+        var options: [String: Any] = [AVURLAssetHTTPUserAgentKey: HTTPUserAgent.forURL(url)]
+        // Not a declared symbol, so a literal, as in `AudioManager.assetOptions`.
+        if let authHeaders { options["AVURLAssetHTTPHeaderFieldsKey"] = authHeaders }
+        let asset = AVURLAsset(url: url, options: options)
+        let item = AVPlayerItem(asset: asset)
         player = AVPlayer(playerItem: item)
         player?.rate = Float(currentEffectiveSpeed)
         player?.play()
@@ -219,7 +327,7 @@ class WatchAudioManager: NSObject, ObservableObject {
             progress = Double(episode.position)
         }
 
-        statusText = playbackSource == .streaming ? "Streaming..." : "Playing"
+        statusText = playbackSource == .streaming ? WatchStatusText.streaming : WatchStatusText.playing
         updateNowPlayingInfo()
         setupRemoteCommands()
         logger.info("Playback started: \(episode.title) (\(self.playbackSource == .local ? "local" : "streaming"))")
@@ -234,41 +342,55 @@ class WatchAudioManager: NSObject, ObservableObject {
     // MARK: - Toggle Play/Pause
 
     func togglePlayPause() {
-        guard let p = player else { return }
-        if p.timeControlStatus == .playing {
-            pausePlayback()
-        } else {
-            p.rate = Float(currentEffectiveSpeed)
-            p.play()
-            isPlaying = true
-            statusText = playbackSource == .streaming ? "Streaming..." : "Playing"
-            updateNowPlayingPlaybackState()
+        performTransport(.toggle)
+    }
 
-            WatchComplicationRefresher.update { data in
-                data.isPlaying = self.isPlaying
-            }
+    /// Every play/pause entry point (PlayerView's button, AirPods, Now Playing) lands here. The decision reads
+    /// `isPlaying`, the listener's intent, which stays true through a buffer stall, unless
+    /// the player is `.paused` underneath it (a system interruption the watch doesn't observe).
+    func performTransport(_ command: WatchTransportDecision.Command) {
+        let playing = WatchTransportDecision.effectiveIsPlaying(
+            intent: isPlaying, playerIsPaused: player?.timeControlStatus == .paused)
+        switch WatchTransportDecision.action(for: command, isPlaying: playing) {
+        case .pause: pausePlayback()
+        case .resume: resumePlayback()
+        case .none: logger.debug("Transport command ignored: already in the requested state")
+        }
+    }
+
+    /// Resume the loaded episode and restart the 1 Hz timer, which a pause → inactive → active cycle left off.
+    private func resumePlayback() {
+        guard let p = player else { return }
+        p.rate = Float(currentEffectiveSpeed)
+        p.play()
+        isPlaying = true
+        // A pause during a stall leaves the stamp set (timerFired skips both status branches while paused);
+        // resuming starts a new stall clock instead of tripping the timeout on the first tick.
+        bufferStallStart = nil
+        statusText = playbackSource == .streaming ? WatchStatusText.streaming : WatchStatusText.playing
+        startTimer()   // refuses to run in the background; the foreground observer restarts it
+        updateNowPlayingPlaybackState()
+
+        WatchComplicationRefresher.update { data in
+            data.isPlaying = self.isPlaying
         }
     }
 
     /// Pause playback — timeControlStatus-INDEPENDENT (unconditional: pauses
     /// whatever is currently loaded; never branches on `AVPlayer.timeControlStatus`).
-    /// Extracted from `togglePlayPause()`'s pause branch (parity — same player
-    /// pause, isPlaying flip, durable position push, now-playing + complication
-    /// update) so `timerFired()`'s sleep-timer expiry can call it directly
-    /// instead of routing through `togglePlayPause()`.
+    /// The pause branch of `performTransport(_:)`, and called directly by
+    /// `timerFired()`'s sleep-timer expiry.
     ///
-    /// W34: `togglePlayPause()`'s branch condition (`p.timeControlStatus == .playing`)
-    /// is FALSE during a buffer stall even though `isPlaying` is still true —
-    /// the old code took the "else" (resume) branch when the sleep timer expired
-    /// mid-stall, silently defeating the timer instead of pausing. Calling this
-    /// helper directly (guarded by `isPlaying`, not `timeControlStatus`) fixes
-    /// that without touching `togglePlayPause()`'s own branch condition, so
-    /// behavior for manual taps is unchanged.
+    /// During a buffer stall `timeControlStatus` is not `.playing` even though
+    /// `isPlaying` is still true. The sleep timer used to route through a toggle
+    /// that branched on `timeControlStatus`, so it resumed instead of pausing.
+    /// Every manual tap and remote command decides on
+    /// `isPlaying` too (`WatchTransportDecision`).
     private func pausePlayback() {
         guard let p = player else { return }
         p.pause()
         isPlaying = false
-        statusText = "Paused"
+        statusText = WatchStatusText.paused
         // Durably push the final position to the phone so resume works after a pause.
         let secs = CMTimeGetSeconds(p.currentTime())
         if let episode = currentEpisode, secs.isFinite, secs > 0 {
@@ -288,19 +410,25 @@ class WatchAudioManager: NSObject, ObservableObject {
         let current = p.currentTime()
         let newTime = CMTimeAdd(current, CMTimeMakeWithSeconds(seconds, preferredTimescale: 1))
         p.seek(to: newTime)
-        updateProgress()
+        // The target, not p.currentTime(): the seek is asynchronous, so reading back now can return the old time.
+        let target = CMTimeGetSeconds(newTime)
+        if target.isFinite { progress = max(0, target) }
+        updateNowPlayingPlaybackState()   // with the wrist down nothing else corrects Now Playing's elapsed time
     }
     
     func seek(to seconds: Double) {
         guard let p = player else { return }
         let targetTime = CMTime(seconds: seconds, preferredTimescale: 1)
         p.seek(to: targetTime)
-        updateProgress()
+        if seconds.isFinite { progress = max(0, seconds) }
+        updateNowPlayingPlaybackState()
     }
     
     // MARK: - Stop
     
     func stop() {
+        // Ends the intent to play: a protected stream still resolving in play(episode:) must not start after a Stop.
+        playGeneration &+= 1
         // Capture and push the final position BEFORE teardown, while currentTime() is still valid.
         if let p = player, let episode = currentEpisode {
             let secs = CMTimeGetSeconds(p.currentTime())
@@ -316,14 +444,15 @@ class WatchAudioManager: NSObject, ObservableObject {
         hasSetupAudio = false
         progress = 0
         playbackSource = .none
-        statusText = "No episode"
+        statusText = WatchStatusText.noEpisode
         clearNowPlayingInfo()
         
         // Reset freeze-fix tracking state
         remoteCommandsConfigured = false
         lastPublishedProgress = nil
         lastNowPlayingUpdate = nil
-        cachedArtworkUrl = nil
+        cachedArtwork = nil
+        failedArtworkURLs.removeAll()
         bufferStallStart = nil
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
@@ -365,7 +494,7 @@ class WatchAudioManager: NSObject, ObservableObject {
             logger.debug("Skipping timer start — app is in background")
             return   // foreground observer restarts it
         }
-        // Freeze Fix #2: Reduced from 0.5s → 1.0s to cut CPU/UI pressure in half
+        // Freeze fix: reduced from 0.5s → 1.0s to cut CPU/UI pressure in half
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.timerFired()
         }
@@ -380,7 +509,7 @@ class WatchAudioManager: NSObject, ObservableObject {
         if let sleepTimer, sleepTimer.isExpired(at: Date()) {
             logger.info("Sleep timer expired — pausing")
             self.sleepTimer = nil
-            // W34: call pausePlayback() directly, NOT togglePlayPause() — during
+            // Call pausePlayback() directly, NOT togglePlayPause() — during
             // a buffer stall, timeControlStatus != .playing even though isPlaying
             // is true, so togglePlayPause()'s branch would RESUME instead of
             // pause here. pausePlayback() is timeControlStatus-independent.
@@ -392,7 +521,7 @@ class WatchAudioManager: NSObject, ObservableObject {
         
         let rawProgress = CMTimeGetSeconds(p.currentTime())
         
-        // Freeze Fix #2: Only publish @Published progress when it changes ≥1s
+        // Freeze fix: only publish @Published progress when it changes ≥1s
         // This prevents redundant SwiftUI view re-renders across the entire app
         let shouldPublish: Bool
         if let lastPub = lastPublishedProgress {
@@ -422,7 +551,7 @@ class WatchAudioManager: NSObject, ObservableObject {
         // Status update
         if let error = p.currentItem?.error {
             logger.error("Player item failed: \(error.localizedDescription)")
-            let message = "Error: \(error.localizedDescription)"
+            let message = WatchStatusText.error(error.localizedDescription)
             bufferStallStart = nil
             stop()                    // releases player, timer, audio session
             statusText = message      // stop() resets statusText — restore the error for the UI
@@ -431,16 +560,17 @@ class WatchAudioManager: NSObject, ObservableObject {
             logger.error("Player failed")
             bufferStallStart = nil
             stop()
-            statusText = "Playback failed"
+            statusText = WatchStatusText.failed
             return
         } else if p.timeControlStatus == .playing {
             bufferStallStart = nil
             if shouldPublish {
                 let mins = Int(rawProgress) / 60
                 let secs = Int(rawProgress) % 60
+                let elapsed = "\(mins):\(String(format: "%02d", secs))"
                 let newStatus = playbackSource == .streaming
-                ? "Streaming \(mins):\(String(format: "%02d", secs))"
-                : "Playing \(mins):\(String(format: "%02d", secs))"
+                ? WatchStatusText.streamingAt(elapsed)
+                : WatchStatusText.playingAt(elapsed)
                 // CAROUSEL FIX: Only publish when string actually changes.
                 // Avoids redundant @Published writes that invalidate every
                 // observing SwiftUI view each second.
@@ -454,17 +584,16 @@ class WatchAudioManager: NSObject, ObservableObject {
                 bufferStallStart = Date()
             } else if let start = bufferStallStart,
                       Date().timeIntervalSince(start) > maxBufferStallSeconds {
-                p.pause()
-                isPlaying = false
-                statusText = "Stopped: buffering too long"
+                pausePlayback()   // Now Playing rate, complication and the phone's position, like every pause
+                statusText = WatchStatusText.stalled
                 bufferStallStart = nil
                 logger.warning("Buffer stall timeout — stopping playback")
                 return
             }
-            statusText = "Buffering..."
+            statusText = WatchStatusText.buffering
         }
         
-        // Freeze Fix #3: Throttle now-playing info updates to ~5s intervals
+        // Freeze fix: throttle now-playing info updates to ~5s intervals
         if let lastUpdate = lastNowPlayingUpdate,
            Date().timeIntervalSince(lastUpdate) < 5.0 {
             // Skip this update cycle
@@ -565,38 +694,65 @@ class WatchAudioManager: NSObject, ObservableObject {
             MPMediaItemPropertyPlaybackDuration: TimeInterval(episode.duration),
         ]
         
-        // Freeze Fix #4: Only fetch artwork if URL changed (cache by URL)
+        // Freeze fix: reuse artwork already decoded rather than refetching it.
+        // It must go into `info` here, not just be skipped — publishing `info`
+        // without it is what blanked Now Playing when auto-advance moved to
+        // another episode of the same show.
+        let plan = WatchNowPlayingArtworkPlan.plan(
+            candidates: episode.artworkURLs(), cachedURL: cachedArtwork?.url,
+            failedURLs: failedArtworkURLs)
+        if plan.useCached, let cachedArtwork {
+            info[MPMediaItemPropertyArtwork] = cachedArtwork.artwork
+        }
+
         // CAROUSEL FIX: Cancel previous artwork fetch to prevent unbounded
-        // concurrent network Tasks when artwork URL changes rapidly.
-        if let artUri = episode.artUri, artUri != cachedArtworkUrl, let url = URL(string: artUri) {
-            cachedArtworkUrl = artUri
-            artworkFetchTask?.cancel()
-            artworkFetchTask = Task {
-                do {
-                    let (data, _) = try await URLSession.shared.data(from: url)
+        // concurrent network Tasks when episodes change rapidly.
+        artworkFetchTask?.cancel()
+        artworkFetchTask = nil
+        if !plan.fetch.isEmpty {
+            let episodeId = episode.id
+            artworkFetchTask = Task { @MainActor [weak self] in
+                // Try each URL in order: the episode's own image can be broken
+                // while the podcast's loads fine.
+                for url in plan.fetch {
                     guard !Task.isCancelled else { return }
-                    // 256px is ample for the watch now-playing artwork slot; bounded
-                    // decode avoids the widget-OOM crash class on a 3000px cover.
-                    if let cg = WatchArtworkDownsampler.downsample(data: data, maxPixelSize: 256) {
-                        let image = UIImage(cgImage: cg)
-                        let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                        info[MPMediaItemPropertyArtwork] = artwork
-                        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-                    } else {
-                        logger.debug("Artwork downsample returned nil for \(url.absoluteString)")
+                    // 256px is ample for the watch now-playing artwork slot.
+                    let image = await WatchArtworkLoader.load(from: url, maxPixelSize: 256)
+                    guard !Task.isCancelled, let self else { return }
+                    guard let image else {
+                        // Not cancelled, so this URL really failed: don't ask again.
+                        self.rememberFailedArtwork(url)
+                        continue
                     }
-                } catch {
-                    if !Task.isCancelled {
-                        logger.debug("Failed to load artwork: \(error.localizedDescription)")
-                    }
+                    guard self.currentEpisode?.id == episodeId else { return }
+                    // MediaPlayer calls this handler on its own queue; the block is not NS_SWIFT_SENDABLE.
+                    // `@Sendable` keeps the closure from inheriting this Task's main-actor isolation (and
+                    // its Swift 6 runtime check). The body only returns the captured image.
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+                    self.cachedArtwork = (url, artwork)
+                    // Read-modify-write: elapsed time and rate have moved on
+                    // since `info` was built. Nothing published means the
+                    // player was stopped meanwhile — don't resurrect it.
+                    guard var current = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+                    current[MPMediaItemPropertyArtwork] = artwork
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = current
+                    return
                 }
             }
         }
-        
+
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         lastNowPlayingUpdate = Date()
     }
-    
+
+    private func rememberFailedArtwork(_ url: URL) {
+        // Two URLs per episode at most; the bound is against a session that
+        // walks a very long queue of dead links.
+        if failedArtworkURLs.count >= 64 { failedArtworkURLs.removeAll() }
+        failedArtworkURLs.insert(url)
+        logger.debug("Artwork failed, not retrying this session: \(url.absoluteString)")
+    }
+
     private func updateNowPlayingProgress() {
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
@@ -620,7 +776,7 @@ class WatchAudioManager: NSObject, ObservableObject {
     private func setupRemoteCommands() {
         let commandCenter = MPRemoteCommandCenter.shared()
         
-        // Freeze Fix #1: Guard against accumulating targets on every play().
+        // Freeze fix: guard against accumulating targets on every play().
         // removeTarget(nil) clears ALL existing closures before re-adding.
         // Without this, each play() call leaks closures that are never freed,
         // linearly increasing memory usage until watchOS kills the app.
@@ -638,20 +794,20 @@ class WatchAudioManager: NSObject, ObservableObject {
         commandCenter.changePlaybackPositionCommand.removeTarget(nil)
         
         commandCenter.playCommand.isEnabled = true
-        commandCenter.playCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+        commandCenter.playCommand.addTarget { @Sendable [weak self] _ in
+            self?.performTransport(.play)
             return .success
         }
         
         commandCenter.pauseCommand.isEnabled = true
-        commandCenter.pauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+        commandCenter.pauseCommand.addTarget { @Sendable [weak self] _ in
+            self?.performTransport(.pause)
             return .success
         }
         
         commandCenter.togglePlayPauseCommand.isEnabled = true
-        commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+        commandCenter.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in
+            self?.performTransport(.toggle)
             return .success
         }
         
@@ -663,26 +819,26 @@ class WatchAudioManager: NSObject, ObservableObject {
         // sessionManager value, so in-app buttons stay live.
         commandCenter.skipBackwardCommand.isEnabled = true
         commandCenter.skipBackwardCommand.preferredIntervals = [NSNumber(value: sessionManager?.skipBackwardSeconds ?? 15)]
-        commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
+        commandCenter.skipBackwardCommand.addTarget { @Sendable [weak self] _ in
             self?.seek(by: -Double(self?.sessionManager?.skipBackwardSeconds ?? 15))
             return .success
         }
 
         commandCenter.skipForwardCommand.isEnabled = true
         commandCenter.skipForwardCommand.preferredIntervals = [NSNumber(value: sessionManager?.skipForwardSeconds ?? 30)]
-        commandCenter.skipForwardCommand.addTarget { [weak self] _ in
+        commandCenter.skipForwardCommand.addTarget { @Sendable [weak self] _ in
             self?.seek(by: Double(self?.sessionManager?.skipForwardSeconds ?? 30))
             return .success
         }
         
         commandCenter.nextTrackCommand.isEnabled = true
-        commandCenter.nextTrackCommand.addTarget { [weak self] _ in
+        commandCenter.nextTrackCommand.addTarget { @Sendable [weak self] _ in
             self?.handleTrackEnd(reason: .skipped)
             return .success
         }
         
         commandCenter.changePlaybackPositionCommand.isEnabled = true
-        commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
+        commandCenter.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
             guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
                 return .commandFailed
             }
@@ -691,5 +847,66 @@ class WatchAudioManager: NSObject, ObservableObject {
         }
         
         remoteCommandsConfigured = true
+    }
+}
+
+/// The watch player's status line, from the watch catalog. `statusText` is a `String` drawn by
+/// `Text(_: some StringProtocol)`, which never consults the catalog, so every value is localized here.
+enum WatchStatusText {
+    static var settingUp: String {
+        String(localized: "watch.status.settingUp", defaultValue: "Setting up…",
+               comment: "Apple Watch player status line while the episode's audio is being prepared. Very short: watch screen.")
+    }
+    static var batteryLow: String {
+        String(localized: "watch.status.batteryLow", defaultValue: "Battery too low to stream",
+               comment: "Apple Watch player status line when the watch battery is too low to stream an episode over the network. Very short: watch screen.")
+    }
+    static var noAudioSource: String {
+        String(localized: "watch.status.noAudioSource", defaultValue: "No audio source",
+               comment: "Apple Watch player status line when the episode is neither downloaded to the watch nor streamable. Very short: watch screen.")
+    }
+    static var connectHeadphones: String {
+        String(localized: "watch.status.connectHeadphones", defaultValue: "Connect Bluetooth headphones and try again",
+               comment: "Apple Watch player status line when playback needs Bluetooth headphones and none are connected. Very short: watch screen. 'Bluetooth' is a name.")
+    }
+    static var streaming: String {
+        String(localized: "watch.status.streaming", defaultValue: "Streaming…",
+               comment: "Apple Watch player status line while an episode starts playing over the network rather than from a download. Very short: watch screen.")
+    }
+    static var playing: String {
+        String(localized: "watch.status.playing", defaultValue: "Playing",
+               comment: "Apple Watch player status line while a downloaded episode plays. A state, not a command. Very short: watch screen.")
+    }
+    static var paused: String {
+        String(localized: "watch.status.paused", defaultValue: "Paused",
+               comment: "Apple Watch player status line while playback is paused. A state, not a command. Very short: watch screen.")
+    }
+    static var noEpisode: String {
+        String(localized: "watch.status.noEpisode", defaultValue: "No episode",
+               comment: "Apple Watch player status line when nothing is loaded. Very short: watch screen.")
+    }
+    static var failed: String {
+        String(localized: "watch.status.failed", defaultValue: "Playback failed",
+               comment: "Apple Watch player status line when the episode could not be played. Very short: watch screen.")
+    }
+    static var stalled: String {
+        String(localized: "watch.status.stalled", defaultValue: "Stopped: buffering too long",
+               comment: "Apple Watch player status line after playback was stopped because the stream kept buffering. Very short: watch screen.")
+    }
+    static var buffering: String {
+        String(localized: "watch.status.buffering", defaultValue: "Buffering…",
+               comment: "Apple Watch player status line while the stream is loading more audio. Very short: watch screen.")
+    }
+    static func error(_ description: String) -> String {
+        String(localized: "watch.status.error", defaultValue: "Error: \(description)",
+               comment: "Apple Watch player status line when playback failed with a system error. Argument 1 is the system's error description.")
+    }
+    static func streamingAt(_ elapsed: String) -> String {
+        String(localized: "watch.status.streamingAt", defaultValue: "Streaming \(elapsed)",
+               comment: "Apple Watch player status line while streaming, with the elapsed time. Argument 1 is the position as minutes:seconds, e.g. 3:07. Very short: watch screen.")
+    }
+    static func playingAt(_ elapsed: String) -> String {
+        String(localized: "watch.status.playingAt", defaultValue: "Playing \(elapsed)",
+               comment: "Apple Watch player status line while a downloaded episode plays, with the elapsed time. Argument 1 is the position as minutes:seconds, e.g. 3:07. Very short: watch screen.")
     }
 }

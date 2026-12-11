@@ -1,0 +1,8 @@
+{
+  "fixture": "account-ultra-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/account-ultra-response.json at 724531ddbb25eb698515d9ca868e97e4850c620d, vendored byte for byte (sha256 7c6650a190faf2a1b356ba96dc03334601108a889b5730c17a7cfb5ce9a7876b, 609 bytes)",
+  "server_main_commit_checked": "724531ddbb25eb698515d9ca868e97e4850c620d",
+  "server_commit_that_last_changed_the_fixture": "751c6c4c00fa8ae2f1673b7572a5dc364e8c274d",
+  "server_commit_that_added_the_fixture": "42b735446d0f8a110febf394d660820ee9a44333",
+  "used_by": "AccountUltraFixtureTests: served through YourPodsProClient.accountUltra() and resolved by UltraOfferPolicy.resolve (a live web subscription, trialing); test_theDecoder_ignoresTheFieldsItMustNotRead reads its eight web-only keys"
+}

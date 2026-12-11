@@ -20,16 +20,16 @@ final class QueueSyncRaceTests: XCTestCase {
     private let serverGuidsKey = PlayerManager.proQueueSyncServerGuidsKey
     private let syncCompletedKey = "proQueueSyncCompleted"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         defaults.removeObject(forKey: serverGuidsKey)
         defaults.removeObject(forKey: syncCompletedKey)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removeObject(forKey: serverGuidsKey)
         defaults.removeObject(forKey: syncCompletedKey)
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode") -> QueueItem {
@@ -65,11 +65,12 @@ final class QueueSyncRaceTests: XCTestCase {
     /// during the syncQueue call (simulating user adds during the await).
     /// The server response only contains the original items.
     /// The fix must detect and re-append the in-flight items.
-    func test_inFlightAddsSurviveAdopt() async {
+    func test_inFlightAddsSurviveAdopt() async throws {
         defaults.set(["ep-1", "ep-2", "ep-3"], forKey: serverGuidsKey)
         defaults.set(true, forKey: syncCompletedKey)
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         audioManager.appendToQueue((1...3).map { makeItem(id: "ep-\($0)") })
         XCTAssertEqual(audioManager.queue.count, 3, "Precondition: 3 local items")
 
@@ -123,8 +124,9 @@ final class QueueSyncRaceTests: XCTestCase {
 
     /// `isSyncingQueue` should be true during syncQueueWithServer
     /// and false after it completes.
-    func test_debounceSuppressionDuringSync() async {
+    func test_debounceSuppressionDuringSync() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         audioManager.appendToQueue([makeItem(id: "ep-1")])
 
         let serverItems = [makeSyncItem(guid: "ep-1", sortOrder: 1)]
@@ -157,11 +159,12 @@ final class QueueSyncRaceTests: XCTestCase {
 
     /// When in-flight items are detected and re-appended, they must be
     /// present in the queue so a subsequent debounced push can deliver them.
-    func test_inFlightAddsPresentAfterSync() async {
+    func test_inFlightAddsPresentAfterSync() async throws {
         defaults.set(["ep-1", "ep-2", "ep-3"], forKey: serverGuidsKey)
         defaults.set(true, forKey: syncCompletedKey)
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         audioManager.appendToQueue((1...3).map { makeItem(id: "ep-\($0)") })
 
         let serverItems = (1...3).map { makeSyncItem(guid: "ep-\($0)", sortOrder: $0) }
@@ -202,11 +205,12 @@ final class QueueSyncRaceTests: XCTestCase {
 
     /// In-flight items haven't been acknowledged by the server.
     /// They must NOT be in `proQueueSyncServerGuids`.
-    func test_inFlightAddsNotInServerGuids() async {
+    func test_inFlightAddsNotInServerGuids() async throws {
         defaults.set(["ep-1", "ep-2", "ep-3"], forKey: serverGuidsKey)
         defaults.set(true, forKey: syncCompletedKey)
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         audioManager.appendToQueue((1...3).map { makeItem(id: "ep-\($0)") })
 
         let serverItems = (1...3).map { makeSyncItem(guid: "ep-\($0)", sortOrder: $0) }
@@ -247,11 +251,12 @@ final class QueueSyncRaceTests: XCTestCase {
     // MARK: - Test 5: No in-flight adds — normal sync unchanged
 
     /// When no items are added during sync, behavior is identical to before.
-    func test_noInFlightAdds_normalSyncUnchanged() async {
+    func test_noInFlightAdds_normalSyncUnchanged() async throws {
         defaults.set(["ep-1", "ep-2", "ep-3"], forKey: serverGuidsKey)
         defaults.set(true, forKey: syncCompletedKey)
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         audioManager.appendToQueue((1...3).map { makeItem(id: "ep-\($0)") })
 
         let serverItems = (1...3).map { makeSyncItem(guid: "ep-\($0)", sortOrder: $0) }

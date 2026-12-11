@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<opml version="2.0">
+  <head><title>gpodder.net subscriptions</title></head>
+  <body>
+    <outline xmlUrl="http://feeds.feedburner.com/linuxoutlaws" title="Linux Outlaws" text="Linux Outlaws" type="rss"/>
+    <outline xmlUrl="https://example.org/no-title.xml" type="rss"/>
+  </body>
+</opml>

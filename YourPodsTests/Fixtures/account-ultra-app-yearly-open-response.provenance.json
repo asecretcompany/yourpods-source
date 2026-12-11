@@ -1,0 +1,8 @@
+{
+  "fixture": "account-ultra-app-yearly-open-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/account-ultra-app-yearly-open-response.json at b042c82e2f58ecfffb0aea9ebd149d1d32152eb3, vendored byte for byte (sha256 570121a75291d5047bb0ef14b1c80d6cbca123d23a9661a8856981c84254de57, 1124 bytes)",
+  "server_main_commit_checked": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "server_commit_that_last_changed_the_fixture": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "server_commit_that_added_the_fixture": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "used_by": "AccountUltraFixtureTests: its body served through YourPodsProClient.accountUltra() (test_everyFixture_decodesThroughTheRealClientMethod, which also holds `appStoreYearlyOpen` to the file), and the decoded answer resolved by UltraOfferPolicy.resolve and UltraOfferPolicy.offersYearly on every channel, platform, storefront and session-state value (test_everyFixture_resolvesToTheExpectedOffer); test_theVendoredFixtures_matchTheProvenance holds these bytes to this record"
+}

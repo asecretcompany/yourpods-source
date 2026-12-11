@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-sync-request-position-absent.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-sync-request-position-absent.json at 6d463caa7188eabc9024009c81814b3d4adf7d0a, vendored with its descriptive text shortened for this repository (sha256 83bdbb40c27f0e37535617774bdde275c1677df2aff21c80c943bb6dc1e88454)",
+  "server_main_commit_checked": "6d463caa7188eabc9024009c81814b3d4adf7d0a",
+  "server_commit_that_last_changed_the_fixture": "a20aa70eb67584c36267fb86bc9ea3d0cdbf8b33",
+  "server_commit_that_added_the_fixture": "dffa08fa0a93e0898ccfdd50fad71ea25e2b8bcb",
+  "used_by": "PlaybackCASWireTests.test_versionedClearWithoutAPosition_matchesTheServersFixture: the real client's snake_case body compared with legacySnake"
+}

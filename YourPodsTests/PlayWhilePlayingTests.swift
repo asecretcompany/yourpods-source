@@ -6,18 +6,18 @@ import XCTest
 @MainActor
 final class PlayWhilePlayingTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", durationSeconds: Int = 3600) -> QueueItem {
@@ -35,12 +35,14 @@ final class PlayWhilePlayingTests: XCTestCase {
     }
 
     @MainActor
-    func test_INTEGRATION_playNewEpisode_preservesCurrentAtTopOfQueue() {
+    func test_INTEGRATION_playNewEpisode_preservesCurrentAtTopOfQueue() async throws {
         // SCENARIO: User is at position 1500 of episode A. They tap "Play" on episode B.
         // A should be preserved at the top of Up Next with its current position.
 
         // GIVEN: Listening to A at position 1500, C already in queue
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B")
         let episodeC = makeItem(id: "ep-c", title: "Episode C")
@@ -55,7 +57,7 @@ final class PlayWhilePlayingTests: XCTestCase {
         }
 
         // WHEN: User taps "Play" on episode B (preserveCurrent: true)
-        manager.testablePreserveAndSwitch(to: episodeB, preserveCurrent: true)
+        await manager.playEpisode(episodeB, preserveCurrent: true)
 
         // THEN: B is now current
         XCTAssertEqual(manager.currentItem?.id, "ep-b",
@@ -77,12 +79,59 @@ final class PlayWhilePlayingTests: XCTestCase {
                        "New episode B should start at position 0")
     }
 
-    func test_INTEGRATION_playNewEpisode_doesNotDuplicateInQueue() {
+    // MARK: - The real playEpisode path
+
+    /// Drives the REAL `AudioManager.playEpisode(preserveCurrent:)` from an Up Next tap.
+    ///
+    /// Every test in this class calls the real method. They used to call a hand-copied
+    /// duplicate of `playEpisode`'s preserve block, which stayed green while production
+    /// drifted — and that block is exactly what changed when the paused
+    /// handoff turned out to pass `preserveCurrent: false` while logging "(local preserved)".
+    /// A mirror cannot catch a bug of that shape; only calling the real method can.
+    ///
+    /// An offline `networkMonitor` makes `playEpisode` skip network URL
+    /// resolution, and the fixture's `positionSeconds` is 0 so nothing awaits a
+    /// seek against an unreachable asset — an awaited seek never completes under
+    /// the simulator and hangs the run with no output.
+    @MainActor
+    func test_REAL_playEpisode_tapUpNextRow_returnsCurrentToQueue() async {
+        // GIVEN: A is playing at 500s, B and C are in Up Next
+        let manager = AudioManager()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
+        let episodeA = makeItem(id: "ep-a", title: "Episode A")
+        let episodeB = makeItem(id: "ep-b", title: "Episode B")
+        let episodeC = makeItem(id: "ep-c", title: "Episode C")
+        manager.currentItem = episodeA
+        manager.appendToQueue([episodeB, episodeC])
+        manager.testableSetPlaybackState(position: 500, duration: 3600)
+        if var updated = manager.currentItem {
+            updated.positionSeconds = 500
+            manager.currentItem = updated
+        }
+
+        // WHEN: the user taps B in the Up Next list — the production call
+        await manager.playEpisode(
+            episodeB,
+            initialPosition: TimeInterval(episodeB.positionSeconds),
+            preserveCurrent: true
+        )
+
+        // THEN: B is current, and A has RETURNED to the top of Up Next
+        XCTAssertEqual(manager.currentItem?.id, "ep-b", "B should be current after the tap")
+        XCTAssertEqual(manager.queue.map(\.id), ["ep-a", "ep-c"],
+                       "Currently-playing A must return to Up Next at the top; C stays after it")
+        XCTAssertEqual(manager.queue.first?.positionSeconds, 500,
+                       "A's playback position must be preserved when it returns to the queue")
+    }
+
+    func test_INTEGRATION_playNewEpisode_doesNotDuplicateInQueue() async throws {
         // SCENARIO: User plays episode B which is already in the queue.
         // B should NOT appear twice in the queue.
 
         // GIVEN: A is playing, B and C are in queue
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B")
         let episodeC = makeItem(id: "ep-c", title: "Episode C")
@@ -91,7 +140,7 @@ final class PlayWhilePlayingTests: XCTestCase {
         manager.testableSetPlaybackState(position: 500, duration: 3600)
 
         // WHEN: User taps "Play" on episode B (which is already in queue)
-        manager.testablePreserveAndSwitch(to: episodeB, preserveCurrent: true)
+        await manager.playEpisode(episodeB, preserveCurrent: true)
 
         // THEN: B is current
         XCTAssertEqual(manager.currentItem?.id, "ep-b")

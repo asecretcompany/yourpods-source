@@ -74,6 +74,21 @@ final class ProEntitlementSignInTests: XCTestCase {
         }
     }
 
+    /// Synthesized decoding ignores unknown session keys, so a forward-added field must
+    /// leave the Pro verdict unchanged.
+    func test_proSessionResponse_ignoresAnUnknownSessionField() throws {
+        let decoder = JSONDecoder()
+        let extraField = "futureEntitlement"
+        for isPro in [true, false] {
+            var body = try XCTUnwrap(String(data: sessionJSON(accountTier: "pro", isEarlyAdopter: false,
+                                                              isPro: isPro), encoding: .utf8))
+            body.removeLast()                       // the closing brace
+            body += ", \"\(extraField)\": true}"
+            let session = try decoder.decode(ProSessionResponse.self, from: Data(body.utf8))
+            XCTAssertEqual(session.isProEntitled, isPro, "unknown fields must not change the Pro verdict")
+        }
+    }
+
     /// The server's `earlyAdopterPricingEligible` field must decode (drives which
     /// offering the paywall shows). Absent on legacy servers → nil.
     func test_proSessionResponse_decodesEarlyAdopterPricingEligible() throws {
@@ -133,6 +148,21 @@ final class ProEntitlementSignInTests: XCTestCase {
             from: sessionJSON(accountTier: "sync", isEarlyAdopter: true, isPro: true))
         manager.applyServerSession(session)
         XCTAssertTrue(manager.isPro, "Server's authoritative isPro=true must set Pro")
+    }
+
+    /// Sync Unlock: every applied session also reports its tier and email, so the gate can file the
+    /// server's verdict under the account it describes.
+    func test_applyServerSession_reportsTheTierAndAccount() throws {
+        let manager = SubscriptionManager()
+        var reported: [(String?, Bool, String?)] = []
+        manager.onAccountTier = { reported.append(($0, $1, $2)) }
+        let session = try JSONDecoder().decode(
+            ProSessionResponse.self, from: sessionJSON(accountTier: "pending", isEarlyAdopter: false, isPro: false))
+        manager.applyServerSession(session)
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(reported.first?.0, "pending")
+        XCTAssertEqual(reported.first?.1, false)
+        XCTAssertEqual(reported.first?.2, "a@b.com")
     }
 
     // MARK: - 3. End-to-end wire decode via validateSession()

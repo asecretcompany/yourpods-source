@@ -21,8 +21,8 @@ final class AutoQueueIntegrationTests: XCTestCase {
     
     private let testProfileId = "test-profile-autoqueue-integration"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         
         // SwiftData in-memory
@@ -36,12 +36,13 @@ final class AutoQueueIntegrationTests: XCTestCase {
         // Wire up real components
         podcastManager = PodcastManager(modelContext: context)
         audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
         settingsManager = SettingsManager()
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         podcastManager = nil
         audioManager = nil
@@ -49,7 +50,7 @@ final class AutoQueueIntegrationTests: XCTestCase {
         settingsManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -221,6 +222,23 @@ final class AutoQueueIntegrationTests: XCTestCase {
                        "Priority auto-queue should insert before existing items")
     }
     
+    /// Audit 04.3: the candidates come from one fetch bounded by the back-catalogue cut-off. Pins what the bound keeps:
+    /// an episode newer than the cut-off and an undated one pass, an older one does not.
+    func test_getAutoQueueCandidates_appliesTheBackCatalogueCutoff_andKeepsUndatedEpisodes() throws {
+        let url = "https://example.com/cutoff-feed"
+        let podcast = insertPodcast(url: url, episodeCount: 3)      // 1, 2 and 3 days old
+        let undated = Episode(guid: "undated", title: "Undated", audioUrl: "https://example.com/undated.mp3",
+                              pubDate: nil, durationSeconds: 3600, podcast: podcast)
+        context.insert(undated)
+        podcast.effectiveSettings.markedPlayedBefore = Date().addingTimeInterval(-1.5 * 86400)
+        try context.save()
+
+        let candidates = podcastManager.getAutoQueueCandidates(for: podcast, globalDefault: .normal)
+
+        XCTAssertEqual(Set(candidates.map(\.title)), ["Episode 1", "Undated"],
+                       "newer than the cut-off, or undated: eligible; the back catalogue is not")
+    }
+
     /// Verifies most recent episode from each subscription gets queued.
     func test_autoQueueExistingEpisodes_queuesOnePerSubscription() {
         // GIVEN: Two podcasts with episodes and global auto-queue = .normal
@@ -292,5 +310,90 @@ final class AutoQueueIntegrationTests: XCTestCase {
         // THEN: Queue should remain empty
         XCTAssertTrue(audioManager.queue.isEmpty,
                       "No episodes should be queued when all are played")
+    }
+
+    // MARK: - Settings precedence: per-podcast (Library) over global (Settings)
+
+    /// The per-podcast Auto-Queue mode wins over the global default in BOTH
+    /// directions — Play Next over a global Add to Queue, and Add to Queue over a
+    /// global Play Next. Only `.off` over `.normal` was pinned before.
+    func test_autoQueueExistingEpisodes_perPodcastModeOverridesGlobal_placement() {
+        let cases: [(perPodcast: AutoQueueMode, global: AutoQueueMode, expectTop: Bool)] = [
+            (.priority, .normal,   true),
+            (.normal,   .priority, false),
+        ]
+        for (i, c) in cases.enumerated() {
+            audioManager.clearQueue()
+            audioManager.appendToQueue([makeExistingItem(id: "existing-\(i)")])
+            let url = "https://example.com/precedence-\(i)"
+            let podcast = insertPodcast(url: url, episodeCount: 1)
+            podcast.effectiveSettings.autoQueueMode = c.perPodcast
+            try! context.save()
+            settingsManager.defaultAutoQueueMode = c.global
+
+            podcastManager.autoQueueExistingEpisodes(playerManager: playerManager, settingsManager: settingsManager)
+
+            let queuedId = podcast.episodes.first!.guid
+            XCTAssertEqual(audioManager.queue.count, 2, "case \(i)")
+            XCTAssertEqual(audioManager.queue.firstIndex { $0.id == queuedId }, c.expectTop ? 0 : 1,
+                           "case \(i): per-podcast \(c.perPodcast) must override global \(c.global)")
+        }
+    }
+
+    // MARK: - Manual Play Next on an already-queued episode
+
+    /// Scenario: the Home "Recently Updated" flow. Auto-queue (Add to Queue) puts a
+    /// new episode at the bottom; the same episode is still shown in Recently
+    /// Updated, and long-press → Play Next must move it to the top. It used to be a
+    /// silent no-op (insertNext drops ids already in the queue), so the episode
+    /// stayed at the bottom.
+    func test_playNext_movesAlreadyAutoQueuedEpisode_toTop() {
+        audioManager.appendToQueue([makeExistingItem(id: "existing-a"), makeExistingItem(id: "existing-b")])
+        let podcast = insertPodcast(url: "https://example.com/recent-feed", episodeCount: 1)
+        settingsManager.defaultAutoQueueMode = .normal
+        podcastManager.autoQueueExistingEpisodes(playerManager: playerManager, settingsManager: settingsManager)
+        let episode = podcast.episodes.first!
+        XCTAssertEqual(audioManager.queue.last?.id, episode.guid, "Precondition: auto-queued at the bottom")
+
+        playerManager.addToQueue(episode, playNext: true)
+
+        XCTAssertEqual(audioManager.queue.map(\.id), [episode.guid, "existing-a", "existing-b"],
+                       "Play Next must move the already-queued episode to the top without duplicating it")
+    }
+
+    /// Add to Queue on an episode that is already queued leaves its position alone.
+    func test_addToQueue_alreadyQueuedEpisode_keepsPosition() {
+        let podcast = insertPodcast(url: "https://example.com/keep-feed", episodeCount: 1)
+        let episode = podcast.episodes.first!
+        playerManager.addToQueue(episode, playNext: true)
+        audioManager.appendToQueue([makeExistingItem(id: "existing-a")])
+
+        playerManager.addToQueue(episode, playNext: false)
+
+        XCTAssertEqual(audioManager.queue.map(\.id), [episode.guid, "existing-a"])
+    }
+
+    /// EDGE: Play Next on the now-playing episode never puts it into Up Next.
+    func test_playNext_currentlyPlayingEpisode_isNotQueued() {
+        let podcast = insertPodcast(url: "https://example.com/playing-feed", episodeCount: 1)
+        let episode = podcast.episodes.first!
+        audioManager.currentItem = QueueItem.from(episode: episode)
+
+        playerManager.addToQueue(episode, playNext: true)
+
+        XCTAssertTrue(audioManager.queue.isEmpty)
+    }
+
+    private func makeExistingItem(id: String) -> QueueItem {
+        QueueItem(
+            id: id,
+            title: "Already Queued \(id)",
+            podcastTitle: "Other Pod",
+            audioUrl: "https://example.com/\(id).mp3",
+            artworkUrl: nil,
+            durationSeconds: 1800,
+            podcastUrl: "https://example.com/other",
+            pubDate: nil
+        )
     }
 }

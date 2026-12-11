@@ -21,19 +21,19 @@ final class PlaybackSyncCoordinatorTests: XCTestCase {
 
     private let epUrl = "https://cdn.example.com/ep1.mp3"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("coordinator-tests-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         store = PlaybackBaselineStore(fileURL: tempDir.appendingPathComponent("baselines.json"))
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: tempDir)
         tempDir = nil
         store = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Builders
@@ -83,7 +83,8 @@ final class PlaybackSyncCoordinatorTests: XCTestCase {
             pushed: pushed,
             strategy: strategy,
             store: store,
-            attempt: attempt
+            attempt: attempt,
+            pushedVersioned: true
         )
     }
 
@@ -135,7 +136,13 @@ final class PlaybackSyncCoordinatorTests: XCTestCase {
         )
     }
 
-    func test_conflict_adoptOutcome_advancesBaselineToServerVersion() {
+    /// `apply()` must NOT record the agreement itself. `PlayerManager.applyPlaybackAdopt`
+    /// has its own `currentItem` guard — the episode can change mid-flight — that can still
+    /// discard this `Adopt`; recording here, before that guard runs, could claim an
+    /// agreement for a value provably never taken (`PlaybackBaselineStore`'s own stated
+    /// invariant: never record on a value not accepted). `version` travels WITH the `Adopt`
+    /// so the caller can record it itself, once its guard passes.
+    func test_conflict_adoptOutcome_emitsAdoptCarryingVersion_butDoesNotRecordTheAgreementItself() {
         store.recordAgreement(episodeUrl: epUrl, version: 5, completed: false)
 
         // Within tolerance, server larger → adopt the server's value wholesale.
@@ -146,7 +153,10 @@ final class PlaybackSyncCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(outcome.adopts.map(\.episodeUrl), [epUrl])
         XCTAssertEqual(outcome.adopts.first?.position, 831)
-        XCTAssertEqual(store.baseline(for: epUrl)?.syncedVersion, 12, "an adopt IS an agreement")
+        XCTAssertEqual(outcome.adopts.first?.version, 12,
+                       "the Adopt must carry the version so the caller can record it after its own guard passes")
+        XCTAssertEqual(store.baseline(for: epUrl)?.syncedVersion, 5,
+                       "apply() alone must not advance the baseline — an adopt is only a proposal until the caller's guard confirms it landed")
     }
 
     /// The device won, so the resolved value is one the server does not hold yet. The
@@ -183,6 +193,23 @@ final class PlaybackSyncCoordinatorTests: XCTestCase {
         XCTAssertTrue(outcome.rePushes.isEmpty)
         XCTAssertTrue(outcome.prompts.isEmpty)
         XCTAssertEqual(store.baseline(for: epUrl)?.syncedVersion, 5)
+    }
+
+    /// A stop answered by a row that still shows the episode as now-playing is not an agreement, even where
+    /// the playing side's position wins the ladder and matches. It comes back as a re-push with the conflict's
+    /// version, never as an adopt (which `applyPlaybackAdopt` drops with nothing loaded), and the baseline stays put
+    /// until that re-push is acked.
+    func test_conflict_onAStop_whileTheServerStillPlays_emitsARePush_notAnAdopt() {
+        store.recordAgreement(episodeUrl: epUrl, version: 8, completed: false)
+
+        let out = apply(
+            response(conflicts: [conflict(serverPosition: 2167, serverNowPlaying: true, version: 12)]),
+            pushed: pushed(2167, nowPlaying: false)
+        )
+
+        XCTAssertTrue(out.adopts.isEmpty, "a stop against a playing row is not an agreement: \(out.adopts)")
+        XCTAssertEqual(out.rePushes, [.init(episodeUrl: epUrl, position: 2167, completed: false, baseVersion: 12)])
+        XCTAssertEqual(store.baseline(for: epUrl)?.syncedVersion, 8, "the baseline does not advance on the conflict")
     }
 
     /// Ladder (d) under `.ask` — the only path that reaches the user.

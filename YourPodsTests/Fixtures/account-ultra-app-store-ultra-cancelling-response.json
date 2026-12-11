@@ -1,0 +1,32 @@
+{
+  "endpoint": "GET /account/ultra",
+  "contract": "SYNC_CONTRACT.md §10.1",
+  "note": "Auto-renew is off; Ultra lasts to `renewsAt`.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "salesOpen": true,
+        "appStoreSalesOpen": true,
+        "appStoreSandboxOk": false,
+        "priceCents": 999,
+        "allowance": 1584,
+        "hoursPerMonth": 24,
+        "episodesPerMonth": 24,
+        "trial": { "eligible": false, "days": 0, "allowance": 176, "hours": 2, "episodes": 2 },
+        "proVia": "app_store",
+        "subscription": {
+          "status": "active",
+          "trialEndsAt": null,
+          "renewsAt": "2026-12-19T15:04:05.123Z",
+          "cancelAtPeriodEnd": true,
+          "switchToProAt": null,
+          "proFirstChargeAt": null,
+          "via": "app_store",
+          "manageUrl": "https://apps.apple.com/account/subscriptions"
+        },
+        "keptProUntil": null
+      }
+    }
+  ]
+}

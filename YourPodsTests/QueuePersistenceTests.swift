@@ -6,24 +6,20 @@ import XCTest
 @MainActor
 final class QueuePersistenceTests: XCTestCase {
 
-    private let defaults = UserDefaults.standard
+    private var fixture: AudioPersistenceFixture?
     private let queueKey = "savedQueue"
     private let currentItemKey = "savedCurrentItem"
     private let positionKey = "savedCurrentPosition"
 
-    override func setUp() {
-        super.setUp()
-        // Clean slate for each test
-        defaults.removeObject(forKey: queueKey)
-        defaults.removeObject(forKey: currentItemKey)
-        defaults.removeObject(forKey: positionKey)
+    override func setUp() async throws {
+        try await super.setUp()
+        fixture = try AudioPersistenceFixture()
     }
 
-    override func tearDown() {
-        defaults.removeObject(forKey: queueKey)
-        defaults.removeObject(forKey: currentItemKey)
-        defaults.removeObject(forKey: positionKey)
-        super.tearDown()
+    override func tearDown() async throws {
+        try fixture?.cleanUp()
+        fixture = nil
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode") -> QueueItem {
@@ -42,16 +38,19 @@ final class QueuePersistenceTests: XCTestCase {
 
     // MARK: - Round-trip
 
-    func test_persistAndRestoreQueue_roundTrip() {
+    func test_persistAndRestoreQueue_roundTrip() async throws {
+        let fixture = try XCTUnwrap(fixture)
         // GIVEN: An AudioManager with items in the queue
-        let manager = AudioManager()
+        let manager = try await fixture.makeManager()
         let item1 = makeItem(id: "ep-1", title: "First Episode")
         let item2 = makeItem(id: "ep-2", title: "Second Episode")
         manager.appendToQueue([item1, item2])
 
+        _ = try await manager.flushQueuePersistence()
+
         // WHEN: A fresh AudioManager restores the queue
-        let restored = AudioManager()
-        restored.restoreQueue()
+        let restored = try await fixture.makeManager()
+        try await restored.restoreQueue()
 
         // THEN: The restored queue matches
         XCTAssertEqual(restored.queue.count, 2, "Queue should survive persist/restore cycle")
@@ -62,19 +61,20 @@ final class QueuePersistenceTests: XCTestCase {
 
     // MARK: - CurrentItem preservation (the specific bug)
 
-    func test_restoreQueue_doesNotDeleteCurrentItem() {
+    func test_restoreQueue_doesNotDeleteCurrentItem() async throws {
+        let fixture = try XCTUnwrap(fixture)
         // GIVEN: Both a queue and a currentItem are saved to UserDefaults
         let encoder = JSONEncoder()
         let queueItems = [makeItem(id: "q-1"), makeItem(id: "q-2")]
         let currentItem = makeItem(id: "current-1", title: "Now Playing")
 
-        defaults.set(try! encoder.encode(queueItems), forKey: queueKey)
-        defaults.set(try! encoder.encode(currentItem), forKey: currentItemKey)
-        defaults.set(120.5, forKey: positionKey)
+        fixture.defaults.set(try encoder.encode(queueItems), forKey: queueKey)
+        fixture.defaults.set(try encoder.encode(currentItem), forKey: currentItemKey)
+        fixture.defaults.set(120.5, forKey: positionKey)
 
         // WHEN: restoreQueue is called
-        let manager = AudioManager()
-        manager.restoreQueue()
+        let manager = try await fixture.makeManager()
+        try await manager.restoreQueue()
 
         // THEN: Both queue AND currentItem should be restored
         XCTAssertEqual(manager.queue.count, 2, "Queue should be restored")
@@ -85,19 +85,21 @@ final class QueuePersistenceTests: XCTestCase {
 
     // MARK: - Position persistence
 
-    func test_persistQueue_savesCurrentItemAndPosition() {
+    func test_persistQueue_savesCurrentItemAndPosition() async throws {
+        let fixture = try XCTUnwrap(fixture)
         // GIVEN: An AudioManager with a currentItem
-        let manager = AudioManager()
+        let manager = try await fixture.makeManager()
         manager.currentItem = makeItem(id: "playing-1", title: "Active Episode")
         // Trigger persist by mutating the queue
         manager.appendToQueue([makeItem(id: "next-1")])
 
-        // WHEN: Reading the saved data directly
-        let savedItemData = defaults.data(forKey: currentItemKey)
-        let savedItem = savedItemData.flatMap { try? JSONDecoder().decode(QueueItem.self, from: $0) }
+        // WHEN: The real write completes and a fresh manager reads it
+        _ = try await manager.flushQueuePersistence()
+        let restored = try await fixture.makeManager()
+        try await restored.restoreQueue()
 
         // THEN: currentItem is persisted
-        XCTAssertNotNil(savedItem, "currentItem should be persisted to UserDefaults")
-        XCTAssertEqual(savedItem?.id, "playing-1")
+        XCTAssertNotNil(restored.currentItem, "currentItem should be persisted")
+        XCTAssertEqual(restored.currentItem?.id, "playing-1")
     }
 }

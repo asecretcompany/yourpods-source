@@ -19,8 +19,8 @@ final class WatchMarkPlayedBridgeTests: XCTestCase {
 
     private let testProfileId = "test-profile-watch-bridge"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -31,12 +31,12 @@ final class WatchMarkPlayedBridgeTests: XCTestCase {
         podcastManager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         podcastManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -136,7 +136,7 @@ final class WatchMarkPlayedBridgeTests: XCTestCase {
                               audioUrl: "https://example.com/unloaded.mp3"),
             ]
         )
-        let outcome = await podcastManager.syncStore.applyFeedResults([feedResult])
+        let outcome = await podcastManager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         XCTAssertEqual(outcome.newEpisodeGuids, ["watch-guid-unloaded"])
         // Deliberately NOT calling reconcileAfterBackgroundWrites() — see doc comment.
 

@@ -1,0 +1,8 @@
+{
+  "fixture": "account-ultra-app-store-ultra-cancelling-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/account-ultra-app-store-ultra-cancelling-response.json at 724531ddbb25eb698515d9ca868e97e4850c620d, vendored byte for byte (sha256 98edb2bd575842e4fa42176c0798879b7781da18d4cbdcf012a8c3fe5e5f88a7, 941 bytes)",
+  "server_main_commit_checked": "724531ddbb25eb698515d9ca868e97e4850c620d",
+  "server_commit_that_last_changed_the_fixture": "a18300ecfcdad820f27f91cf1e9396aea9c239a8",
+  "server_commit_that_added_the_fixture": "a18300ecfcdad820f27f91cf1e9396aea9c239a8",
+  "used_by": "AccountUltraFixtureTests: its body served through YourPodsProClient.accountUltra() (test_everyFixture_decodesThroughTheRealClientMethod) and the decoded answer resolved by UltraOfferPolicy.resolve on every channel, platform, storefront and session-state value (test_everyFixture_resolvesToTheExpectedOffer); test_theVendoredFixtures_matchTheProvenance holds these bytes to this record"
+}

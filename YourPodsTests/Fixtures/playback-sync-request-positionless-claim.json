@@ -1,0 +1,21 @@
+{
+  "endpoint": "POST /api/yourpods/playback/sync",
+  "contract": "SYNC_CONTRACT.md §1.7 (implementation 2: omit the position), §1.5 server rule 1 (absent is not zero; the versioned arm's event-time branch). A cold-start play on a restored, never-observed position claims nowPlaying with positionSec omitted, stamped with the play time. Its contract text is §1.7 \"A cold-start play claims without a position\" (2026-10-30).",
+  "note": "A cold-start play: the device restored the episode from storage and the user pressed play, but this launch has not yet observed the playhead hold any value, so the restored position cannot be stamped honestly (§1.7). It claims nowPlaying:true with NO positionSec key and NO completed key, and sends clientUpdatedAt set to the instant of the play. The first real engine reading, pushed later with its own observation time, supplies the position. baseVersion 1 matches a row the account already holds (the parity test seeds one resting at 828, not playing, stamped 2026-07-30T01:00:00Z); against an account with no row this body would insert one at position 0 (§1.7), so do not try it cold. Server outcome: accepted, not conflicted; the stored position (828) and completion flag are kept; nowPlaying is set; client_updated_at moves forward to the play time (it is the greater of the stored and pushed times); the version bumps. As for any stamped claim, now-playing is cleared only on other episodes whose claim is not newer than the play, and a newer claim on another episode keeps this one from setting the flag. Consequence, accepted on purpose and the same as for a stamped pause: a reading stamped before the play that arrives after this claim (for example an older stop or pause still in a device's outbox) is older than the row, so it is accepted but kept out and its position and flags do not land. That is why iOS replays its own outbox before it sends this claim (agreed with the iOS side, 2026-10-29). Omitting a key is not the same as sending 0, false or null.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/show.xml",
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "episodeGuid": "ep-42-guid",
+    "nowPlaying": true,
+    "clientUpdatedAt": "2026-07-30T02:00:00Z",
+    "baseVersion": 1
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/show.xml",
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "episode_guid": "ep-42-guid",
+    "now_playing": true,
+    "client_updated_at": "2026-07-30T02:00:00Z",
+    "base_version": 1
+  }
+}

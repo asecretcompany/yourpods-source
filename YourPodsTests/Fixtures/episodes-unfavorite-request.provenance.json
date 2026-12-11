@@ -1,0 +1,7 @@
+{
+  "fixture": "episodes-unfavorite-request.json",
+  "source": "yourpods-pro commit a43051f8b5b316aef502a176b5946d34123417f4 docs/sync-contract/fixtures/episodes-unfavorite-request.json, vendored with its descriptive text shortened for this repository (sha256 cbeec4b01a987b1b5b7cc4e6af1116a65a28ba13086d337f7772689fbf30379d, 1019 bytes)",
+  "server_main_commit_checked": "a43051f8b5b316aef502a176b5946d34123417f4",
+  "server_commit_that_last_changed_the_fixture": "1a549220a24579f0b9c205bc35b324cc1795faf3",
+  "used_by": "ProUnfavoriteBatchWireTests.test_unfavoriteEpisodes_encodesTheFixturesCanonical: the real client's body equals canonical on episodeUrl, the one key the handler reads; podcastUrl, episodeGuid and title are the keys it ignores and this client leaves out"
+}

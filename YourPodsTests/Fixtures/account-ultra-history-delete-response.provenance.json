@@ -1,0 +1,8 @@
+{
+  "fixture": "account-ultra-history-delete-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/account-ultra-history-delete-response.json at ef2a74c2d910946d47519c3b48ef3f72c7442ec3, vendored byte for byte (sha256 f9fbc5ec5df220ce6f1c6f3eebf053ffb65a4148f29945e246a51d76979263b0, 1282 bytes)",
+  "server_main_commit_checked": "ef2a74c2d910946d47519c3b48ef3f72c7442ec3",
+  "server_commit_that_last_changed_the_fixture": "9aed4af99195041f45597be12143a9527f86b03a",
+  "server_commit_that_added_the_fixture": "152dd70d498b565954c7845bd66434f6ca445bca",
+  "used_by": "UltraHistoryPurgeTests: served through YourPodsProClient.deleteUltraHistory() and decoded as UltraHistoryPurgeAnswer"
+}

@@ -31,8 +31,8 @@ final class CompletionOutboxBaselineTests: XCTestCase {
     private let deviceId = "test-device-completion-baseline"
     private let epUrl = "https://cdn.example.com/completed-ep.mp3"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -46,7 +46,7 @@ final class CompletionOutboxBaselineTests: XCTestCase {
         baselines = PlaybackBaselineStore(fileURL: tempDir.appendingPathComponent("baselines.json"))
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         try? FileManager.default.removeItem(at: tempDir)
         baselines = nil
@@ -54,7 +54,7 @@ final class CompletionOutboxBaselineTests: XCTestCase {
         tempDir = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -249,5 +249,39 @@ final class CompletionOutboxBaselineTests: XCTestCase {
             baselines.baseline(for: epUrl)?.syncedVersion, 5,
             "recording the server's version off a conflict claims an agreement that does not exist"
         )
+    }
+
+    // MARK: - An ack for a row another device is playing
+
+    /// The server's sync contract: a completion pushes `nowPlaying: false`. An ack reading `true` names
+    /// a row another device's newer claim keeps playing, which this device does not hold, so its version is not recorded:
+    /// `PlaybackSyncCoordinator.apply` already keeps the prior baseline for that ack. Absent `nowPlaying` records as before. The
+    /// entry leaves the outbox either way, because `accepted[]` names it.
+    func test_drain_anAckReadingNowPlaying_keepsThePriorBaseline_andStillRetiresTheEntry_table() async {
+        let rows: [(name: String, batch: Bool, ackNowPlaying: Bool?, expectedVersion: Int64)] = [
+            ("per entry: another device's claim kept the row playing", false, true, 40),
+            ("per entry: stopped, as pushed", false, false, 43),
+            ("per entry: a server that sends no nowPlaying", false, nil, 43),
+            ("batch: another device's claim kept the row playing", true, true, 40),
+            ("batch: stopped, as pushed", true, false, 5),
+            ("batch: a server that sends no nowPlaying", true, nil, 5),
+        ]
+        for row in rows {
+            baselines.recordAgreement(episodeUrl: epUrl, version: 40, completed: false)
+            let service = makeService()
+            service.enqueueCompletion(makePending())
+            if row.batch {
+                let spy = BatchCompletionSpy()          // acks every item at version 5, completed: true
+                await spy.setAckNowPlaying(row.ackNowPlaying)
+                await service.drainCompletionOutbox(using: spy, baselines: baselines)
+            } else {
+                let client = CASMockSyncClient()
+                await client.setResponse(ProPlaybackSyncResponse(count: 1, accepted: [
+                    .init(episodeUrl: epUrl, version: 43, completed: true, nowPlaying: row.ackNowPlaying)], conflicts: []))
+                await service.drainCompletionOutbox(using: client, baselines: baselines)
+            }
+            XCTAssertEqual(baselines.baseline(for: epUrl)?.syncedVersion, row.expectedVersion, row.name)
+            XCTAssertTrue(service.completionOutbox.isEmpty, "\(row.name): the ack names the entry, so it leaves the outbox")
+        }
     }
 }

@@ -1,0 +1,90 @@
+{
+  "endpoint": "PUT /api/yourpods/lists/{id}",
+  "contract": "SYNC_CONTRACT.md §14.2, §14.3, §14.4",
+  "note": "Create a list, or rename one. {id} is the client's own UUID for the list (§1.4: sent in any case, answered lowercase). name is trimmed and must then be 1 to 120 characters (400 invalid_name). clientUpdatedAt is when the listener named the list (§1.7), and a rename older than the stored name's time changes nothing and answers 200 with the stored name. items is read only when this call creates the list: each element has the shape of list-item-add-request.json without atTop, at most 500 of them (400 too_many_items), stored in the order sent, in one transaction with the create. An element whose id is not a UUID or whose episodeUrl is empty makes the whole call 400 invalid_item and nothing is created; the body names the first such element only: index is its 0-based position in items, and itemId is its id in lowercase, present only when that id is a UUID (invalidItem is the answer to the canonical body with the second element's episodeUrl removed; invalidItemNoId, to the canonical body with the first element's id replaced by not-a-uuid). So is an element one of whose podcastUrl, episodeUrl, episodeGuid, title, podcastTitle and artUrl holds a NUL character (U+0000), or whose episodeUrl is longer than 2,048 bytes (§14.4). refused has exactly one meaning: the server could not resolve that element's clip for this account, by the rule that answers 404 clip not found on POST /lists/{id}/items (a malformed clip id, no Ultra reach, a clip that no longer exists). A refused element is not stored and is absent from the list; a new reason for leaving an element out would get a new field. Here the third element names a moment that does not exist. merged (always an array) names each element left out because an EARLIER element of the same body already holds its episodeUrl and clip: id is the dropped element's id and into is the id of the item that was stored, both lowercase, in the order sent; the client replaces the dropped id with into. createdMerged is the answer to the canonical body sent to another list id (c3b2a190-8f7e-4d6c-b5a4-39281706f5e4) with a fourth element appended: id 2a3b4c5d-6e7f-4809-9a1b-2c3d4e5f6071, the first element's podcastUrl and episodeUrl and no clip, so the same thing as the first element under a new id. An element that repeats an earlier element's id is left out silently, in neither merged nor refused. On a list that already exists items is still validated first (a bad or oversized items is 400 even on a rename or a deleted id) and is not written, so a replayed create answers 200, duplicates nothing, and answers refused [] and merged []. The answer is the list's summary and refused (always an array). canonicalRename is a later rename of the same list. The episode, the topic and their ids are those of queue-sync-clips-request.json.",
+  "canonical": {
+    "name": "Fusion, start to finish",
+    "clientUpdatedAt": "2026-11-01T09:30:00Z",
+    "items": [
+      {
+        "id": "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg"
+      },
+      {
+        "id": "e4d3c2b1-a098-4765-8432-1fedcba09876",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "clip": { "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31" }
+      },
+      {
+        "id": "d0c1b2a3-9485-4766-a758-c9dadbecfd0e",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "clip": { "id": "ultra-moment:00000000-0000-4000-8000-000000000001" }
+      }
+    ]
+  },
+  "canonicalRename": {
+    "name": "Fusion",
+    "clientUpdatedAt": "2026-11-02T08:00:00Z"
+  },
+  "legacySnake": {
+    "name": "Fusion, start to finish",
+    "client_updated_at": "2026-11-01T09:30:00Z",
+    "items": [
+      {
+        "id": "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a",
+        "podcast_url": "https://feeds.example.com/the-long-road.xml",
+        "episode_url": "https://cdn.example.com/412.mp3",
+        "episode_guid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcast_title": "The Long Road",
+        "art_url": "https://cdn.example.com/long-road.jpg"
+      },
+      {
+        "id": "e4d3c2b1-a098-4765-8432-1fedcba09876",
+        "podcast_url": "https://feeds.example.com/the-long-road.xml",
+        "episode_url": "https://cdn.example.com/412.mp3",
+        "episode_guid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcast_title": "The Long Road",
+        "art_url": "https://cdn.example.com/long-road.jpg",
+        "clip": { "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31" }
+      },
+      {
+        "id": "d0c1b2a3-9485-4766-a758-c9dadbecfd0e",
+        "podcast_url": "https://feeds.example.com/the-long-road.xml",
+        "episode_url": "https://cdn.example.com/412.mp3",
+        "episode_guid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcast_title": "The Long Road",
+        "art_url": "https://cdn.example.com/long-road.jpg",
+        "clip": { "id": "ultra-moment:00000000-0000-4000-8000-000000000001" }
+      }
+    ]
+  },
+  "responses": {
+    "created": { "status": 201, "body": { "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f", "name": "Fusion, start to finish", "version": 1, "itemCount": 2, "updatedAt": "2026-11-17T18:04:11.482913Z", "refused": ["d0c1b2a3-9485-4766-a758-c9dadbecfd0e"], "merged": [] } },
+    "createdMerged": { "status": 201, "body": { "id": "c3b2a190-8f7e-4d6c-b5a4-39281706f5e4", "name": "Fusion, start to finish", "version": 1, "itemCount": 2, "updatedAt": "2026-11-17T18:04:30.117204Z", "refused": ["d0c1b2a3-9485-4766-a758-c9dadbecfd0e"], "merged": [ { "id": "2a3b4c5d-6e7f-4809-9a1b-2c3d4e5f6071", "into": "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a" } ] } },
+    "replayedCreate": { "status": 200, "body": { "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f", "name": "Fusion, start to finish", "version": 1, "itemCount": 2, "updatedAt": "2026-11-17T18:04:11.482913Z", "refused": [], "merged": [] } },
+    "renamed": { "status": 200, "body": { "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f", "name": "Fusion", "version": 2, "itemCount": 2, "updatedAt": "2026-11-17T18:04:52.006120Z", "refused": [], "merged": [] } },
+    "invalidName": { "status": 400, "body": { "error": "invalid_name" } },
+    "invalidItem": { "status": 400, "body": { "error": "invalid_item", "index": 1, "itemId": "e4d3c2b1-a098-4765-8432-1fedcba09876" } },
+    "invalidItemNoId": { "status": 400, "body": { "error": "invalid_item", "index": 0 } },
+    "listLimit": { "status": 409, "body": { "error": "list_limit" } },
+    "listDeleted": { "status": 410, "body": { "error": "list_deleted" } }
+  }
+}

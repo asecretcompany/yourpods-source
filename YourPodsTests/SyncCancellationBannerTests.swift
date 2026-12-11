@@ -24,8 +24,8 @@ final class SyncCancellationBannerTests: XCTestCase {
     private var downloadManager: DownloadManager!
     private let testProfileId = "test-profile-cancel-banner"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -41,7 +41,7 @@ final class SyncCancellationBannerTests: XCTestCase {
         manager.settingsManager = settingsManager
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         downloadManager = nil
         settingsManager = nil
@@ -50,7 +50,7 @@ final class SyncCancellationBannerTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -60,6 +60,7 @@ final class SyncCancellationBannerTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
         ]
@@ -75,7 +76,7 @@ final class SyncCancellationBannerTests: XCTestCase {
     func test_translateNetworkError_classifiesCancelledAsRequestCancelled() async {
         let client = YourPodsProClient(
             baseUrl: "https://sync.yourpods.app",
-            authProvider: StubAuthProvider()
+            authProvider: TokenOnlyAuthProvider()
         )
         let cancelledError = URLError(.cancelled)
 
@@ -124,6 +125,99 @@ final class SyncCancellationBannerTests: XCTestCase {
 
         XCTAssertNotNil(manager.lastSyncError,
                         "lastSyncError must be set for real errors — only cancellations are suppressed")
+    }
+
+    // MARK: - The empty-library retry respects cancellation
+
+    /// `syncSubscriptionsWithRecovery` retries once, after a 2s delay, when the library
+    /// is empty. The app cancels the foreground sync on backgrounding — which lands
+    /// during that delay far more often than anywhere else, because the delay is by far
+    /// the longest thing in the function. Nothing checked for it: the retry went out
+    /// under cancellation, came back `URLError(.cancelled)`, and that replaced the
+    /// genuine error already recorded from the first attempt. The banner then told the
+    /// user their sync had been "cancelled" instead of naming the failure that had
+    /// actually happened.
+    func test_emptyLibraryRetry_doesNotRunOrRelabelTheError_whenCancelledDuringTheDelay() async {
+        let spy = RetryCountingSubscriptionSpy(errors: [
+            URLError(.notConnectedToInternet),
+            URLError(.cancelled),
+        ])
+        manager.setSyncClient(spy, deviceId: "test-device")
+
+        let task = Task { await self.manager.syncSubscriptionsWithRecovery() }
+
+        // Wait for attempt 1 to fail and record its error — that puts the sync inside
+        // the retry delay, which is the window this test is about. Polling, never
+        // sleeping: cancelling before the catch has run would exercise the outer
+        // cancellation guard instead of the retry.
+        let recorded = await poll { self.manager.lastSyncError != nil }
+        XCTAssertTrue(recorded, "Attempt 1 must record its error before the retry delay")
+
+        task.cancel()
+        _ = await task.value
+
+        let attempts = await spy.pullCount
+        XCTAssertEqual(attempts, 1,
+                       "A cancelled sync must not send the retry — cancellation means stop, not try again")
+        XCTAssertEqual(manager.lastSyncError, URLError(.notConnectedToInternet).localizedDescription,
+                       "The genuine failure must stand; a cancellation must not overwrite it")
+    }
+
+    /// The retry can also come back cancelled without this task being cancelled:
+    /// `cancelActiveSync()` cancels the tracked inner sync task through its registry,
+    /// leaving `Task.isCancelled` false out here. The retry's catch must recognise a
+    /// cancellation error the same way the outer catch already does.
+    ///
+    /// `pullCount == 2` is also the control for the test above: it proves this
+    /// observation window does see a second attempt when one is made.
+    func test_emptyLibraryRetry_doesNotRelabelTheError_whenTheRetryItselfIsCancelled() async {
+        let spy = RetryCountingSubscriptionSpy(errors: [
+            URLError(.notConnectedToInternet),
+            URLError(.cancelled),
+        ])
+        manager.setSyncClient(spy, deviceId: "test-device")
+
+        _ = await manager.syncSubscriptionsWithRecovery()
+
+        let attempts = await spy.pullCount
+        XCTAssertEqual(attempts, 2, "Without cancellation the retry must still be sent")
+        XCTAssertEqual(manager.lastSyncError, URLError(.notConnectedToInternet).localizedDescription,
+                       "A cancelled retry must not replace the genuine error with 'cancelled'")
+    }
+
+    /// The other half of the rule that replaced the original requirement.
+    ///
+    /// The original requirement was `lastSyncError == nil` after a cancelled retry, which is
+    /// unreachable without erasing the genuine error; the substituted rule is *a
+    /// cancellation must not relabel the error*. That rule has two directions, and
+    /// replacing a requirement raises the bar rather than lowering it — so the second direction
+    /// is pinned here: a retry that fails for a **genuine** reason must report **its own**
+    /// reason, not the first attempt's. Without this the suite cannot tell the shipped
+    /// fix from a retry catch that reports nothing at all: both existing cases script a
+    /// cancellation second, and the pre-existing real-error test scripts the same error
+    /// twice, so neither can see the difference.
+    func test_emptyLibraryRetry_reportsTheRetrysOwnError_whenItFailsGenuinely() async {
+        let spy = RetryCountingSubscriptionSpy(errors: [
+            URLError(.notConnectedToInternet),
+            URLError(.badServerResponse),
+        ])
+        manager.setSyncClient(spy, deviceId: "test-device")
+
+        _ = await manager.syncSubscriptionsWithRecovery()
+
+        let attempts = await spy.pullCount
+        XCTAssertEqual(attempts, 2, "The retry must be sent when nothing was cancelled")
+        XCTAssertEqual(manager.lastSyncError, URLError(.badServerResponse).localizedDescription,
+                       "A genuine retry failure must be reported, and must replace the first attempt's error")
+    }
+
+    /// Yield-based wait — never a real-time sleep (the project bans those in tests).
+    private func poll(iterations: Int = 2_000, until condition: () -> Bool) async -> Bool {
+        for _ in 0..<iterations {
+            if condition() { return true }
+            await Task.yield()
+        }
+        return condition()
     }
 
     // MARK: - GPodderSyncOrchestrator suppresses cancellation in episode action catch
@@ -199,7 +293,7 @@ final class SyncCancellationBannerTests: XCTestCase {
 
 // MARK: - Stub AuthProvider for tests
 
-private actor StubAuthProvider: AuthProvider {
+private actor TokenOnlyAuthProvider: AuthProvider {
     func signIn(email: String, password: String) async throws -> String { "test-token" }
     func createUser(email: String, password: String) async throws -> String { "test-token" }
     func getValidToken() async throws -> String { "test-token" }
@@ -240,6 +334,35 @@ private actor FailingSubscriptionSpy: SyncClient {
 
     func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
         throw URLError(.notConnectedToInternet)
+    }
+
+    func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }
+    func getEpisodeActions(since: Int) async throws -> [EpisodeAction] { [] }
+    func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult { QueueSyncResult(items: [], droppedItems: []) }
+    func getQueue() async throws -> [QueueSyncItem] { [] }
+}
+
+// MARK: - Spy: counts subscription pulls, failing each with a scripted error
+
+/// Fails every subscription pull with the next scripted error, and counts the
+/// attempts — so a test can tell "the retry never went out" from "it went out and
+/// came back cancelled" without sleeping.
+private actor RetryCountingSubscriptionSpy: SyncClient {
+    private(set) var pullCount = 0
+    private let errors: [any Error]
+
+    init(errors: [any Error]) {
+        self.errors = errors
+    }
+
+    var supportsQueueSync: Bool { false }
+    var supportsSettingsSync: Bool { false }
+
+    func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
+
+    func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
+        pullCount += 1
+        throw errors[min(pullCount, errors.count) - 1]
     }
 
     func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }

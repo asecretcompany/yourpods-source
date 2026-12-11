@@ -25,8 +25,8 @@ final class BackgroundNotificationDeliveryTests: XCTestCase {
     private var settingsManager: SettingsManager!
     private var podcastManager: PodcastManager!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -42,12 +42,14 @@ final class BackgroundNotificationDeliveryTests: XCTestCase {
         podcastManager = PodcastManager(modelContext: context)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         // Restore production notification center
         service.notificationCenter = UNUserNotificationCenterWrapper()
         service.applicationStateProvider = {
             #if os(iOS)
-            return UIApplication.shared.applicationState == .active ? .active : .background
+            return await MainActor.run {
+                UIApplication.shared.applicationState == .active ? .active : .background
+            }
             #else
             return .background
             #endif
@@ -60,7 +62,7 @@ final class BackgroundNotificationDeliveryTests: XCTestCase {
         mockCenter = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Helpers

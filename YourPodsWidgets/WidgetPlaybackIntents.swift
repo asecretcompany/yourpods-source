@@ -51,10 +51,9 @@ private func diagProcessTag() -> String {
 // audio established, and foregrounds the app — the "tapping the widget opens the
 // app instead of acting" bug. See WidgetPlaybackBridge for the full rationale.
 
-@available(iOS 17.0, *)
 public struct WidgetTogglePlayIntent: AudioPlaybackIntent {
-    public static var title: LocalizedStringResource = "Toggle Playback"
-    public static var description = IntentDescription("Play or pause the current episode.")
+    public static let title: LocalizedStringResource = "Toggle Playback"
+    public static let description = IntentDescription("Play or pause the current episode.")
 
     // iOS-26-native dispatch route (see file header): background-only, never foreground.
     public static var openAppWhenRun: Bool { false }
@@ -72,6 +71,8 @@ public struct WidgetTogglePlayIntent: AudioPlaybackIntent {
         let store = ComplicationDataStore.shared
         var data = store.read()
         data.isPlaying.toggle()
+        // Stamped now: the widget's progress clock runs from this write (PlaybackTimelinePlan).
+        data.lastUpdated = Date()
         store.write(data)
         WidgetCenter.shared.reloadTimelines(ofKind: "YourPodsPlayback")
 
@@ -82,10 +83,9 @@ public struct WidgetTogglePlayIntent: AudioPlaybackIntent {
     }
 }
 
-@available(iOS 17.0, *)
 public struct WidgetSkipForwardIntent: AudioPlaybackIntent {
-    public static var title: LocalizedStringResource = "Skip Forward"
-    public static var description = IntentDescription("Skip forward 30 seconds.")
+    public static let title: LocalizedStringResource = "Skip Forward"
+    public static let description = IntentDescription("Skip forward 30 seconds.")
 
     public static var openAppWhenRun: Bool { false }
 
@@ -100,7 +100,11 @@ public struct WidgetSkipForwardIntent: AudioPlaybackIntent {
         // Optimistically advance the position in the data store.
         let store = ComplicationDataStore.shared
         var data = store.read()
-        data.positionSeconds = min(data.positionSeconds + 30, data.durationSeconds)
+        // The listener's interval, not a fixed 30: the app skips by it, and a widget that moves
+        // 30 s while the audio moves 45 only corrects itself on the next data push.
+        data.positionSeconds = min(data.positionSeconds + store.readSkipIntervals().forward, data.durationSeconds)
+        // `lastUpdated` is left as read: the stored position is as of the app's last write, so the widget's
+        // progress clock (PlaybackTimelinePlan) keeps running from that write, now offset by the skip.
         store.write(data)
         WidgetCenter.shared.reloadTimelines(ofKind: "YourPodsPlayback")
 
@@ -110,10 +114,9 @@ public struct WidgetSkipForwardIntent: AudioPlaybackIntent {
     }
 }
 
-@available(iOS 17.0, *)
 public struct WidgetSkipBackwardIntent: AudioPlaybackIntent {
-    public static var title: LocalizedStringResource = "Skip Backward"
-    public static var description = IntentDescription("Skip backward 15 seconds.")
+    public static let title: LocalizedStringResource = "Skip Backward"
+    public static let description = IntentDescription("Skip backward 15 seconds.")
 
     public static var openAppWhenRun: Bool { false }
 
@@ -128,7 +131,9 @@ public struct WidgetSkipBackwardIntent: AudioPlaybackIntent {
         // Optimistically rewind the position in the data store.
         let store = ComplicationDataStore.shared
         var data = store.read()
-        data.positionSeconds = max(data.positionSeconds - 15, 0)
+        data.positionSeconds = max(data.positionSeconds - store.readSkipIntervals().backward, 0)
+        // `lastUpdated` is left as read: the stored position is as of the app's last write, so the widget's
+        // progress clock (PlaybackTimelinePlan) keeps running from that write, now offset by the skip.
         store.write(data)
         WidgetCenter.shared.reloadTimelines(ofKind: "YourPodsPlayback")
 

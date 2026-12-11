@@ -21,8 +21,8 @@ final class FeedRefreshRegressionTests: XCTestCase {
 
     private let testProfileId = "test-profile-feed-regression"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -33,12 +33,12 @@ final class FeedRefreshRegressionTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -73,7 +73,7 @@ final class FeedRefreshRegressionTests: XCTestCase {
         let url = "https://example.com/regression-feed"
         insertPodcast(url: url, title: "Regression Pod")
 
-        // Simulate what refreshAllFeeds Phase 2 does:
+        // Simulate what refreshAllFeeds' second phase does:
         // SyncStore inserts episodes on background context
         let feedResult = FeedFetchResult(
             url: url,
@@ -87,7 +87,7 @@ final class FeedRefreshRegressionTests: XCTestCase {
             ]
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([feedResult])
+        let outcome = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         // SyncStore should report 2 new GUIDs
         XCTAssertEqual(outcome.newEpisodeGuids.count, 2,
@@ -119,7 +119,7 @@ final class FeedRefreshRegressionTests: XCTestCase {
             ]
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([feedResult])
+        let outcome = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         let found = manager.episodes(withGuids: outcome.newEpisodeGuids)
@@ -166,7 +166,7 @@ final class FeedRefreshRegressionTests: XCTestCase {
             ]
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([feedResult])
+        let outcome = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         XCTAssertEqual(outcome.newEpisodeGuids, ["ui-rel-1"],
                        "SyncStore should report the new GUID")
 
@@ -206,7 +206,7 @@ final class FeedRefreshRegressionTests: XCTestCase {
             url: url, authHeader: nil,
             parsed: ParsedPodcast(title: "Large Pod"), episodes: parsed
         )
-        let outcome = await manager.syncStore.applyFeedResults([feedResult])
+        let outcome = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         XCTAssertEqual(outcome.newEpisodeGuids.count, 200)
 
         manager.reconcileAfterBackgroundWrites()

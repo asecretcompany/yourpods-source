@@ -26,7 +26,9 @@ struct AppEnvironmentModifier: ViewModifier {
     let downloadManager: DownloadManager?
     let sleepTimer: SleepTimerManager?
     let navigationState: NavigationState?
-    
+    /// The saved lists ("Playlists"), seeded through the optional `\.savedListLibrary` key, never as an environment object.
+    let savedListLibrary: SavedListLibrary?
+
     func body(content: Content) -> some View {
         var view = AnyView(content)
         if let settings { view = AnyView(view.environment(settings)) }
@@ -35,6 +37,7 @@ struct AppEnvironmentModifier: ViewModifier {
         if let downloadManager { view = AnyView(view.environment(downloadManager)) }
         if let sleepTimer { view = AnyView(view.environment(sleepTimer)) }
         if let navigationState { view = AnyView(view.environment(navigationState)) }
+        if let savedListLibrary { view = AnyView(view.environment(\.savedListLibrary, savedListLibrary)) }
         return view
     }
 }
@@ -51,7 +54,8 @@ extension View {
         playerManager: PlayerManager? = nil,
         downloadManager: DownloadManager? = nil,
         sleepTimer: SleepTimerManager? = nil,
-        navigationState: NavigationState? = nil
+        navigationState: NavigationState? = nil,
+        savedListLibrary: SavedListLibrary? = nil
     ) -> some View {
         modifier(AppEnvironmentModifier(
             settings: settings,
@@ -59,7 +63,8 @@ extension View {
             playerManager: playerManager,
             downloadManager: downloadManager,
             sleepTimer: sleepTimer,
-            navigationState: navigationState
+            navigationState: navigationState,
+            savedListLibrary: savedListLibrary
         ))
     }
 }

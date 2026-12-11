@@ -1,0 +1,17 @@
+{
+  "endpoint": "POST /api/yourpods/lists/{id}/order",
+  "contract": "SYNC_CONTRACT.md §14.3 rule 2, §14.4",
+  "note": "Reorder a list. This is the only whole-list write and it has no versionless form: baseVersion is the version of the list the client last read, and a body without it is 400 base_version_required. When the list has moved on, the answer is 409 with the current list (list-order-conflict-response.json) and nothing is changed; the client takes that list and lets the listener reorder again. itemIds are the items in their new order. An id that is not in the list is ignored. Items of the list that are not named keep their order among themselves, after the named ones. Here the list holds three episode items in the order 412, 413, 414 at version 4; the body names 414 then 412, so the stored order becomes 414, 412, 413 and the answer is version 5. An accepted order equal to the stored one answers the unchanged version.",
+  "canonical": {
+    "itemIds": ["6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a"],
+    "baseVersion": 4
+  },
+  "legacySnake": {
+    "item_ids": ["6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a"],
+    "base_version": 4
+  },
+  "responses": {
+    "reordered": { "status": 200, "body": { "version": 5 } },
+    "baseVersionRequired": { "status": 400, "body": { "error": "base_version_required" } }
+  }
+}

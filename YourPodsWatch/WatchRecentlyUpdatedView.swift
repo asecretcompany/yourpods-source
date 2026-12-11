@@ -28,27 +28,9 @@ struct WatchRecentlyUpdatedView: View {
                     NavigationLink(destination: PlayerView(episode: episode)) {
                         HStack(spacing: 10) {
                             // Podcast artwork (prefer podcast art for cross-podcast context)
-                            AsyncImage(url: URL(string: episode.podcastArtUri ?? episode.artUri ?? "")) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 36, height: 36)
-                                        .cornerRadius(6)
-                                case .failure(_), .empty:
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(Color.gray.opacity(0.3))
-                                        Image(systemName: "waveform")
-                                            .foregroundColor(.gray)
-                                            .font(.caption2)
-                                    }
-                                    .frame(width: 36, height: 36)
-                                @unknown default:
-                                    EmptyView()
-                                }
-                            }
+                            WatchArtworkImage(urls: episode.artworkURLs(preferPodcastArt: true),
+                                              size: 36, cornerRadius: 6,
+                                              placeholderSymbol: "waveform", placeholderFont: .caption2)
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(episode.title)
@@ -95,6 +77,10 @@ struct WatchRecentlyUpdatedView: View {
         }
         .navigationTitle("Recent")
         .onAppear {
+            sessionManager.requestRecentEpisodes()
+        }
+        .onChange(of: sessionManager.isPhoneReachable) { _, reachable in
+            guard reachable else { return }
             sessionManager.requestRecentEpisodes()
         }
     }

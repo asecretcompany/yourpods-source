@@ -1,0 +1,8 @@
+{
+  "fixture": "list-order-conflict-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-order-conflict-response.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 94ae86c48a847bfe941168bd07b51cb88f432b54a300534f7f1b0f01b3969b22, 1383 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "server_commit_that_added_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "used_by": "SavedListFixtureWireTests.test_order409_carriesTheConflictList: served as a 409 to the real orderList(listId:itemIds:baseVersion:), it is .versionConflict carrying the decoded list"
+}

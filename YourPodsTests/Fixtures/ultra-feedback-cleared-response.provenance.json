@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-feedback-cleared-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-feedback-cleared-response.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 19d214081213015469f9a8315674bc6c71e734e8da91b19b16d08dd229ef7a10, 83 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "1cce9fc22e8988d14f2ab90827ed13855df98034",
+  "server_commit_that_added_the_fixture": "1cce9fc22e8988d14f2ab90827ed13855df98034",
+  "used_by": "UltraModelsDecodeTests.test_theFeedbackAnswers_decodeAsTheVoteNowStored; UltraClientWireTests (the POST and DELETE answers through the client)"
+}

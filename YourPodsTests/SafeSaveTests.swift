@@ -15,18 +15,18 @@ final class SafeSaveTests: XCTestCase {
     private var container: ModelContainer!
     private var context: ModelContext!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
         context.autosaveEnabled = false
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Happy Path
@@ -109,5 +109,19 @@ final class SafeSaveTests: XCTestCase {
         // In-memory update must always succeed regardless of save outcome
         XCTAssertEqual(episode.listenedSeconds, 300,
                        "In-memory progress must be updated even if save fails")
+    }
+
+    /// UTIL-12 (audit 14.5): after an NSException inside save(), the context that saved must be clean, or its next save re-raises.
+    func test_safeSave_discardsTheSavingContextsChanges_whenSaveRaisesAnObjCException() {
+        for (name, ctx) in [("main", container.mainContext), ("fresh", ModelContext(container))] {
+            ctx.autosaveEnabled = false
+            ctx.insert(Podcast(url: "https://example.com/raise-\(name)", title: "Raise"))
+            XCTAssertTrue(ctx.hasChanges, "precondition (\(name))")
+            let saved = ctx.performSafeSave(saving: {
+                NSException(name: .internalInconsistencyException, reason: "nil key during INSERT", userInfo: nil).raise()
+            })
+            XCTAssertFalse(saved, name)
+            XCTAssertFalse(ctx.hasChanges, "\(name): the staged insert must be rolled back")
+        }
     }
 }

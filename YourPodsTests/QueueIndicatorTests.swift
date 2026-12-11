@@ -26,8 +26,9 @@ final class QueueIndicatorTests: XCTestCase {
     // MARK: - queuedEpisodeGuids
     
     @MainActor
-    func test_queuedEpisodeGuids_emptyWhenNoItems() {
+    func test_queuedEpisodeGuids_emptyWhenNoItems() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         XCTAssertTrue(playerManager.queuedEpisodeGuids.isEmpty,
@@ -35,8 +36,9 @@ final class QueueIndicatorTests: XCTestCase {
     }
     
     @MainActor
-    func test_queuedEpisodeGuids_containsCurrentItem() {
+    func test_queuedEpisodeGuids_containsCurrentItem() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         audioManager.currentItem = makeItem(id: "ep-current")
@@ -47,8 +49,9 @@ final class QueueIndicatorTests: XCTestCase {
     }
     
     @MainActor
-    func test_queuedEpisodeGuids_containsQueuedItems() {
+    func test_queuedEpisodeGuids_containsQueuedItems() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         audioManager.appendToQueue([
@@ -62,8 +65,9 @@ final class QueueIndicatorTests: XCTestCase {
     }
     
     @MainActor
-    func test_queuedEpisodeGuids_containsCurrentAndQueued() {
+    func test_queuedEpisodeGuids_containsCurrentAndQueued() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         audioManager.currentItem = makeItem(id: "ep-playing")
@@ -78,8 +82,9 @@ final class QueueIndicatorTests: XCTestCase {
     }
     
     @MainActor
-    func test_queuedEpisodeGuids_excludesRemovedItems() {
+    func test_queuedEpisodeGuids_excludesRemovedItems() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         let itemToRemove = makeItem(id: "ep-remove")

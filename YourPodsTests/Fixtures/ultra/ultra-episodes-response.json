@@ -1,0 +1,11 @@
+{
+  "following": true,
+  "showcase": false,
+  "episodes": [
+    { "guid": "ep-412", "enclosureUrl": "https://cdn.example.com/412.mp3", "state": "ready" },
+    { "guid": "ep-411", "enclosureUrl": "https://cdn.example.com/411.mp3", "state": "processing", "stage": "transcribing", "delayed": false },
+    { "guid": "ep-410", "enclosureUrl": "https://cdn.example.com/410.mp3", "state": "available", "estimatedCredits": 14 },
+    { "guid": "ep-409", "enclosureUrl": "https://cdn.example.com/409.mp3", "state": "failed", "reason": "enclosure_unavailable" },
+    { "guid": "ep-300", "enclosureUrl": "https://cdn.example.com/300.mp3", "state": "unavailable", "reason": "too_large" }
+  ]
+}

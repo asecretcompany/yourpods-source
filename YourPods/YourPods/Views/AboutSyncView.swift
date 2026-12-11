@@ -42,9 +42,15 @@ struct AboutSyncView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.blue)
                     
+                    #if os(macOS)
+                    Text("Your podcasts stay entirely on your device. No servers, no accounts, no data leaves your Mac. Just install and listen.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    #else
                     Text("Your podcasts stay entirely on your device. No servers, no accounts, no data leaves your phone. Just install and listen.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    #endif
                     
                     Text("Maximum privacy, zero setup. You can convert a Vault profile to any sync mode anytime without losing your data.")
                         .font(.caption)
@@ -136,6 +142,7 @@ struct AboutSyncView: View {
             Section {
                 NavigationLink {
                     DataTransparencyView()
+                        .settingsBackBar()
                 } label: {
                     Label("Your Data & Privacy", systemImage: "hand.raised")
                 }
@@ -158,6 +165,11 @@ struct AboutSyncView: View {
                 Text("Legal")
             }
         }
+        #if os(macOS)
+        // The Mac's default Form style is columns: no inset, and every line clipped to one row.
+        .formStyle(.grouped)
+        #endif
+        .miniPlayerScrollInset()
         .navigationTitle("About Account Types")
         #if os(iOS)
         .inlineNavigationBarTitle()

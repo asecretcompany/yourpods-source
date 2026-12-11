@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // ─── YourPods Sync ───────────────────────────────────────────────────────
 // ProfileType distinguishes sync backends. The app supports multiple sync
@@ -89,6 +90,29 @@ struct ServerProfile: Identifiable, Codable, Hashable {
     }
 }
 
+extension ServerProfile {
+    /// One entry of a saved list: nil when this build cannot read it (a profile type or auth method a newer build saved).
+    private struct SavedEntry: Decodable {
+        let profile: ServerProfile?
+        init(from decoder: Decoder) throws { profile = try? ServerProfile(from: decoder) }
+    }
+
+    /// Decodes a saved `serverProfiles` list one entry at a time, so an entry this build cannot read is skipped
+    /// (never coerced to another type) and cannot hide the others. Data that is not a list reads as no profiles.
+    static func decodeSavedList(_ data: Data) -> [ServerProfile] {
+        let logger = Logger(subsystem: "com.yourpods", category: "sync")
+        guard let entries = try? JSONDecoder().decode([SavedEntry].self, from: data) else {
+            logger.error("Saved profile list unreadable; reading it as empty")
+            return []
+        }
+        let profiles = entries.compactMap(\.profile)
+        if profiles.count < entries.count {
+            logger.error("Skipped \(entries.count - profiles.count) saved profile(s) this build cannot read")
+        }
+        return profiles
+    }
+}
+
 /// Subscription delta returned by gPodder API.
 struct SubscriptionDelta {
     let add: [String]
@@ -126,9 +150,17 @@ struct SyncConflict: Identifiable, Sendable, Codable {
     /// stored position facing a remote gPodder host) and for conflicts this device
     /// detected itself, which the server has never seen.
     let deviceId: String?
-    /// Server conflict record ID for resolving via POST /sync-conflicts/resolve.
-    /// Nil for locally-detected conflicts that haven't been sent to the server.
-    let serverConflictId: Int?
+    /// True when this conflict came from `GET /sync-conflicts`, i.e. the server
+    /// is holding a row for it that only `POST /sync-conflicts/resolve` clears.
+    /// False for locally-detected conflicts, which have no server row.
+    ///
+    /// This used to be a `serverConflictId: Int?` carrying the server's record
+    /// id. That endpoint has never sent an `id` (see `ProServerConflict`), and
+    /// the resolve endpoint keys on `episodeUrl` rather than an id, so the
+    /// number was both unobtainable and unnecessary — while the *presence* of a
+    /// server row is what the resolution push must be gated on. The sync contract's
+    /// resolution carries the position, not a row pointer, so nothing wants the id back.
+    let isServerOriginated: Bool
 
     init(
         episodeGuid: String,
@@ -144,7 +176,7 @@ struct SyncConflict: Identifiable, Sendable, Codable {
         occurrenceCount: Int,
         serverCompleted: Bool = false,
         deviceId: String? = nil,
-        serverConflictId: Int? = nil
+        isServerOriginated: Bool = false
     ) {
         self.episodeGuid = episodeGuid
         self.episodeTitle = episodeTitle
@@ -159,19 +191,12 @@ struct SyncConflict: Identifiable, Sendable, Codable {
         self.occurrenceCount = occurrenceCount
         self.serverCompleted = serverCompleted
         self.deviceId = deviceId
-        self.serverConflictId = serverConflictId
+        self.isServerOriginated = isServerOriginated
     }
 }
 
 /// Sync strategy for resolving conflicts.
 enum SyncStrategy: String, Codable, CaseIterable, Sendable {
-    case serverWins
-    case deviceWins
-    case ask
-}
-
-/// Queue sync strategy.
-enum QueueSyncStrategy: String, Codable, CaseIterable {
     case serverWins
     case deviceWins
     case ask

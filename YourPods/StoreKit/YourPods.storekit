@@ -1,0 +1,151 @@
+{
+  "identifier" : "6F7E3B0A-2C51-4C7B-9E3D-5B1A8C2F4D10",
+  "nonRenewingSubscriptions" : [ ],
+  "products" : [
+    {
+      "displayPrice" : "0.50",
+      "familyShareable" : true,
+      "internalID" : "A1B2C3D4-0001-4000-8000-000000000001",
+      "localizations" : [
+        {
+          "description" : "Sync your subscriptions and listen positions across your devices.",
+          "displayName" : "Sync Unlock",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yourpods.sync.unlock",
+      "referenceName" : "Sync Unlock",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "1.00",
+      "familyShareable" : false,
+      "internalID" : "A1B2C3D4-0002-4000-8000-000000000002",
+      "localizations" : [
+        {
+          "description" : "The menu bar player, transcript search, export and Live Captions on Mac.",
+          "displayName" : "Mac Extras",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yourpods.mac.unlock",
+      "referenceName" : "Mac Extras",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6757721236",
+    "_developerTeamID" : "",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [ ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21500001",
+      "localizations" : [ ],
+      "name" : "YourPods Pro",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "1.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "A1B2C3D4-0007-4000-8000-000000000007",
+          "localizations" : [
+            {
+              "description" : "Pro plus AI summaries and chapters",
+              "displayName" : "YourPods Ultra",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.asecretcompany.yourpods.ultra.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "YourPods Ultra Monthly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [ ]
+        },
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "8.50",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "A1B2C3D4-0008-4000-8000-000000000008",
+          "localizations" : [
+            {
+              "description" : "Pro plus AI summaries and chapters",
+              "displayName" : "YourPods Ultra",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.asecretcompany.yourpods.ultra.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "YourPods Ultra Yearly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [ ]
+        },
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "3.00",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "A1B2C3D4-0003-4000-8000-000000000003",
+          "introductoryOffer" : {
+            "internalID" : "A1B2C3D4-0005-4000-8000-000000000005",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P3D"
+          },
+          "localizations" : [
+            {
+              "description" : "Queue and settings sync, the web player and more.",
+              "displayName" : "YourPods Pro",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.asecretcompany.yourpods.pro.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "YourPods Pro Yearly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [ ]
+        },
+        {
+          "adHocOffers" : [ ],
+          "codeOffers" : [ ],
+          "displayPrice" : "2.00",
+          "familyShareable" : false,
+          "groupNumber" : 4,
+          "internalID" : "A1B2C3D4-0004-4000-8000-000000000004",
+          "introductoryOffer" : {
+            "internalID" : "A1B2C3D4-0006-4000-8000-000000000006",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P3D"
+          },
+          "localizations" : [
+            {
+              "description" : "Queue and settings sync, the web player and more.",
+              "displayName" : "YourPods Pro (Early Adopter)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.asecretcompany.yourpods.pro.early",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "YourPods Pro Yearly Early",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [ ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

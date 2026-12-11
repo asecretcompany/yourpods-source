@@ -1,30 +1,54 @@
 import XCTest
 @testable import YourPods
 
-/// Shared cleanup for `AudioManager`'s launch-restore state.
-///
-/// `AudioManager` persists the current item, queue, position and event time into
-/// **standard** `UserDefaults`, and `PlayerManager.init` calls `restoreQueue()` — so a
-/// "fresh" `AudioManager()` in one test class is silently seeded by whatever an earlier
-/// class left behind. The write is not obvious at the call site: `currentItem` has no
-/// `didSet`, but `queue` does, and it calls `persistQueue()`, which writes `currentItem`
-/// along with everything else. So `appendToQueue(...)` persists the current episode.
-///
-/// This surfaced 2026-07-30 as `NowPlayingSyncTests` failing its `XCTAssertNil(currentItem)`
-/// with `SleepTimerEndOfEpisodeTests`' episode ("ep1" at 3590s) restored into it. It fit the
-/// known real-SQLite flake profile exactly — untouched by the branch, clean in isolation —
-/// and it was deterministic pollution, the second instance of that trap in two weeks
-/// (`syncConflictStrategy`, fixed in `b267c869`).
-///
-/// Isolation passing does **not** separate a flake from pollution; both pass alone. What
-/// separates them is a mechanism: a resource story for a flake, a *writer* for pollution.
-/// Any test class that constructs a `PlayerManager` or touches `AudioManager.queue` should
-/// call this in both `setUp` and `tearDown`.
+/// Cleanup for legacy migration fixtures and account-scoped removal holds. Ordinary
+/// AudioManager tests now own private defaults and a temporary real queue store; tests
+/// that exercise a relaunch use AudioPersistenceFixture below and await its receipts.
 extension XCTestCase {
 
     func clearAudioPersistenceDefaults() {
-        for key in ["savedQueue", "savedCurrentItem", "savedCurrentPosition", "savedPlaybackEventTime"] {
+        for key in ["savedQueue", "savedCurrentItem", "savedCurrentPosition", "savedPlaybackEventTime",
+                    "savedHeardSinceStart", "savedLeftByNext"] {
             UserDefaults.standard.removeObject(forKey: key)
+        }
+        // The learned Pro queue state's owner (audit 03.3): left behind, it would reset a later class's seeded queue state.
+        UserDefaults.standard.removeObject(forKey: PlayerManager.proQueueStateAccountKey)
+        // The Up Next removal hold-out is saved under one `UserDefaults.standard` key per owner, and any listener removal on
+        // a player with a settings manager writes one that outlives the run on the simulator: sweep the whole prefix.
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(QueueRemovalHoldout.defaultsKeyPrefix) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+}
+
+/// A real on-disk queue and private legacy defaults for persistence tests.
+@MainActor
+final class AudioPersistenceFixture {
+    let defaults: UserDefaults
+    let fileURL: URL
+    private let suiteName: String
+    private let directory: URL
+
+    init() throws {
+        suiteName = "AudioPersistenceTests.\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AudioPersistenceTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        fileURL = directory.appendingPathComponent("queue-v1.json")
+    }
+
+    func makeManager() async throws -> AudioManager {
+        let store = QueueSnapshotStore(fileURL: fileURL, legacy: QueueLegacyState(capturing: defaults))
+        let manager = AudioManager(queueDefaults: defaults, queueSnapshotStore: store)
+        try await manager.awaitQueueRestoration()
+        return manager
+    }
+
+    func cleanUp() throws {
+        defaults.removePersistentDomain(forName: suiteName)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
         }
     }
 }

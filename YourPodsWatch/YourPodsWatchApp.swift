@@ -65,19 +65,30 @@ struct YourPodsWatch_Watch_AppApp: App {
         }
 
         .backgroundTask(.appRefresh(BackgroundRefreshManager.refreshTaskId)) {
-            await withCheckedContinuation { continuation in
-                Task { @MainActor in
-                    // Cold background launch: onAppear has NOT run. activate() is
-                    // idempotent — make sure WCSession is live before refreshing.
-                    WatchSessionManager.shared.activate()
-                    BackgroundRefreshManager.shared.handleRefresh {
-                        continuation.resume()
+            let latch = WatchRefreshCancellationLatch()
+            let cancellation = await MainActor.run { WatchRefreshCancellation() }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    Task { @MainActor in
+                        WatchRefreshEntry.start(latch: latch, cancelled: {
+                            continuation.resume()
+                        }) {
+                            // Cold background launch: onAppear has not run yet.
+                            WatchSessionManager.shared.activate()
+                            let run = BackgroundRefreshManager.shared.handleRefresh(latch: latch) {
+                                continuation.resume()
+                            }
+                            cancellation.install(run)
+                        }
                     }
                 }
+            } onCancel: {
+                latch.cancel()
+                Task { @MainActor in cancellation.cancel() }
             }
         }
         .backgroundTask(.urlSession(WatchDownloadManager.backgroundSessionId)) {
-            // CAROUSEL WATCHDOG FIX (crashes F5230ADA, D9447DC9)
+            // CAROUSEL WATCHDOG FIX (two shipped watchdog crashes)
             // Two bugs fixed:
             // 1. Handler must be set BEFORE reconnect — urlSessionDidFinishEvents
             //    can fire immediately after reconnect, and if the handler is nil,
@@ -88,7 +99,7 @@ struct YourPodsWatch_Watch_AppApp: App {
                 let resumer = OnceResumer(continuation: continuation)
                 
                 // 1. Set handler FIRST — before any events can be delivered
-                WatchDownloadManager.backgroundSessionCompletionHandler = {
+                WatchDownloadManager.backgroundSessionCompletionHandler.set {
                     resumer.resume()
                 }
                 
@@ -106,7 +117,7 @@ struct YourPodsWatch_Watch_AppApp: App {
                 }
             }
             // Clear the handler in case timeout won
-            WatchDownloadManager.backgroundSessionCompletionHandler = nil
+            WatchDownloadManager.backgroundSessionCompletionHandler.set(nil)
         }
     }
 }

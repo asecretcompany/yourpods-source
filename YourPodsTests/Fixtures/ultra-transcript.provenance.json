@@ -1,0 +1,7 @@
+{
+  "fixture": "ultra/ultra-transcript.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-transcript.json, vendored byte for byte (sha256 7f79926404a3b6bb7007518fd0292f823742d86946541338abe275d81a7c634c)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_added_the_fixture": "da1a9d3f7478f16f5377a0ae73d6b3bb04590056",
+  "used_by": "UltraFixturesTests.test_theWorkerFiles_areTheServersBytes_andHoldTheRuledShapes (shape and sha256); TranscriptServiceTests.test_parseJSON_theWorkerFixture_keepsSpeakersTimesAndGaps and TranscriptServiceTests.test_speakerLabels_nameTheFirstRowAndEachChange_only (TranscriptService.parseContentSync); TranscriptServiceTests.test_fetchTranscript_immutable_servesADayOldMemoryAndDiskCopy_andTheDefaultRefetches (TranscriptService.fetchTranscript with immutable: true); TranscriptServiceTests.test_fetchTranscript_immutable_aBodyThatIsNotJSON_isNotCached_andTheNextCallRefetches (the good body served after a bad one)"
+}

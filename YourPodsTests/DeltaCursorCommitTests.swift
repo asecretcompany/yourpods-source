@@ -50,17 +50,8 @@ final class DeltaCursorCommitTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -83,13 +74,13 @@ final class DeltaCursorCommitTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearDefaults()
         service = nil
         context = nil
         container = nil
         MockURLProtocol.body = Data()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearDefaults() {
@@ -198,5 +189,58 @@ final class DeltaCursorCommitTests: XCTestCase {
         service.commitCursorToken()
 
         XCTAssertEqual(storedCursor, "2026-08-02T02:00:00Z")
+    }
+
+    // MARK: - Escape for a window that can never apply
+
+    /// One sync cycle whose apply fails for a non-cancellation reason (an unhealthy
+    /// store): re-pull the same window, then withhold its cursor.
+    private func failedCycle(token: String) async throws -> Bool {
+        stubWindow(token: token)
+        _ = try await service.syncEpisodeActions(force: false, strategy: .serverWins)
+        return service.withholdCursorToken(failedChannels: ["completed"])
+    }
+
+    /// Withholding is right for a transient failure — the window comes back next cycle.
+    /// Below the limit nothing is acknowledged.
+    func test_withhold_belowLimit_leavesTheCursorWhereItWas() async throws {
+        for _ in 1..<EpisodeActionSyncService.maxConsecutiveWithheldCommits {
+            let escaped = try await failedCycle(token: "2026-08-02T01:00:00Z")
+            XCTAssertFalse(escaped)
+        }
+
+        XCTAssertNil(storedCursor, "a withheld window must not be acknowledged before the limit")
+        XCTAssertTrue(service.hasPendingCursorToken)
+    }
+
+    /// A window that fails to apply on every cycle used to be withheld forever: the same
+    /// `/playback/recent` since was re-pulled every sync and nothing past it ever arrived,
+    /// so one poison window froze every later change for the account on this device.
+    func test_withhold_atLimit_commitsSoLaterWindowsCanArrive() async throws {
+        var escaped = false
+        for _ in 0..<EpisodeActionSyncService.maxConsecutiveWithheldCommits {
+            escaped = try await failedCycle(token: "2026-08-02T01:00:00Z")
+        }
+
+        XCTAssertTrue(escaped, "the Nth consecutive withhold of the same window must escape")
+        XCTAssertEqual(storedCursor, "2026-08-02T01:00:00Z",
+                       "the stuck window must finally be acknowledged, or the cursor never moves again")
+        XCTAssertFalse(service.hasPendingCursorToken)
+    }
+
+    /// The streak counts consecutive failures of the SAME window. A clean commit in
+    /// between means the store recovered, so the count starts over.
+    func test_withhold_streakResetsAfterASuccessfulCommit() async throws {
+        for _ in 1..<EpisodeActionSyncService.maxConsecutiveWithheldCommits {
+            _ = try await failedCycle(token: "2026-08-02T01:00:00Z")
+        }
+        stubWindow(token: "2026-08-02T01:00:00Z")
+        _ = try await service.syncEpisodeActions(force: false, strategy: .serverWins)
+        service.commitCursorToken()
+
+        let escaped = try await failedCycle(token: "2026-08-02T02:00:00Z")
+
+        XCTAssertFalse(escaped, "one failure after a clean commit is not a stuck window")
+        XCTAssertEqual(storedCursor, "2026-08-02T01:00:00Z")
     }
 }

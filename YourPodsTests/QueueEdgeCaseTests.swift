@@ -4,18 +4,18 @@ import XCTest
 @MainActor
 final class QueueEdgeCaseTests: XCTestCase {
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func makeItem(id: String) -> QueueItem {
@@ -29,8 +29,9 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - appendToQueue
     
-    func test_appendToQueue_emptyArray_noOp() {
+    func test_appendToQueue_emptyArray_noOp() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         manager.appendToQueue([makeItem(id: "existing")])
         let countBefore = manager.queue.count
         
@@ -40,8 +41,9 @@ final class QueueEdgeCaseTests: XCTestCase {
                        "Appending empty array should not change the queue")
     }
     
-    func test_appendToQueue_deduplicates() {
+    func test_appendToQueue_deduplicates() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let item = makeItem(id: "ep-1")
         manager.appendToQueue([item])
         
@@ -51,8 +53,9 @@ final class QueueEdgeCaseTests: XCTestCase {
                        "Duplicate items should not be added to the queue")
     }
     
-    func test_appendToQueue_deduplicatesAgainstCurrentItem() {
+    func test_appendToQueue_deduplicatesAgainstCurrentItem() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let item = makeItem(id: "current-ep")
         manager.currentItem = item
         
@@ -64,8 +67,9 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - removeFromQueue
     
-    func test_removeFromQueue_nonExistent_noOp() {
+    func test_removeFromQueue_nonExistent_noOp() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         manager.appendToQueue([makeItem(id: "ep-1")])
         let countBefore = manager.queue.count
         
@@ -75,8 +79,9 @@ final class QueueEdgeCaseTests: XCTestCase {
                        "Removing a non-existent item should be safe and change nothing")
     }
     
-    func test_removeFromQueue_emptyQueue_noOp() {
+    func test_removeFromQueue_emptyQueue_noOp() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         XCTAssertTrue(manager.queue.isEmpty)
         
         manager.removeFromQueue(makeItem(id: "whatever"))
@@ -87,8 +92,9 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - insertNext
     
-    func test_insertNext_emptyArray_noOp() {
+    func test_insertNext_emptyArray_noOp() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         manager.appendToQueue([makeItem(id: "ep-1")])
         let countBefore = manager.queue.count
         
@@ -99,8 +105,9 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - moveQueueItems
     
-    func test_moveQueueItems_singleItem() {
+    func test_moveQueueItems_singleItem() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         manager.appendToQueue([makeItem(id: "only")])
         
         manager.moveQueueItems(from: IndexSet(integer: 0), to: 0)
@@ -111,8 +118,9 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - Stress test
     
-    func test_queue_largeAppend_preservesOrdering() {
+    func test_queue_largeAppend_preservesOrdering() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let items = (1...100).map { makeItem(id: "ep-\($0)") }
         manager.appendToQueue(items)
         
@@ -125,13 +133,15 @@ final class QueueEdgeCaseTests: XCTestCase {
     
     // MARK: - Fresh AudioManager defaults
     
-    func test_freshManager_currentItemIsNil() {
+    func test_freshManager_currentItemIsNil() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         XCTAssertNil(manager.currentItem)
     }
     
-    func test_freshManager_queueIsEmpty() {
+    func test_freshManager_queueIsEmpty() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         XCTAssertTrue(manager.queue.isEmpty)
     }
     

@@ -1,0 +1,7 @@
+{
+  "synced": 2,
+  "stale": 1,
+  "dropped": 1,
+  "errors": [{ "index": 3, "code": "bad_identity" }],
+  "syncedAt": "2026-10-26T17:41:08.224511Z"
+}

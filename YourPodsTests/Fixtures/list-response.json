@@ -1,0 +1,35 @@
+{
+  "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f",
+  "name": "Fusion, start to finish",
+  "version": 3,
+  "updatedAt": "2026-11-17T18:07:26.915004Z",
+  "items": [
+    {
+      "id": "9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3", "kind": "moment",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57", "title": "Lasers in, fusion out", "startSec": 300, "endSec": 360 },
+      "locked": false
+    },
+    {
+      "id": "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a", "kind": "episode",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "locked": false
+    },
+    {
+      "id": "e4d3c2b1-a098-4765-8432-1fedcba09876", "kind": "topic",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "clip": { "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31", "title": "The suite that never ran", "startSec": 100, "endSec": 2000,
+                "parts": [ { "startSec": 100, "endSec": 400 }, { "startSec": 1700, "endSec": 2000 } ] },
+      "locked": false
+    },
+    {
+      "id": "2a3b4c5d-6e7f-4809-9a1b-2c3d4e5f6071", "kind": "episode",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/413.mp3", "episodeGuid": "ep-413",
+      "title": "413: What the Reactor Taught Us", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "locked": false
+    }
+  ]
+}

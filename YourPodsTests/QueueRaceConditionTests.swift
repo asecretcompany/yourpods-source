@@ -6,18 +6,18 @@ import XCTest
 @MainActor
 final class QueueRaceConditionTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", durationSeconds: Int = 3600) -> QueueItem {
@@ -36,39 +36,41 @@ final class QueueRaceConditionTests: XCTestCase {
 
     // MARK: - Fix 1: currentPosition reset during transition
 
-    func test_testablePreserveAndSwitch_resetsCurrentPosition() {
+    func test_playEpisode_resetsCurrentPosition() async {
         // BUG: When episode A finishes (currentPosition ≈ 3600) and we switch to B,
         // currentPosition stayed at 3600, causing sync to report B as 100% played.
 
         // GIVEN: AudioManager at the end of episode A
         let manager = AudioManager()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B")
         manager.currentItem = episodeA
         manager.testableSetPlaybackState(position: 3580, duration: 3600)
 
         // WHEN: Switching to episode B (simulating auto-advance)
-        manager.testablePreserveAndSwitch(to: episodeB, preserveCurrent: false)
+        await manager.playEpisode(episodeB, preserveCurrent: false)
 
         // THEN: currentPosition must be reset — it must NOT carry over from episode A
         XCTAssertEqual(manager.currentPosition, 0,
                        "currentPosition must be reset to 0 when switching episodes to prevent stale data in sync")
     }
 
-    func test_testablePreserveAndSwitch_resetsCurrentDuration() {
-        // GIVEN: AudioManager at the end of episode A with known duration  
+    func test_playEpisode_seedsTheIncomingDuration_notTheOutgoingOne() async {
+        // GIVEN: AudioManager at the end of episode A with known duration
         let manager = AudioManager()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B", durationSeconds: 1800)
         manager.currentItem = episodeA
         manager.testableSetPlaybackState(position: 3580, duration: 3600)
 
         // WHEN: Switching to episode B
-        manager.testablePreserveAndSwitch(to: episodeB, preserveCurrent: false)
+        await manager.playEpisode(episodeB, preserveCurrent: false)
 
-        // THEN: currentDuration must be reset too
-        XCTAssertEqual(manager.currentDuration, 0,
-                       "currentDuration must be reset when switching episodes")
+        // THEN: currentDuration is B's own feed duration, seeded before `currentItem` changes — not A's 3600
+        XCTAssertEqual(manager.currentDuration, 1800,
+                       "currentDuration must be the incoming episode's, not carried over from the outgoing one")
     }
 
     // MARK: - Fix 2: isInEpisodeTransition guard
@@ -137,12 +139,14 @@ final class QueueRaceConditionTests: XCTestCase {
 
     // MARK: - Fix 4: No cascading auto-advance
 
-    func test_autoAdvance_doesNotCascade_throughQueue() {
+    func test_autoAdvance_doesNotCascade_throughQueue() async throws {
         // BUG: When episode A completes and auto-advances to B,
         // B should NOT also be marked complete.
 
         // GIVEN: A queue with A (current), B, C
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
+        manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B")
         let episodeC = makeItem(id: "ep-c", title: "Episode C")
@@ -156,11 +160,10 @@ final class QueueRaceConditionTests: XCTestCase {
             completedIds.append(item.id)
         }
 
-        // WHEN: Episode A completes via testablePreserveAndSwitch (simulating auto-advance)
-        // The advance should only complete A, then switch to B
-        completedIds.append(manager.currentItem!.id) // A is completed
+        // WHEN: the real playEpisode switches to B (simulating auto-advance). Leaving A at
+        // 3595/3600 reports A through the leave hook (`completeIfLeavingImpliesIt`).
         let next = manager.queue.first!
-        manager.testablePreserveAndSwitch(to: next, preserveCurrent: false)
+        await manager.playEpisode(next, preserveCurrent: false)
 
         // THEN: Only episode A should be in completedIds
         XCTAssertEqual(completedIds, ["ep-a"],
@@ -179,7 +182,7 @@ final class QueueRaceConditionTests: XCTestCase {
     // MARK: - Integration: full auto-advance → sync timer race
 
     @MainActor
-    func test_INTEGRATION_autoAdvanceThenSyncTimer_doesNotCorruptNextEpisode() {
+    func test_INTEGRATION_autoAdvanceThenSyncTimer_doesNotCorruptNextEpisode() async throws {
         // THE ACTUAL BUG: Episode A finishes → auto-advance to B → sync timer fires
         // → sends B's guid with A's end position → server marks B complete → cascades
         //
@@ -188,6 +191,7 @@ final class QueueRaceConditionTests: XCTestCase {
 
         // GIVEN: Episode A at its end, B and C in queue
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let episodeA = makeItem(id: "ep-a", title: "Episode A", durationSeconds: 3600)
         let episodeB = makeItem(id: "ep-b", title: "Episode B", durationSeconds: 1800)
@@ -235,11 +239,12 @@ final class QueueRaceConditionTests: XCTestCase {
     }
 
     @MainActor
-    func test_INTEGRATION_multipleAutoAdvances_noPositionLeakBetweenEpisodes() {
+    func test_INTEGRATION_multipleAutoAdvances_noPositionLeakBetweenEpisodes() async throws {
         // SCENARIO: Episodes finish back-to-back (short episodes in a queue).
         // Each completion must only affect that episode, never leaking to the next.
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
 
         let ep1 = makeItem(id: "ep-1", title: "Short Episode 1", durationSeconds: 300)
@@ -284,11 +289,12 @@ final class QueueRaceConditionTests: XCTestCase {
     }
 
     @MainActor
-    func test_INTEGRATION_handleEpisodeCompleted_usesCorrectDuration_notResetValue() {
+    func test_INTEGRATION_handleEpisodeCompleted_usesCorrectDuration_notResetValue() async throws {
         // BUG: handleEpisodeCompleted reads currentDuration, but playEpisode resets it to 0.
         // If the callback fires after the reset, the completion action has total=0.
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let _ = PlayerManager(audioManager: audioManager)
 
         let episodeA = makeItem(id: "ep-a", title: "Episode A", durationSeconds: 3600)

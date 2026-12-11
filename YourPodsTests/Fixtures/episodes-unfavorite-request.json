@@ -1,0 +1,17 @@
+{
+  "endpoint": "POST /api/yourpods/episodes/unfavorite",
+  "contract": "SYNC_CONTRACT.md §8, §8.5",
+  "note": "camelCase only, like /episodes/favorite and /episodes/hide: the handler decodes with encoding/json and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test. The body is a single object or an array of them, with no item cap of its own (only the 1 MiB body cap). Only episodeUrl is read: an item without one is skipped, and the display metadata a star may carry (§8.5) is ignored here, so a client may send the same episodeRef shape it stars with. The second item carries that metadata to pin that it is ignored.",
+  "canonical": [
+    {
+      "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+      "podcastUrl": "https://feeds.example.com/show.xml"
+    },
+    {
+      "episodeUrl": "https://cdn.example.com/ep-43.mp3",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeGuid": "ep-43-guid",
+      "title": "Episode 43"
+    }
+  ]
+}

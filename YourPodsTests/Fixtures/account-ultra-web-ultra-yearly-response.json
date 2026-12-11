@@ -1,0 +1,34 @@
+{
+  "endpoint": "GET /account/ultra",
+  "contract": "SYNC_CONTRACT.md §10.1",
+  "note": "Ultra billed on the web, on the yearly plan: `subscription.interval` is \"year\" and `renewsAt` is a year after the run began (the monthly files' is a month). `priceCents` is still the monthly 999, and `yearlyPriceCents` is stated for a subscriber as for anyone: the subscriber's own price is in `GET /account/subscription`, not here. The allowance is the monthly one, refilled every month (`GET /ultra/credits`, `refillAt`), never at `renewsAt`. `appStoreYearlyOpen` is absent. Times may carry fractional seconds. Hand-written 2026-12-05 from the Ultra yearly design, not captured from the server.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "salesOpen": true,
+        "appStoreSalesOpen": true,
+        "appStoreSandboxOk": false,
+        "priceCents": 999,
+        "yearlyPriceCents": 7999,
+        "allowance": 1584,
+        "hoursPerMonth": 24,
+        "episodesPerMonth": 24,
+        "trial": { "eligible": false, "days": 0, "allowance": 176, "hours": 2, "episodes": 2 },
+        "proVia": "other",
+        "subscription": {
+          "status": "active",
+          "trialEndsAt": null,
+          "renewsAt": "2027-11-19T15:04:05.123456Z",
+          "cancelAtPeriodEnd": false,
+          "switchToProAt": null,
+          "proFirstChargeAt": null,
+          "via": "stripe",
+          "manageUrl": "https://account.yourpods.app/#ultra",
+          "interval": "year"
+        },
+        "keptProUntil": null
+      }
+    }
+  ]
+}

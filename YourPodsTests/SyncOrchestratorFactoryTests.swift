@@ -6,6 +6,13 @@ import SwiftData
 /// the correct orchestrator based on profile type and sync client.
 @MainActor
 final class SyncOrchestratorFactoryTests: XCTestCase {
+    @MainActor
+    func test_queueRelistenFence_isDispatchedOnlyForPro() async throws {
+        for type in [ProfileType.yourpodsPro, .gpodder, nil] {
+            try await assertRelistenQueueFenceProfile(type, publicEntry: false)
+        }
+    }
+
 
     // MARK: - Vault (no profile / no client)
 

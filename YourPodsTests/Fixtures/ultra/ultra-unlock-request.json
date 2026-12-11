@@ -1,0 +1,15 @@
+{
+  "endpoint": "POST /api/yourpods/ultra/episodes",
+  "contract": "SYNC_CONTRACT.md §10.2",
+  "note": "Unlocks one episode. `guid` is the feed item's guid; surrounding whitespace is ignored. A client that has no guid for the row sends `enclosureUrl` in its place. A client may send both: the guid is tried first, and a guid is never compared with an audio address. Nothing else about the episode is sent — the server reads its length and audio address from the feed itself.",
+  "canonical": {
+    "feedUrl": "https://feeds.example.com/show.xml",
+    "guid": "ep-412",
+    "enclosureUrl": "https://cdn.example.com/412.mp3"
+  },
+  "legacySnake": {
+    "feed_url": "https://feeds.example.com/show.xml",
+    "guid": "ep-412",
+    "enclosure_url": "https://cdn.example.com/412.mp3"
+  }
+}

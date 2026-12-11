@@ -79,7 +79,7 @@ final class EmailValidationTests: XCTestCase {
         let error = AuthProviderError.invalidEmail
         XCTAssertEqual(
             error.errorDescription,
-            "Please enter a valid email address.",
+            NetworkErrorCopy.authInvalidEmail,
             "invalidEmail should have a clear, user-friendly message"
         )
     }

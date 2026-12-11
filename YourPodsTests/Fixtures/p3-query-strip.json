@@ -1,0 +1,126 @@
+{
+  "contract": "Client-side, no wire: the Privacy Preserving Playback (P3) query-parameter strip, applied by the web (`stripTrackingUrl`) and by iOS (`TrackingURLStripper`) to an episode's audio address before every play and download. Clean audio is the same on both clients.",
+  "note": "One list for both clients. A parameter is removed when its name, lowercased, STARTS WITH one of the prefixes `utm_`, `aw_`, or IS one of the exact names `awcollectionid`, `awepisodeid`, `_from`, `source`, `srsltid`. Nothing else is removed. A prefix entry is safe only when it is a delimiter-terminated namespace, never a whole parameter name: that is why `_from`, `source` and `srsltid` are exact (as prefixes they deleted `sourceId`, `source_show` and `_fromapp`, which belong to the publisher). `aw_` stays safe only while the AdsWizz camelCase names carry no underscore. The parameters that stay keep their order; a URL left with none loses its `?`; a URL with nothing to remove is returned byte for byte. Each case is `{input, output, why}` and both suites assert output for input. Every address here is on a host that is not a tracking wrapper, so only the parameter phase acts. Values are plain ASCII on purpose: how a client re-serialises a query it changed (percent-encoding, `+` for a space) is not pinned by this file. The cases were written by hand from the rule, not captured from either client.",
+  "cases": [
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?utm_source=newsletter&id=5",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=5",
+      "why": "utm_ is a namespace prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?UTM_Source=newsletter&id=5",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=5",
+      "why": "names are matched lowercased"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?utm_source=a&utm_medium=b&utm_campaign=c",
+      "output": "https://cdn.example.com/show/ep1.mp3",
+      "why": "a URL left with no parameters loses its ?"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?utm_source=&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "an empty value is still the parameter"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?aw_0_1st.playerid=xyz&token=keepme",
+      "output": "https://cdn.example.com/show/ep1.mp3?token=keepme",
+      "why": "aw_ is the AdsWizz namespace prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?AW_0_REQ.GDPR=true&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "aw_ in any case"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?awCollectionId=5&awEpisodeId=7&x=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?x=1",
+      "why": "the two AdsWizz camelCase names, exact"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?_from=app&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "_from, exact"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?source=rss&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "source, exact"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?Source=rss",
+      "output": "https://cdn.example.com/show/ep1.mp3",
+      "why": "source in any case; nothing left"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?source=a&source=b&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "every occurrence of a repeated name goes"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?srsltid=AfmBOop&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?id=1",
+      "why": "srsltid, exact"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?a=1&utm_x=2&b=2&source=z&c=3",
+      "output": "https://cdn.example.com/show/ep1.mp3?a=1&b=2&c=3",
+      "why": "the parameters that stay keep their order"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?aw_0_1st.playerid=xyz&awCollectionId=5&source=rss&sourceId=99&token=keepme",
+      "output": "https://cdn.example.com/show/ep1.mp3?sourceId=99&token=keepme",
+      "why": "a realistic AdsWizz delivery URL: sourceId stays"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?sourceId=99",
+      "output": "https://cdn.example.com/show/ep1.mp3?sourceId=99",
+      "why": "source is a whole name, not a prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?source_show=abc",
+      "output": "https://cdn.example.com/show/ep1.mp3?source_show=abc",
+      "why": "source is a whole name, not a prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?sources=b",
+      "output": "https://cdn.example.com/show/ep1.mp3?sources=b",
+      "why": "source is a whole name, not a prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?_fromapp=1&id=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?_fromapp=1&id=1",
+      "why": "_from is a whole name, not a prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?srsltidx=1",
+      "output": "https://cdn.example.com/show/ep1.mp3?srsltidx=1",
+      "why": "srsltid is a whole name, not a prefix"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?awcollectionidx=1&awepisodeids=2",
+      "output": "https://cdn.example.com/show/ep1.mp3?awcollectionidx=1&awepisodeids=2",
+      "why": "the AdsWizz names are whole names"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?aw=1&utm=2&awx_1=3",
+      "output": "https://cdn.example.com/show/ep1.mp3?aw=1&utm=2&awx_1=3",
+      "why": "a prefix needs its underscore"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?my_utm_source=a&x_aw_1=b",
+      "output": "https://cdn.example.com/show/ep1.mp3?my_utm_source=a&x_aw_1=b",
+      "why": "a prefix matches at the start of the name only"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3?token=abc123&Expires=1767225600&Signature=xyz",
+      "output": "https://cdn.example.com/show/ep1.mp3?token=abc123&Expires=1767225600&Signature=xyz",
+      "why": "a signed CDN URL is returned unchanged"
+    },
+    {
+      "input": "https://cdn.example.com/show/ep1.mp3",
+      "output": "https://cdn.example.com/show/ep1.mp3",
+      "why": "no query at all"
+    }
+  ]
+}

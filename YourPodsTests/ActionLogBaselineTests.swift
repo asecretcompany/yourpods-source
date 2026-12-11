@@ -31,8 +31,8 @@ final class ActionLogBaselineTests: XCTestCase {
     private let profileId = "test-action-log-baseline"
     private let epUrl = "https://cdn.example.com/action-ep.mp3"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -45,14 +45,14 @@ final class ActionLogBaselineTests: XCTestCase {
         baselines = PlaybackBaselineStore(fileURL: tempDir.appendingPathComponent("baselines.json"))
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         try? FileManager.default.removeItem(at: tempDir)
         baselines = nil
         tempDir = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -105,6 +105,40 @@ final class ActionLogBaselineTests: XCTestCase {
             "the progress push bumped the server to 9 and this device kept 5 — its next "
             + "versioned push is refused, and a refusal is persisted as a conflict row"
         )
+    }
+
+    /// `playback_states` is keyed by account, and a version that matches by coincidence is a silent overwrite. An answer
+    /// that arrives after the player's store changed (the active profile changed) advances the store the upload was sent
+    /// under, never the next profile's.
+    func test_actionUpload_answeredAfterTheStoreChanged_advancesTheStoreItWasSentUnder_notTheNextProfiles() async {
+        baselines.recordAgreement(episodeUrl: epUrl, version: 5, completed: false)
+        let sentUnder = baselines!
+        let next = PlaybackBaselineStore(fileURL: tempDir.appendingPathComponent("next-profile.json"))
+        next.recordAgreement(episodeUrl: epUrl, version: 3, completed: false)
+        let client = ActionLogAckSpy(acks: [.init(episodeUrl: epUrl, version: 9)])
+        await client.setBeforeAnswering { [self] in baselines = next }
+        let service = makeService(client: client)
+
+        await service.sendEpisodeAction(playAction())
+
+        XCTAssertTrue(baselines === next, "precondition: the store changed while the upload was on the wire")
+        XCTAssertEqual(next.baseline(for: epUrl)?.syncedVersion, 3, "the previous account's version advanced the next profile's baseline")
+        XCTAssertNil(next.lastLandedWrite(for: epUrl), "the previous account's landed stamp was recorded for the next profile")
+        XCTAssertEqual(sentUnder.baseline(for: epUrl)?.syncedVersion, 9, "the ack belongs to the store it was sent under")
+    }
+
+    /// The stamp of an acknowledged action-log write is the one the client sent: the action's own
+    /// whole-second timestamp, as the same `Date`. A later "stop" for the episode is compared with the
+    /// stored row at microsecond precision, so it must reuse this exact value, never a rounded copy.
+    func test_actionUpload_remembersTheStampOfTheWriteTheServerAcknowledged() async {
+        let client = ActionLogAckSpy(acks: [.init(episodeUrl: epUrl, version: 9)])
+        let service = makeService(client: client)
+
+        await service.sendEpisodeAction(playAction())
+
+        let landed = baselines.lastLandedWrite(for: epUrl)
+        XCTAssertEqual(landed?.timeIntervalSinceReferenceDate.bitPattern,
+                       Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSinceReferenceDate.bitPattern)
     }
 
     /// `syncedCompleted` is the only thing that can attribute a completion divergence to the
@@ -205,10 +239,18 @@ private actor ActionLogAckSpy: SyncClient {
         self.acks = acks
     }
 
+    /// Run on the main actor while the upload is on the wire, before it is answered.
+    private var beforeAnswering: (@MainActor () -> Void)?
+    func setBeforeAnswering(_ hook: @escaping @MainActor () -> Void) { beforeAnswering = hook }
+
     func uploadEpisodeActionsRecordingVersions(
         _ actions: [EpisodeAction]
-    ) async throws -> [ProPlaybackSyncResponse.Accepted] {
+    ) async throws -> [ProPlaybackSyncResponse.Accepted]? {
         uploadCallCount += 1
+        if let hook = beforeAnswering {
+            beforeAnswering = nil
+            await hook()
+        }
         return acks
     }
 

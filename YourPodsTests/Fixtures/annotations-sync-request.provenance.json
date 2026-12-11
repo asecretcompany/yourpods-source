@@ -1,0 +1,8 @@
+{
+  "fixture": "annotations-sync-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/annotations-sync-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 a737445d96ca3b862efc7475ab8432c4f7a1adeb57740cab2522ee94cc8d169b, 3099 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_annotationsSyncRequest_matchesCanonical_itemForItem: the real syncAnnotations(_:) body through AnnotationSyncCapable equals canonical, item for item"
+}

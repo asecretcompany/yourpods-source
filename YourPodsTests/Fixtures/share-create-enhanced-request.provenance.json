@@ -1,0 +1,8 @@
+{
+  "fixture": "share-create-enhanced-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/share-create-enhanced-request.json at 5f4cae3c0562e68d1611205c01ebb2ba554023bf, vendored byte for byte (sha256 e292cda5feacedb4c585e5b79d35b878907728ec7ce283362dae7ece00b3aca2, 5005 bytes)",
+  "server_main_commit_checked": "5f4cae3c0562e68d1611205c01ebb2ba554023bf",
+  "server_commit_that_last_changed_the_fixture": "b8767ead663d77f71bfe28439ae2cd896ceb52ef",
+  "server_commit_that_added_the_fixture": "8cac7c9d3b32d542ce3638241bb3392db53d2453",
+  "used_by": "ShareClientTests (the real Bearer request builder, given an enhanced payload, writes canonical and canonicalClip; its seven answers equal share-create-enhanced-response.json's)"
+}

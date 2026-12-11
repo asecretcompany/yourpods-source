@@ -46,20 +46,11 @@ final class SyncConflictFetchWireTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var session: URLSession!
     private var client: YourPodsProClient!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.responseBody = Data()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
@@ -71,11 +62,11 @@ final class SyncConflictFetchWireTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.responseBody = Data()
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - The real server payload

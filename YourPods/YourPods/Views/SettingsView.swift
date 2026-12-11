@@ -1,8 +1,37 @@
 import SwiftUI
-import UniformTypeIdentifiers
+#if os(macOS)
+import UserNotifications
+#endif
 
 /// Comprehensive settings screen with all app preferences.
 struct SettingsView: View {
+
+    /// The stepper's row label. `0` reads as **Off** rather than "0s Left", because at zero
+    /// the clause does not bind at all — the 95% and Skip Outro clauses still decide the
+    /// episode. "0s Left" would promise the opposite: that only a literal 100% counts.
+    static func completionRemainingLabel(_ seconds: Int) -> String {
+        guard seconds > 0 else {
+            return String(localized: "settings.playback.completionRemaining.off",
+                          defaultValue: "Mark Played With: Off",
+                          comment: "Settings stepper row label when the mark-played-early rule is switched off. The episode is then only counted as finished by the other rules.")
+        }
+        return String(localized: "settings.playback.completionRemaining",
+                      defaultValue: "Mark Played With: \(DurationFormatting.compact(TimeInterval(seconds))) Left",
+                      comment: "Settings stepper row label: how much of an episode may be left and still count as finished. The argument is an already-formatted short duration such as '1m' or '45s'.")
+    }
+
+    /// VoiceOver reads the value separately from the label, so it gets the spoken duration
+    /// form — `one minute`, not `1m`.
+    static func completionRemainingSpokenValue(_ seconds: Int) -> String {
+        guard seconds > 0 else {
+            return String(localized: "a11y.settings.completionRemaining.off",
+                          defaultValue: "Off",
+                          comment: "VoiceOver value spoken when the mark-played-early setting is switched off.")
+        }
+        return String(localized: "a11y.settings.completionRemaining.value",
+                      defaultValue: "\(DurationFormatting.spoken(seconds)) left",
+                      comment: "VoiceOver value for the mark-played-early setting, e.g. 'one minute left'. The argument is an already-spoken duration.")
+    }
 
     /// The resolved localization's own name for itself — "Deutsch", not
     /// "German". A user who has the app in a language they read expects to see
@@ -14,17 +43,67 @@ struct SettingsView: View {
             ?? Locale.current.localizedString(forIdentifier: code)?.localizedCapitalized
             ?? code
     }
+    /// The catalog key of the footer under the Show Tips rows. "Show Tips Again" applies at the next launch (`TipsReset`),
+    /// so this is the next-launch wording. `tipsFooter` must name the same key (`TipsSettingsTests`).
+    static let tipsFooterKey = "settings.tips.footer.nextLaunch"
+
+    /// The footer under the Show Tips rows, and what VoiceOver announces after "Show Tips Again".
+    static var tipsFooter: String {
+        String(localized: "settings.tips.footer.nextLaunch", defaultValue: "Tips you’ve already seen can appear again the next time you open YourPods.",
+               comment: "Footer under the tips rows in Settings, About section, also spoken aloud when the 'Show Tips Again' button is activated. Says the reset takes effect the next time the app is opened. A full sentence with a full stop.")
+    }
+
     @Environment(SettingsManager.self) private var settings
     @Environment(PodcastManager.self) private var podcastManager
     @Environment(PlayerManager.self) private var playerManager
     @Environment(DownloadManager.self) private var downloadManager
     @Environment(SubscriptionManager.self) private var subscriptionManager
+    // Read here only so the Manage Profiles sheet can hand it on: a macOS sheet inherits nothing.
+    @Environment(EntitlementStore.self) private var entitlements
+    // Ultra's flag draws the Topics section, and the Manage Profiles sheet hands the key on (below): a macOS sheet inherits nothing.
+    // An optional key, never `@Environment(UltraStore.self)`: a missing object traps the sheet window, a missing key reads nil.
+    @Environment(\.ultraStore) private var ultraStore
+    // The Ultra offer (the plan line, and Buy for an account without Ultra) is loaded when Settings appears, so every account asks, with or
+    // without the flag. An optional read: a macOS sheet inherits nothing (the hidden-Settings sheet), and a missing object traps there.
+    @Environment(UltraOfferModel.self) private var ultraOfferModel: UltraOfferModel?
+    @Environment(\.savedListLibrary) private var savedListLibrary
+    @Environment(\.podcastImporter) private var podcastImporter
+    #if os(iOS)
+    // Only the iOS source sheet navigates (Search, after it closes). The Mac's Settings window is its own scene and opens
+    // its review in the main window, so it never reads this and a missing injection there can't trap.
+    @Environment(NavigationState.self) private var navigationState
+    // A pushed Ultra pane pops when the flag turns off (below). Not on the Mac: there `dismiss()` would close the Settings window.
+    @Environment(\.dismiss) private var dismiss
+    /// A search the import sheet asked for while it was still on screen. `nil` is no request; `.some(nil)` is a request with no
+    /// name, which opens an empty Search. The sheet's `onDismiss` acts on it: `searchForPodcast` presents Search as a root
+    /// sheet when its tab is hidden, and that can't happen while this sheet is still dismissing.
+    @State private var pendingSearch: String??
+    /// Set when the import sheet's Add closes it, and read by the sheet's `onDismiss` (like `pendingSearch`): the progress
+    /// banner lives in Library, so Add goes there, as onboarding's does.
+    @State private var showLibraryAfterReview = false
+    #endif
+
+    /// The sections to show: everything in the iPhone and iPad Settings tab, one tab's worth in
+    /// the Mac Settings window (`SettingsPane`).
+    private let pane: SettingsPane
+
+    /// Whether this view brings its own `NavigationStack`. The Mac's tabs do; a category pushed from the iPhone and iPad
+    /// Settings list (`SettingsHomeView`) is already inside one.
+    private let embedsNavigationStack: Bool
+
+    init(pane: SettingsPane = .all) {
+        self.init(pane: pane, embedsNavigationStack: true)
+    }
+
+    init(pane: SettingsPane, embedsNavigationStack: Bool) {
+        self.pane = pane
+        self.embedsNavigationStack = embedsNavigationStack
+    }
     
     @State private var showProfileSelection = false
 
     @State private var isExportingOPML = false
-    @State private var isImportingOPML = false
-    @State private var showOPMLExport = false
+    @State private var isImportingPodcasts = false
     @State private var opmlExportURL: URL?
     @State private var isPushing = false
     @State private var isPulling = false
@@ -37,10 +116,13 @@ struct SettingsView: View {
     @State private var autoHideProgressTotal = 0
     
     var body: some View {
-        NavigationStack {
+        OptionalNavigationStack(enabled: embedsNavigationStack) {
             Form {
+                if pane.shows(.syncAndAccount) {
                 // MARK: - Account
                 Section {
+                    SyncAccessStatusRow()
+
                     Button {
                         showProfileSelection = true
                     } label: {
@@ -62,96 +144,111 @@ struct SettingsView: View {
                         Text("Always Device").tag(SyncStrategy.deviceWins)
                         Text("Ask").tag(SyncStrategy.ask)
                     }
-                    
-                    Picker("Queue Sync Strategy", selection: Binding(
-                        get: { settings.queueSyncStrategy },
-                        set: { settings.queueSyncStrategy = $0 }
-                    )) {
-                        Text("Always Server").tag(QueueSyncStrategy.serverWins)
-                        Text("Always Device").tag(QueueSyncStrategy.deviceWins)
-                        Text("Ask").tag(QueueSyncStrategy.ask)
-                    }
-                    
-                    // Force sync buttons
-                    Button {
-                        Task {
-                            isPushing = true
-                            // Force Push: push subscriptions AND episode actions to server
-                            let conflicts = await podcastManager.forcePushToServer()
-                            let strategy = settings.syncConflictStrategy
-                            playerManager.deliverConflicts(conflicts, strategy: strategy, bypassStrategyGate: true)
-                            isPushing = false
-                        }
-                    } label: {
-                        HStack {
-                            Label("Force Push to Server", systemImage: "arrow.up.circle")
-                            if isPushing {
-                                Spacer()
-                                ProgressView()
+
+                    // Force sync buttons. A Vault library has no server to push to or pull from.
+                    if SettingsAccountHeader.showsForceSync(activeProfile: settings.activeProfile) {
+                        Button {
+                            Task {
+                                isPushing = true
+                                // Force Push: push subscriptions AND episode actions to server
+                                let conflicts = await podcastManager.forcePushToServer()
+                                let strategy = settings.syncConflictStrategy
+                                playerManager.deliverConflicts(conflicts, strategy: strategy, bypassStrategyGate: true)
+                                isPushing = false
+                            }
+                        } label: {
+                            HStack {
+                                Label("Force Push to Server", systemImage: "arrow.up.circle")
+                                if isPushing {
+                                    Spacer()
+                                    ProgressView()
+                                }
                             }
                         }
-                    }
-                    .disabled(isPushing || isPulling)
-                    
-                    Button {
-                        Task {
-                            isPulling = true
-                            // Force Pull: reset timestamps and sync subscriptions + episode actions
-                            let strategy = settings.syncConflictStrategy
-                            let conflicts = try? await podcastManager.forcePullFromServer(
-                                strategy: strategy
-                            )
-                            if let conflicts {
-                                playerManager.deliverConflicts(conflicts, strategy: strategy)
+                        .disabled(isPushing || isPulling)
+
+                        Button {
+                            Task {
+                                isPulling = true
+                                // Force Pull: reset timestamps and sync subscriptions + episode actions
+                                let strategy = settings.syncConflictStrategy
+                                let conflicts = try? await podcastManager.forcePullFromServer(
+                                    strategy: strategy
+                                )
+                                if let conflicts {
+                                    playerManager.deliverConflicts(conflicts, strategy: strategy)
+                                }
+                                isPulling = false
                             }
-                            isPulling = false
-                        }
-                    } label: {
-                        HStack {
-                            Label("Force Pull from Server", systemImage: "arrow.down.circle")
-                            if isPulling {
-                                Spacer()
-                                ProgressView()
+                        } label: {
+                            HStack {
+                                Label("Force Pull from Server", systemImage: "arrow.down.circle")
+                                if isPulling {
+                                    Spacer()
+                                    ProgressView()
+                                }
                             }
                         }
+                        .disabled(isPushing || isPulling)
                     }
-                    .disabled(isPushing || isPulling)
-                    
+
                     NavigationLink {
                         EpisodeActivityView()
+                            .settingsBackBar()
                     } label: {
                         Label("Episode Activity", systemImage: "waveform")
                     }
                     
                     NavigationLink {
                         AboutSyncView()
+                            .settingsBackBar()
                     } label: {
                         Label("About Account Types", systemImage: "info.circle")
                     }
                     
                     NavigationLink {
                         HistoryView()
+                            .settingsBackBar()
                     } label: {
                         Label("Listening Stats", systemImage: "chart.bar")
                     }
                 } header: {
+                    let activeProfile = settings.activeProfile
                     let header = SettingsAccountHeader.resolve(
-                        profileType: settings.activeProfile?.profileType,
-                        isPro: subscriptionManager.isPro
+                        profileType: activeProfile?.profileType,
+                        isLocal: activeProfile?.isLocal ?? false,
+                        isPro: subscriptionManager.isPro,
+                        isUltra: ultraStore?.isEnabled ?? false
                     )
                     Label {
-                        Text(header.title)
+                        AccountHeaderTitle(header)
                     } icon: {
                         Image(systemName: header.icon)
                     }
                 }
                 
+                // MARK: - News from YourPods
+                // Only with no YourPods account; the row decides that itself, from the settings the fetch gate reads.
+                NewsFromYourPodsSettingsRow()
+
                 // MARK: - YourPods Pro
-                if SettingsAccountHeader.shouldShowProNudge(isPro: subscriptionManager.isPro,
-                                                            dismissed: settings.proNudgeDismissed) {
-                    ProNudgeRow()
+                // The row decides whether it shows: it must outlive a Pro purchase made from its own sheets.
+                ProNudgeRow()
+                // MARK: - YourPods Ultra offer
+                // Beside the Pro row, outside the Ultra flag: it is for an account without Ultra, and a free account can see both. It
+                // decides from the offer model whether it shows, and it must outlive an Ultra purchase made from its own sheet.
+                UltraOfferRow()
+                // MARK: - The YourPods account used for Ultra only
+                // Draws only while the mode is in effect, and decides that itself.
+                UltraAccountSettingsSection()
+                // MARK: - Delete Ultra history, for an account whose Ultra has lapsed (the sync contract `ultraHistory`)
+                // While Ultra is on, the control sits at the bottom of the Ultra pane instead.
+                if ultraStore?.isEnabled != true, ultraOfferModel?.activeAccountOffer?.ultraHistory == true {
+                    UltraHistorySettingsSection(purger: playerManager.ultraHistoryPurger)
+                }
                 }
                 
+                if pane.shows(.general) {
                 // MARK: - Appearance
                 Section {
                     Picker("Appearance", selection: Binding(
@@ -175,7 +272,82 @@ struct SettingsView: View {
                     }
                     .accessibilityHint("Show tab bar items as text only, icons only, or both")
                     #endif
-                    
+
+                    RecentlyUpdatedSettingsLink()
+
+                    Picker(String(localized: "settings.home.recentRows",
+                                  defaultValue: "Recently Updated Rows",
+                                  comment: "Settings row choosing how many rows of episode cards the Home screen's Recently Updated section shows. The choices are the numbers 1 to 4."),
+                           selection: Binding(
+                        get: { settings.recentRows },
+                        set: { settings.recentRows = $0 }
+                    )) {
+                        ForEach(Array(RecentGridLayout.rowRange), id: \.self) { count in
+                            Text(count.formatted()).tag(count)
+                        }
+                    }
+                    .accessibilityHint(String(localized: "settings.home.recentRows.hint",
+                                              defaultValue: "How many rows of episodes the Recently Updated section shows on Home",
+                                              comment: "VoiceOver hint for the Recently Updated row-count setting."))
+
+                    Picker(String(localized: "settings.home.recentArtwork",
+                                  defaultValue: "Recently Updated Artwork",
+                                  comment: "Settings row choosing how large the episode artwork is in the Home screen's Recently Updated section."),
+                           selection: Binding(
+                        get: { settings.recentArtworkSize },
+                        set: { settings.recentArtworkSize = $0 }
+                    )) {
+                        Text(String(localized: "settings.home.recentArtwork.default",
+                                    defaultValue: "Default",
+                                    comment: "Artwork size option: the normal, larger episode artwork. Paired with Small."))
+                            .tag(RecentArtworkSize.default)
+                        Text(String(localized: "settings.home.recentArtwork.small",
+                                    defaultValue: "Small",
+                                    comment: "Artwork size option: roughly half-width episode artwork, fitting more cards per row. Paired with Default."))
+                            .tag(RecentArtworkSize.small)
+                    }
+                    .accessibilityHint(String(localized: "settings.home.recentArtwork.hint",
+                                              defaultValue: "Smaller artwork fits more episodes in each row",
+                                              comment: "VoiceOver hint for the Recently Updated artwork size setting."))
+
+                    NavigationLink {
+                        HomeLayoutSettingsView()
+                            .settingsBackBar()
+                    } label: {
+                        Label(String(localized: "settings.home.layout", defaultValue: "Home Screen",
+                                     comment: "Title of the settings screen where the user chooses which sections appear on Home and in what order."),
+                              systemImage: "square.grid.2x2")
+                    }
+                    .accessibilityHint(String(localized: "settings.home.layout.hint",
+                                              defaultValue: "Choose which sections appear on Home and in what order",
+                                              comment: "VoiceOver hint for the Home Screen layout settings row."))
+
+                    // The Mac has no tab bar; the layout syncs, so it stays an iPhone and iPad edit.
+                    #if os(iOS)
+                    NavigationLink {
+                        TabBarLayoutSettingsView()
+                    } label: {
+                        Label(String(localized: "settings.tabbar.layout", defaultValue: "Tab Bar",
+                                     comment: "Title of the settings screen where the user chooses which tabs appear at the bottom of the app and in what order."),
+                              systemImage: "square.split.bottomrightquarter")
+                    }
+                    .accessibilityHint(String(localized: "settings.tabbar.layout.hint",
+                                              defaultValue: "Choose which tabs appear and in what order",
+                                              comment: "VoiceOver hint for the Tab Bar layout settings row."))
+                    #endif
+
+                    NavigationLink {
+                        QuickActionsSettingsView()
+                            .settingsBackBar()
+                    } label: {
+                        Label(String(localized: "settings.quickActions", defaultValue: "Quick Actions",
+                                     comment: "Title of the settings screen where the user chooses which shortcut buttons appear on Home."),
+                              systemImage: "bolt")
+                    }
+                    .accessibilityHint(String(localized: "settings.quickActions.hint",
+                                              defaultValue: "Choose which shortcut buttons appear on Home and in what order",
+                                              comment: "VoiceOver hint for the Quick Actions settings row."))
+
                     Picker("Start Page", selection: Binding(
                         get: { settings.defaultStartPage },
                         set: { settings.defaultStartPage = $0 }
@@ -186,20 +358,32 @@ struct SettingsView: View {
                     }
                     .accessibilityHint("The screen YourPods opens to on launch")
                     
-                    #if os(iOS)
+                    // On the Mac the check is true too, and Mac surfaces use `.yourPodsGlass`.
                     if #available(iOS 26.0, *) {
+                        // iOS 27 drops Clear Glass — Apple's Liquid Glass slider covers
+                        // translucency there (`glassStyleOptions`). A Clear synced from an
+                        // iOS 26 device shows as Glass and is never rewritten: the setter
+                        // only runs when someone picks a row (`glassStyleSelection`).
                         Picker("Glass Style", selection: Binding(
-                            get: { settings.glassAppearance },
+                            get: {
+                                glassStyleSelection(stored: settings.glassAppearance,
+                                                    followsSystemTint: YourPodsGlassModifier.followsSystemTint)
+                            },
                             set: { settings.glassAppearance = $0 }
                         )) {
-                            ForEach(GlassAppearance.allCases, id: \.self) { mode in
+                            ForEach(glassStyleOptions(followsSystemTint: YourPodsGlassModifier.followsSystemTint), id: \.self) { mode in
                                 Text(mode.displayName).tag(mode)
                             }
                         }
-                        .accessibilityLabel("Glass Style")
+                        // No `.accessibilityLabel` here: the Picker's title already names
+                        // it, and an explicit label replaced the selected value, so VoiceOver
+                        // read "Glass Style, Glass Style" and never the choice (measured on
+                        // the iOS 26.5 and 27 simulators). "Start Page" above reads
+                        // "Start Page, Home" because it has none.
                         // "adds extra brightness" was wrong: high-contrast glass
                         // applies a scheme-aware tint and a legibility scrim
-                        // (YourPodsGlass.swift:134) — it makes surfaces more
+                        // (`highContrastTint`, `legibilityScrimOpacity` in
+                        // YourPodsGlass.swift) — it makes surfaces more
                         // opaque, not brighter, and in light mode the tint is
                         // black. Four translators independently flagged the
                         // English as describing the opposite of a contrast
@@ -212,9 +396,14 @@ struct SettingsView: View {
                         // the one it never mentioned, Glass, is the default
                         // (SettingsManager.glassAppearance:278). A VoiceOver
                         // user hears the hint and then the rows, so the names
-                        // have to be the row names, in row order.
-                        .accessibilityHint("Choose how translucent surfaces appear. Classic is opaque, Clear Glass is the most transparent, Glass is the default, and High Contrast Glass adds a tint for legibility.")
+                        // have to be the row names, in row order. iOS 27 shows three
+                        // rows — Classic, Glass, High Contrast Glass — so it gets its
+                        // own hint. Both arms stay literals: an all-literal ternary
+                        // binds LocalizedStringKey and reaches the catalog.
+                        .accessibilityHint(YourPodsGlassModifier.followsSystemTint ? "Choose how translucent surfaces appear. Classic is opaque, Glass follows the Liquid Glass setting in the Settings app, and High Contrast Glass adds a tint for legibility." : "Choose how translucent surfaces appear. Classic is opaque, Clear Glass is the most transparent, Glass is the default, and High Contrast Glass adds a tint for legibility.")
                         
+                        // Opens the iOS Settings app.
+                        #if os(iOS)
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
@@ -224,13 +413,21 @@ struct SettingsView: View {
                         }
                         .accessibilityLabel("Accessibility Settings")
                         .accessibilityHint("Opens system accessibility settings to enable Reduce Transparency or Increase Contrast")
+                        #endif
                     }
-                    #endif
                 } header: {
                     Label("Appearance", systemImage: "paintbrush")
                 } footer: {
-                    if #available(iOS 26.0, *) {
+                    // Separate `Text` literals, not `Text(cond ? "…" : "…")`, so each
+                    // footer is its own bare literal that the catalog guard can see.
+                    if YourPodsGlassModifier.followsSystemTint {
+                        Text("Glass and High Contrast Glass follow the Liquid Glass setting in the Settings app, like the tab bar; High Contrast Glass adds a tint for legibility. Classic is opaque and ignores that setting. Use Accessibility Settings to force reduced transparency system-wide.")
+                    } else if #available(iOS 26.0, *) {
+                        #if os(macOS)
+                        Text("Glass Style controls custom surfaces like the mini player and cards. System chrome (navigation bars, tabs) always follows the OS setting. Turn on Reduce Transparency in System Settings → Accessibility → Display to force reduced transparency system-wide.")
+                        #else
                         Text("Glass Style controls custom surfaces like the mini player and cards. System chrome (navigation bars, tabs) always follows the OS setting. Use Accessibility Settings to force reduced transparency system-wide.")
+                        #endif
                     }
                 }
 
@@ -259,22 +456,146 @@ struct SettingsView: View {
                 Section {
                     NavigationLink {
                         DownloadsView()
+                            .settingsBackBar()
                     } label: {
                         Label("Downloads", systemImage: "arrow.down.circle")
+                    }
+
+                    Picker("Storage Limit", selection: Binding(
+                        get: { settings.downloadStorageLimitBytes },
+                        set: { settings.downloadStorageLimitBytes = $0; downloadManager.enforceStorageLimit() }
+                    )) {
+                        ForEach(SettingsManager.downloadStorageLimitChoices, id: \.self) { bytes in
+                            if bytes == 0 {
+                                Text("Off").tag(bytes)
+                            } else {
+                                Text(verbatim: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).tag(bytes)
+                            }
+                        }
                     }
                 } header: {
                     Label("Storage", systemImage: "internaldrive")
                 }
+                }
                 
+                if pane.shows(.playback) {
                 // MARK: - Playback
+                AutomaticSleepTimerSettingsSection(settings: settings)
+
                 Section {
-                    HStack {
-                        Text("Playback Speed")
-                        Spacer()
-                        Text(DurationFormatting.speed(settings.playbackSpeed))
-                            .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    Toggle(isOn: Binding(
+                        get: { settings.macPauseDuringCalls },
+                        set: { newValue in
+                            settings.macPauseDuringCalls = newValue
+                            MacAutomaticPause.updateCallsEnabled(newValue)
+                        }
+                    )) {
+                        Text(String(localized: "mac.playback.pauseDuringCalls.title",
+                                    defaultValue: "Pause during calls"))
                     }
+                    .accessibilityLabel(String(localized: "mac.playback.pauseDuringCalls.title",
+                                               defaultValue: "Pause during calls"))
+                    .accessibilityHint(String(localized: "mac.playback.pauseDuringCalls.explanation",
+                        defaultValue: "Pauses when your microphone is in use, including calls, Siri, and dictation. Resumes only if YourPods paused playback and you have not changed it."))
+                    Text(String(localized: "mac.playback.pauseDuringCalls.explanation",
+                        defaultValue: "Pauses when your microphone is in use, including calls, Siri, and dictation. Resumes only if YourPods paused playback and you have not changed it."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    #endif
+
+                    // The DEFAULT speed, used by any show with no per-podcast
+                    // override — the same shape as Trim Silence below. An earlier
+                    // build deleted this tier outright, which reset every show to 1.0×
+                    // for anyone whose default was not 1.0×; that is the regression this
+                    // row undoes. What that build got right and this keeps: the player's
+                    // speed grid writes the PODCAST, never this value, so nudging one show
+                    // still cannot move the rest. `PerPodcastSpeedResolutionTests`
+                    // pins that write deleted, and it must stay deleted.
+                    Picker(selection: Binding(
+                        get: { settings.playbackSpeed },
+                        set: { settings.playbackSpeed = $0 }
+                    )) {
+                        ForEach(AudioManager.availableRates, id: \.self) { rate in
+                            Text(DurationFormatting.speed(Double(rate))).tag(Double(rate))
+                        }
+                    } label: {
+                        Text(String(localized: "settings.playback.defaultSpeed",
+                                    defaultValue: "Default Playback Speed",
+                                    comment: "Title of the Settings picker choosing the playback speed used for podcasts that have no per-podcast speed of their own."))
+                    }
+                    .accessibilityLabel(String(localized: "a11y.settings.defaultPlaybackSpeed",
+                                               defaultValue: "Default playback speed",
+                                               comment: "VoiceOver label for the Settings picker that chooses the default playback speed."))
+                    .accessibilityHint(String(localized: "a11y.settings.defaultPlaybackSpeed.hint",
+                                              defaultValue: "Used by shows that do not have their own speed",
+                                              comment: "VoiceOver hint explaining that the default playback speed applies only to podcasts without their own speed setting."))
                     
+                    // Global defaults for both audio effects. A podcast's own
+                    // override wins; nil there means inherit these.
+                    Toggle("Trim Silence", isOn: Binding(
+                        get: { settings.trimSilenceEnabled },
+                        set: { settings.trimSilenceEnabled = $0 }
+                    ))
+                    .accessibilityLabel(String(localized: "a11y.settings.trimSilence",
+                                               defaultValue: "Trim silence",
+                                               comment: "VoiceOver label for the global Trim Silence switch in Settings."))
+
+                    Toggle("Volume Boost", isOn: Binding(
+                        get: { settings.volumeBoostEnabled },
+                        set: { settings.volumeBoostEnabled = $0 }
+                    ))
+                    .accessibilityLabel(String(localized: "a11y.settings.volumeBoost",
+                                               defaultValue: "Volume boost",
+                                               comment: "VoiceOver label for the global Volume Boost switch in Settings."))
+
+                    // Global defaults for the two speech effects,
+                    // same tier as the pair above. The spoken value comes from
+                    // `SettingStateAccessibility`: a catalog key passed as a literal
+                    // binds LocalizedStringKey, which has no default, and the English
+                    // table has no entry for these two keys, so VoiceOver said the key.
+                    Toggle(isOn: Binding(
+                        get: { settings.voiceBoostEnabled },
+                        set: { settings.voiceBoostEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "audio.voiceBoost.title", defaultValue: "Voice Boost",
+                                        comment: "Name of the audio setting that makes speech clearer (cuts low rumble, lifts the speech band, gently evens out levels). Shown as a switch title in Settings and as a picker title in a podcast's settings. Keep it short."))
+                            Text(String(localized: "audio.voiceBoost.explanation",
+                                        defaultValue: "Makes voices clearer by cutting low rumble and gently lifting speech.",
+                                        comment: "One-line explanation under the Voice Boost switch in Settings. 'Rumble' is low-frequency background noise (traffic, air conditioning, handling noise)."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel(String(localized: "audio.voiceBoost.a11y.label", defaultValue: "Voice boost",
+                                               comment: "VoiceOver label for the global Voice Boost switch in Settings. Same feature name as 'audio.voiceBoost.title'."))
+                    .accessibilityHint(String(localized: "audio.voiceBoost.a11y.hint",
+                                              defaultValue: "Makes voices clearer. Used by shows that do not have their own setting.",
+                                              comment: "VoiceOver hint for the global Voice Boost switch: what it does, and that a podcast's own setting overrides it."))
+                    .accessibilityValue(SettingStateAccessibility.value(isOn: settings.voiceBoostEnabled))
+
+                    Toggle(isOn: Binding(
+                        get: { settings.normalizeLoudnessEnabled },
+                        set: { settings.normalizeLoudnessEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "audio.normalize.title", defaultValue: "Normalize Loudness",
+                                        comment: "Name of the audio setting that keeps perceived loudness steady, so quiet and loud episodes (and quiet and loud parts of one episode) play at a similar level. Shown as a switch title in Settings and as a picker title in a podcast's settings. Keep it short."))
+                            Text(String(localized: "audio.normalize.explanation",
+                                        defaultValue: "Keeps the volume steady within and between episodes.",
+                                        comment: "One-line explanation under the Normalize Loudness switch in Settings."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel(String(localized: "audio.normalize.a11y.label", defaultValue: "Normalize loudness",
+                                               comment: "VoiceOver label for the global Normalize Loudness switch in Settings. Same feature name as 'audio.normalize.title'."))
+                    .accessibilityHint(String(localized: "audio.normalize.a11y.hint",
+                                              defaultValue: "Keeps the volume steady within and between episodes. Used by shows that do not have their own setting.",
+                                              comment: "VoiceOver hint for the global Normalize Loudness switch: what it does, and that a podcast's own setting overrides it."))
+                    .accessibilityValue(SettingStateAccessibility.value(isOn: settings.normalizeLoudnessEnabled))
+
                     SkipDurationPicker(
                         label: "Skip Forward",
                         seconds: Binding(
@@ -302,14 +623,38 @@ struct SettingsView: View {
                                 get: { settings.skipOutroSeconds },
                                 set: { settings.skipOutroSeconds = $0 }
                             ), in: 0...999, step: 5)
+
+                    // Sits under Skip Outro because the two are neighbours in meaning and
+                    // constantly confused: Skip Outro stops the AUDIO early, this only
+                    // decides when the episode COUNTS as finished. The footer below says so
+                    // in as many words, which is where that distinction belongs — a label
+                    // long enough to carry it would not fit a stepper row in German.
+                    Stepper(value: Binding(
+                                get: { settings.completionRemainingSeconds },
+                                set: { settings.completionRemainingSeconds = $0 }
+                            ), in: 0...999, step: 5) {
+                        Text(Self.completionRemainingLabel(settings.completionRemainingSeconds))
+                    }
+                    .accessibilityLabel(String(localized: "a11y.settings.completionRemaining",
+                                               defaultValue: "Mark played with time left",
+                                               comment: "VoiceOver label for the Settings stepper that chooses how near the end of an episode counts as finished."))
+                    .accessibilityValue(Self.completionRemainingSpokenValue(settings.completionRemainingSeconds))
+                    .accessibilityHint(String(localized: "a11y.settings.completionRemaining.hint",
+                                              defaultValue: "The episode keeps playing. This only decides when it counts as finished",
+                                              comment: "VoiceOver hint clarifying that the setting does not stop playback early, unlike Skip Outro."))
                     
                     NavigationLink {
                         P3SettingsView()
+                            .settingsBackBar()
                     } label: {
                         Label("P3", systemImage: "shield.checkered")
                     }
                 } header: {
                     Label("Playback", systemImage: "play.circle")
+                } footer: {
+                    Text(String(localized: "settings.playback.footer",
+                                defaultValue: "These apply to shows that don't have their own settings, including Skip Outro. To set one show, open it in Library → Listening Profile. Changing the speed from the player affects only what's playing right now. Mark Played doesn't touch the audio — the episode keeps playing, it just counts as finished sooner. To stop early instead, use Skip Outro.",
+                                comment: "Footer for the Settings Playback section. Explains that the values above are defaults which a per-podcast setting overrides, that the player's speed control is temporary, and that the Mark Played stepper changes only when an episode counts as finished — it never stops or shortens playback. The arrow separates screen names in a navigation path."))
                 }
                 
                 // MARK: - Headphone Controls
@@ -341,13 +686,20 @@ struct SettingsView: View {
                 } header: {
                     Label("Headphone Controls", systemImage: "headphones")
                 } footer: {
-                    Text("Controls AirPods double/triple-tap and lock screen previous/next. Skip durations use your Playback settings above (\(settings.skipBackwardSeconds)s back, \(settings.skipForwardSeconds)s forward).")
+                    #if os(macOS)
+                    Text("Controls AirPods double/triple-tap and the previous/next media keys. Skip durations use your Playback settings above (\(settings.skipBackwardSeconds)s back, \(settings.skipForwardSeconds)s forward), unless a show has its own.")
+                    #else
+                    Text("Controls AirPods double/triple-tap and lock screen previous/next. Skip durations use your Playback settings above (\(settings.skipBackwardSeconds)s back, \(settings.skipForwardSeconds)s forward), unless a show has its own.")
+                    #endif
+                }
                 }
                 
+                if pane.shows(.advanced) {
                 // MARK: - Feed Cache
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Cache Duration: \(settings.feedCacheDurationHours) hours")
+                            .accessibilityHidden(true)
                         Slider(
                             value: Binding(
                                 get: { Double(settings.feedCacheDurationHours) },
@@ -356,15 +708,18 @@ struct SettingsView: View {
                             in: 1...48,
                             step: 1
                         )
+                        .accessibilityLabel("Cache Duration: \(settings.feedCacheDurationHours) hours")
                     }
                     
-                    Text("Pull-to-refresh bypasses cache and fetches fresh data.")
+                    Text("How long chapters and transcripts are kept before YourPods checks for a newer copy. A saved copy is still used when you're offline.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } header: {
                     Label("Feed Cache", systemImage: "clock.arrow.circlepath")
                 }
+                }
                 
+                if pane.shows(.playback) {
                 // MARK: - New Podcast Defaults
                 Section {
                     Picker("AutoPilot Mode", selection: Binding(
@@ -381,6 +736,7 @@ struct SettingsView: View {
                         set: { settings.defaultAutoDownload = $0 }
                     ))
                     
+                    #if os(iOS)
                     Picker("Download Network", selection: Binding(
                         get: { settings.autoDownloadNetworkPolicy },
                         set: { settings.autoDownloadNetworkPolicy = $0 }
@@ -389,6 +745,10 @@ struct SettingsView: View {
                             Text(policy.displayName).tag(policy)
                         }
                     }
+                    Text("Applies to automatic downloads. A download you start on cellular asks first.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    #endif
                     Picker("Download Cleanup", selection: Binding(
                         get: { settings.defaultDownloadCleanupPolicy },
                         set: { settings.defaultDownloadCleanupPolicy = $0 }
@@ -402,6 +762,9 @@ struct SettingsView: View {
                         get: { settings.defaultArchiveOnComplete },
                         set: { settings.defaultArchiveOnComplete = $0 }
                     ))
+                    .accessibilityHint(String(localized: "settings.archiveOnComplete.hint",
+                                              defaultValue: "Hides an episode when it plays to the end.",
+                                              comment: "VoiceOver hint for the Archive on Complete switch, in Settings and in a show's settings. It explains what archiving means here: the episode is hidden from lists once it has played to the end."))
                     
                     Toggle("Auto-Hide Old Episodes", isOn: Binding(
                         get: { settings.autoHideOldEpisodes },
@@ -436,7 +799,9 @@ struct SettingsView: View {
                         Text("When adding a new podcast, hide all but the \(settings.autoHideKeepRecentCount) most recent episodes. Unhide anytime via Show Hidden in the podcast detail.")
                     }
                 }
+                }
                 
+                if pane.shows(.advanced) {
                 // MARK: - Feed Management
                 Section {
                     Toggle("Auto-Hide Unplayed Episodes", isOn: Binding(
@@ -486,18 +851,7 @@ struct SettingsView: View {
                         .accessibilityHint("Unplayed episodes published longer ago than this will be automatically hidden")
                     }
                     
-                    Picker("Recently Updated Limit", selection: Binding(
-                        get: { settings.recentlyUpdatedLimit },
-                        set: { settings.recentlyUpdatedLimit = $0 }
-                    )) {
-                        Text(9.formatted()).tag(9)
-                        Text(15.formatted()).tag(15)
-                        Text(21.formatted()).tag(21)
-                        Text(27.formatted()).tag(27)
-                        Text(36.formatted()).tag(36)
-                    }
-                    .accessibilityLabel("Recently Updated Limit")
-                    .accessibilityHint("Maximum episodes shown in the Recently Updated section on Home")
+                    RecentlyUpdatedSettingsLink()
                 } header: {
                     Label("Feed Management", systemImage: "tray.full")
                 } footer: {
@@ -516,7 +870,8 @@ struct SettingsView: View {
                 }
                 
                 // MARK: - Auto-Hide Log
-                if settings.autoHideUnplayedEnabled {
+                // Shown whenever it has entries, not only with the switch on: a show's own days hide episodes with it off.
+                do {
                     let log = podcastManager.loadAutoHideLog()
                     if !log.isEmpty {
                         Section {
@@ -542,11 +897,17 @@ struct SettingsView: View {
                         } header: {
                             Label("Auto-Hidden Episodes", systemImage: "eye.slash.circle")
                         } footer: {
+                            #if os(macOS)
+                            Text("Log entries expire after 30 days. Use Undo All to restore hidden episodes.")
+                            #else
                             Text("Log entries expire after 30 days. Tap Undo All to restore hidden episodes.")
+                            #endif
                         }
                     }
                 }
+                }
                 
+                if pane.shows(.playback) {
                 // MARK: - Queue Management
                 Section {
                     Picker("On Queue Removal", selection: Binding(
@@ -562,7 +923,34 @@ struct SettingsView: View {
                 } footer: {
                     Text("Choose what happens when you remove an episode from the Up Next queue.")
                 }
+
+                // MARK: - Finished Episodes in Playlists
+                // Local on every tier; synced as a Pro setting. A Picker reads its label, then the chosen option, to VoiceOver.
+                Section {
+                    Picker(selection: Binding(
+                        get: { settings.playlistSkipFinished },
+                        set: { settings.playlistSkipFinished = $0 }
+                    )) {
+                        Text(String(localized: "settings.playlists.finishedEpisodes.playAgain", defaultValue: "Play Again",
+                                    comment: "Option in the 'Finished Episodes in Playlists' picker (the default): playing or adding a playlist marks its finished episodes as unplayed and puts them in the queue again. Short picker row; the same sense as the 'Replay' button.")).tag(false)
+                        Text(String(localized: "settings.playlists.finishedEpisodes.skip", defaultValue: "Skip",
+                                    comment: "Option in the 'Finished Episodes in Playlists' picker: playing or adding a playlist leaves its finished episodes out. Short picker row: an infinitive or noun, not a button command.")).tag(true)
+                    } label: {
+                        Text(String(localized: "settings.playlists.finishedEpisodes", defaultValue: "Finished Episodes in Playlists",
+                                    comment: "Settings picker label: what playing or adding a playlist does with the episodes in it that were already played to the end. 'Playlist' is the list the listener builds; 'finished' means played, as in 'Mark as Played'."))
+                    }
+                } footer: {
+                    Text(settings.playlistSkipFinished
+                         ? String(localized: "settings.playlists.finishedEpisodes.footer.skip",
+                                  defaultValue: "Playing or adding a playlist leaves finished episodes out.",
+                                  comment: "Footer under the 'Finished Episodes in Playlists' picker when Skip is chosen. 'Finished' means played, as in 'Mark as Played'.")
+                         : String(localized: "settings.playlists.finishedEpisodes.footer.playAgain",
+                                  defaultValue: "Playing or adding a playlist marks its finished episodes as unplayed and queues them.",
+                                  comment: "Footer under the 'Finished Episodes in Playlists' picker when Play Again is chosen. 'Unplayed' as in 'Mark as Unplayed'; 'queues them' means puts them in the Up Next queue."))
+                }
+                }
                 
+                if pane.shows(.advanced) {
                 // MARK: - Search Provider
                 Section {
                     Picker("Provider", selection: Binding(
@@ -573,6 +961,12 @@ struct SettingsView: View {
                         Text("Podcast Index").tag(SearchProvider.podcastIndex)
                     }
                     
+                    Toggle(String(localized: "topShows.showInSearch", defaultValue: "Show Top Shows in Add Podcasts",
+                                  comment: "Settings toggle to show Top Shows on the Add Podcasts screen."), isOn: Binding(
+                        get: { settings.showTopShowsInSearch },
+                        set: { settings.showTopShowsInSearch = $0 }
+                    ))
+
                     if settings.searchProvider == .podcastIndex {
                         TextField("API Key", text: Binding(
                             get: { settings.podcastIndexApiKey ?? "" },
@@ -589,14 +983,18 @@ struct SettingsView: View {
                         ))
                         .textContentType(.password)
                         
-                        Link("Get API Keys", destination: URL(string: "https://api.podcastindex.org")!)
-                            .font(.caption)
+                        if let apiKeysURL = URL(string: "https://api.podcastindex.org") {
+                            Link("Get API Keys", destination: apiKeysURL)
+                                .font(.caption)
+                        }
                     }
                 } header: {
                     Label("Search Provider", systemImage: "magnifyingglass")
                 }
+                }
                 
                 #if os(iOS)
+                if pane.shows(.devices) {
                 // MARK: - Apple Watch
                 Section {
                     Toggle("Sync to Apple Watch", isOn: Binding(
@@ -632,9 +1030,24 @@ struct SettingsView: View {
                 } footer: {
                     Text("Wi-Fi Only Downloads saves watch battery by avoiding cellular radio for episode downloads.")
                 }
+
+                // MARK: - CarPlay
+                Section {
+                    NavigationLink {
+                        CarPlayControlsSettingsView()
+                    } label: {
+                        Label(String(localized: "settings.carplay.layout", defaultValue: "CarPlay",
+                                     comment: "Title of the settings screen where the user chooses which three controls appear on CarPlay's Now Playing screen and in what order."),
+                              systemImage: "car.fill")
+                    }
+                    .accessibilityHint(String(localized: "settings.carplay.layout.hint",
+                                              defaultValue: "Choose which three controls appear in the car and in what order",
+                                              comment: "VoiceOver hint for the CarPlay layout settings row."))
+                }
+                }
                 #endif
                 
-                #if os(iOS)
+                if pane.shows(.notifications) {
                 // MARK: - Background Refresh
                 Section {
                     Toggle("Background Refresh", isOn: Binding(
@@ -669,15 +1082,24 @@ struct SettingsView: View {
                         ))
                         .accessibilityLabel("New Episode Notifications")
                         .accessibilityHint("Get notified when new episodes are found during background refresh")
+
+                        #if os(macOS)
+                        if settings.newEpisodeNotificationsEnabled {
+                            MacNotificationPermissionRow(notificationsOn: settings.newEpisodeNotificationsEnabled)
+                        }
+                        #endif
                         
                         Toggle("App Badge", isOn: Binding(
                             get: { settings.appBadgeEnabled },
                             set: { newValue in
                                 settings.appBadgeEnabled = newValue
                                 if newValue {
-                                    // Badge API requires notification authorization
+                                    // iOS: the app-icon badge API requires notification authorization.
+                                    // The Mac's Dock tile needs none (`DockTileBadgeCenter`).
                                     Task {
+                                        #if os(iOS)
                                         _ = await NewEpisodeNotificationService.shared.requestPermissionIfNeeded()
+                                        #endif
                                         await BadgeService.shared.updateBadgeCount()
                                     }
                                 } else {
@@ -689,11 +1111,16 @@ struct SettingsView: View {
                             }
                         ))
                         .accessibilityLabel("App Badge")
+                        #if os(iOS)
                         .accessibilityHint("Show unplayed episode count on the app icon")
+                        #else
+                        .accessibilityHint("Show unplayed episode count on the Dock icon")
+                        #endif
                     }
                 } header: {
                     Label("Background Refresh", systemImage: "arrow.clockwise")
                 } footer: {
+                    #if os(iOS)
                     if settings.backgroundRefreshEnabled {
                         if settings.newEpisodeNotificationsEnabled && settings.appBadgeEnabled {
                             Text("Notifications and badges are 100% local — nothing is sent to any server. Enable notifications per podcast in Library → Podcast → Listening Profile → Notifications.")
@@ -703,33 +1130,40 @@ struct SettingsView: View {
                             Text("The app icon shows the number of unplayed episodes across all your subscriptions.")
                         }
                     }
-                }
-                .confirmationDialog(
-                    "How would you like to receive notifications?",
-                    isPresented: $showNotificationModePrompt,
-                    titleVisibility: .visible
-                ) {
-                    Button("All Podcasts") {
-                        podcastManager.enableNotificationsForAllPodcasts()
-                        Task {
-                            await NewEpisodeNotificationService.shared.requestPermissionIfNeeded()
+                    #else
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Background refresh runs only while YourPods is open.")
+                        if settings.backgroundRefreshEnabled {
+                            if settings.newEpisodeNotificationsEnabled && settings.appBadgeEnabled {
+                                Text("Notifications and badges are 100% local — nothing is sent to any server. Enable notifications per podcast in Library → Podcast → Listening Profile → Notifications.")
+                            } else if settings.newEpisodeNotificationsEnabled {
+                                Text("Notifications are 100% local — nothing is sent to any server. Enable per podcast in Library → Podcast → Listening Profile → Notifications.")
+                            } else if settings.appBadgeEnabled {
+                                Text("The Dock icon shows the number of unplayed episodes across all your subscriptions.")
+                            }
                         }
                     }
-                    Button("Let Me Choose") {
-                        // Toggle stays on; podcasts stay at default (silent).
-                        Task {
-                            await NewEpisodeNotificationService.shared.requestPermissionIfNeeded()
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {
-                        // Revert — user changed their mind
-                        settings.newEpisodeNotificationsEnabled = false
-                    }
-                } message: {
-                    Text("\"All Podcasts\" enables notifications for every podcast you're subscribed to. \"Let Me Choose\" keeps them off — turn on per podcast in Library → Podcast → Listening Profile.")
+                    #endif
                 }
-                #endif
+                // "All Podcasts" / "Let Me Choose", shared with the Library's notifications tip.
+                .notificationModePrompt(isPresented: $showNotificationModePrompt)
+                }
                 
+                if pane.shows(.ultra) {
+                // MARK: - YourPods Ultra: one pane, the web's order, behind the store's flag only
+                // Ultra accounts only: the store's flag is the whole gate, and this block is each section's one call site.
+                if ultraStore?.isEnabled == true {
+                    UltraAllowanceSettingsSection()
+                    UltraSourceSettingsSection()
+                    UltraUnlockSettingsSection()
+                    UltraGaugeSettingsSection()
+                    UltraTopicSettingsSection()
+                    // Last, as on the web.
+                    UltraHistorySettingsSection(purger: playerManager.ultraHistoryPurger)
+                }
+                }
+
+                if pane.shows(.syncAndAccount) {
                 // MARK: - Data
                 Section {
                     Button {
@@ -740,9 +1174,9 @@ struct SettingsView: View {
                     .disabled(isExportingOPML)
                     
                     Button {
-                        isImportingOPML = true
+                        isImportingPodcasts = true
                     } label: {
-                        Label("Import OPML", systemImage: "square.and.arrow.down")
+                        Label("Import Podcasts", systemImage: "square.and.arrow.down")
                     }
                 } header: {
                     Label("Data", systemImage: "externaldrive")
@@ -795,27 +1229,41 @@ struct SettingsView: View {
                             set: { settings.nextcloudNotesSyncEnabled = $0 }
                         ))
                     }
+
+                    ExportFolderSettingsRow()
                 } header: {
                     Label("Notes", systemImage: "note.text")
                 } footer: {
-                    if settings.activeProfile?.profileType == .gpodder {
-                        Text("Obsidian vault name for one-tap export. \"Daily Note\" mode requires the Advanced URI plugin in Obsidian.\n\nNextcloud: \"Notes App API\" syncs notes into the Nextcloud Notes app (requires the Notes app on your server). \"WebDAV\" writes .md files to the folder path above.\n\nAuto-sync pushes notes on each sync cycle when enabled.")
-                    } else {
-                        Text("Set your Obsidian vault name to enable export. \"Per Episode\" creates one note per episode. \"Daily Note\" appends to today's daily note (requires the Advanced URI plugin). \"Share Sheet\" lets you save .md files anywhere.\n\nTo sync notes to Nextcloud, connect a Nextcloud account in Manage Profiles.")
+                    VStack(alignment: .leading, spacing: 12) {
+                        if settings.activeProfile?.profileType == .gpodder {
+                            Text("Obsidian vault name for one-tap export. \"Daily Note\" mode requires the Advanced URI plugin in Obsidian.\n\nNextcloud: \"Notes App API\" syncs notes into the Nextcloud Notes app (requires the Notes app on your server). \"WebDAV\" writes .md files to the folder path above.\n\nAuto-sync pushes notes on each sync cycle when enabled.")
+                        } else {
+                            Text("Set your Obsidian vault name to enable export. \"Per Episode\" creates one note per episode. \"Daily Note\" appends to today's daily note (requires the Advanced URI plugin). \"Share Sheet\" lets you save .md files anywhere.\n\nTo sync notes to Nextcloud, connect a Nextcloud account in Manage Profiles.")
+                        }
+                        Text(ExportFolderSettingsRow.footer)
                     }
                 }
+                }
                 
+                if pane.shows(.general) {
                 // MARK: - Siri & Shortcuts
                 Section {
                     NavigationLink {
                         SiriShortcutsSettingsView()
+                            .settingsBackBar()
                     } label: {
                         Label("Siri & Shortcuts", systemImage: "mic.circle")
                     }
                     .accessibilityLabel("Siri and Shortcuts")
                     .accessibilityHint("Voice commands and Shortcuts app actions")
                 }
+                }
 
+                if pane.shows(.translation) {
+                    TranslationSettingsSection()
+                }
+
+                if pane.shows(.about) {
                 // MARK: - About
                 Section {
                     HStack {
@@ -830,8 +1278,28 @@ struct SettingsView: View {
                         Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1")
                             .foregroundStyle(.secondary)
                     }
+                    GetStartedSettingsRow()
+                    Toggle(String(localized: "settings.tips.show", defaultValue: "Show Tips",
+                                  comment: "Toggle in Settings, About section: turns the short in-app tips about features on or off. Tips are brief hints that appear near the feature they explain. A row label: an action, no full stop."),
+                           isOn: Binding(
+                        get: { settings.tipsEnabled },
+                        set: { TipsCenter.shared.setTipsEnabled($0) }
+                    ))
+                    .accessibilityHint(String(localized: "a11y.settings.tips.show.hint", defaultValue: "Short tips about features appear now and then, at most one a day.",
+                                              comment: "VoiceOver hint of the 'Show Tips' switch in Settings: what having tips on means. Use the same word for tips as the switch. A full sentence with a full stop."))
+                    Button {
+                        TipsCenter.shared.requestHistoryReset()
+                        AccessibilityNotification.Announcement(Self.tipsFooter).post()
+                    } label: {
+                        Text(String(localized: "settings.tips.showAgain", defaultValue: "Show Tips Again",
+                                    comment: "Button in Settings, About section: lets tips the listener has already seen or closed appear again. A row label: an action, no full stop."))
+                    }
+                    .accessibilityHint(String(localized: "a11y.settings.tips.showAgain.hint", defaultValue: "Lets tips you’ve already seen or closed appear again.",
+                                              comment: "VoiceOver hint of the 'Show Tips Again' button in Settings: what activating it does. Use the same word for tips as the button. A full sentence with a full stop."))
                 } header: {
                     Label("About", systemImage: "info.circle")
+                } footer: {
+                    Text(Self.tipsFooter)
                 }
 
                 // MARK: - Language & Translation
@@ -873,27 +1341,66 @@ struct SettingsView: View {
                 } footer: {
                     Text("YourPods is written in English. We use AI as part of the development process to translate it into other languages, so some wording might be a bit off.")
                 }
+                }
             }
             .formStyle(.grouped)
-            .navigationTitle("Settings")
+            .miniPlayerScrollInset()
+            // Its own stack is the Settings tab or a Mac tab, titled Settings; pushed from the iPhone and iPad category
+            // list, it is titled by its category.
+            .navigationTitle(embedsNavigationStack ? Text("Settings") : Text(pane.title))
+            // Every pane and tab shares this root, and the model asks at most once a minute.
+            .task { await ultraOfferModel?.settingsAppeared() }
+            #if os(iOS)
+            .onChange(of: ultraStore?.isEnabled) { _, enabled in if enabled != true, pane == .ultra { dismiss() } }
+            #endif
             .sheet(isPresented: $showProfileSelection) {
                 ProfileSelectionView()
                     .environment(settings)
                     .environment(podcastManager)
+                    .environment(playerManager)
+                    .environment(downloadManager)
+                    .environment(subscriptionManager)
+                    .environment(entitlements)
+                    // From here AboutSyncView leads to DataTransparencyView, whose Ultra ratings row reads the store.
+                    .environment(\.ultraStore, ultraStore)
+                    .environment(\.savedListLibrary, savedListLibrary)
             }
 
-            .sheet(isPresented: $showOPMLExport) {
-                if let url = opmlExportURL {
-                    ShareSheet(url: url)
+            .fileExport(url: $opmlExportURL)
+            #if os(iOS)
+            // The source screen, so paste, the per-app steps and the Shortcut stay reachable after onboarding.
+            .sheet(isPresented: $isImportingPodcasts, onDismiss: {
+                if showLibraryAfterReview {
+                    showLibraryAfterReview = false
+                    navigationState.switchToLibrary()
+                    return
+                }
+                guard let name = pendingSearch else { return }
+                pendingSearch = nil
+                navigationState.searchForPodcast(named: name)
+            }) {
+                if let podcastImporter {
+                    ImportSourceView(importer: podcastImporter, presentation: .sheet,
+                                     onSearch: { query in
+                                         pendingSearch = .some(query)
+                                         isImportingPodcasts = false
+                                     },
+                                     onAdded: {
+                                         showLibraryAfterReview = true
+                                         isImportingPodcasts = false
+                                     })
                 }
             }
+            #else
+            // The Mac's Settings is its own window, so it keeps the panel and the review opens in the main window.
             .fileImporter(
-                isPresented: $isImportingOPML,
-                allowedContentTypes: [UTType(filenameExtension: "opml") ?? .xml, .xml],
+                isPresented: $isImportingPodcasts,
+                allowedContentTypes: ImportSourceView.fileTypes,
                 allowsMultipleSelection: false
             ) { result in
-                handleOPMLImport(result)
+                handleImportFile(result)
             }
+            #endif
             .sheet(isPresented: $showAutoHideFirstRun) {
                 AutoHideProgressSheet(
                     isComplete: autoHideFirstRunComplete,
@@ -908,111 +1415,16 @@ struct SettingsView: View {
     
     private func exportOPML() {
         isExportingOPML = true
-        let profileId = settings.activeProfileId ?? "global"
-        let groups = PodcastGroup.loadGroups(forProfileId: profileId)
-        let xml = OPMLService.export(
-            podcasts: podcastManager.subscriptions,
-            groups: groups,
-            profileName: settings.activeProfile?.name
-        )
-        
-        let tempDir = FileManager.default.temporaryDirectory
-        let fileURL = tempDir.appendingPathComponent("yourpods_subscriptions.opml")
-        
-        do {
-            try xml.write(to: fileURL, atomically: true, encoding: .utf8)
-            opmlExportURL = fileURL
-            showOPMLExport = true
-        } catch {
-            // Silently fail
-        }
+        opmlExportURL = OPMLTransfer.writeExportFile(podcastManager: podcastManager, settings: settings)
         isExportingOPML = false
     }
-    
-    private func handleOPMLImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else { return }
-            defer { url.stopAccessingSecurityScopedResource() }
-            
-            if let data = try? Data(contentsOf: url) {
-                let importResult = OPMLService.parseWithGroups(from: data)
-                let profileId = settings.activeProfileId ?? "global"
-                
-                // Import groups if present
-                if !importResult.groups.isEmpty {
-                    var existingGroups = PodcastGroup.loadGroups(forProfileId: profileId)
-                    for importedGroup in importResult.groups {
-                        if !existingGroups.contains(where: { $0.name == importedGroup.name }) {
-                            existingGroups.append(importedGroup)
-                        }
-                    }
-                    PodcastGroup.saveGroups(existingGroups, forProfileId: profileId)
-                }
-                
-                // Collect all feed URLs (grouped + ungrouped) into a single
-                // ordered list. Grouped feeds carry their group name via the
-                // lookup below; ungrouped feeds map to nil.
-                //
-                // These are subscribed SEQUENTIALLY via importSubscriptions.
-                // The previous per-URL `Task {}` fan-out ran concurrent
-                // addSubscription/save calls on the shared main ModelContext,
-                // racing Core Data's INSERT bind-variable cleanup
-                // (_clearBindVariablesForInsertedRow → objc_msgSend crash).
-                let allGroupedUrls = importResult.groupedUrls  // [groupName: [url]]
-                let allUngroupedUrls = importResult.ungroupedUrls
 
-                var orderedUrls: [String] = []
-                var groupForUrl: [String: String] = [:]
-                for (groupName, feedUrls) in allGroupedUrls {
-                    for feedUrl in feedUrls {
-                        orderedUrls.append(feedUrl)
-                        groupForUrl[feedUrl] = groupName
-                    }
-                }
-                orderedUrls.append(contentsOf: allUngroupedUrls)
-
-                Task {
-                    await podcastManager.importSubscriptions(orderedUrls) { feedUrl in
-                        applyImportSettings(
-                            url: feedUrl,
-                            groupName: groupForUrl[feedUrl],
-                            podcastSettings: importResult.podcastSettings,
-                            profileId: profileId
-                        )
-                    }
-                }
-            }
-        case .failure:
-            break
-        }
+    #if os(macOS)
+    private func handleImportFile(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        Task { await podcastImporter?.openFile(at: url) }
     }
-    
-    /// Apply per-podcast settings and group assignment from an OPML import.
-    private func applyImportSettings(
-        url: String,
-        groupName: String?,
-        podcastSettings: [String: PodcastSettings],
-        profileId: String
-    ) {
-        guard let podcast = podcastManager.subscriptions.first(where: { $0.url == url }) else { return }
-        
-        // Apply per-podcast settings
-        if let importedSettings = podcastSettings[url] {
-            podcast.settings = importedSettings
-        }
-        
-        // Assign to group
-        if let groupName {
-            let groups = PodcastGroup.loadGroups(forProfileId: profileId)
-            if let group = groups.first(where: { $0.name == groupName }) {
-                podcast.groupId = group.id
-            }
-        }
-        
-        try? podcastManager.saveContext()
-    }
+    #endif
 }
 
 // MARK: - Share Sheet
@@ -1026,14 +1438,6 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
     
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) { }
-}
-#else
-struct ShareSheet: View {
-    let url: URL
-    var body: some View {
-        Text("Export saved to: \(url.lastPathComponent)")
-            .padding()
-    }
 }
 #endif
 
@@ -1121,3 +1525,164 @@ private struct SkipDurationPicker: View {
     }
 }
 
+private struct RecentlyUpdatedSettingsLink: View {
+    static let title = LocalizedStringResource(
+        "settings.recentEpisodes.title", defaultValue: "Recently Updated",
+        comment: "Title of the settings page for Recently Updated episode limits."
+    )
+
+    var body: some View {
+        NavigationLink {
+            RecentlyUpdatedLimitsSettingsView()
+                .settingsBackBar()
+        } label: {
+            Label(String(localized: Self.title), systemImage: "clock")
+        }
+    }
+}
+
+struct RecentlyUpdatedLimitsSettingsView: View {
+    @Environment(SettingsManager.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Picker(String(localized: "settings.recentEpisodes.total",
+                          defaultValue: "Total episodes",
+                          comment: "Picker label for the total Recently Updated episode limit."),
+                   selection: $settings.recentlyUpdatedLimit) {
+                ForEach(RecentlyUpdatedFilter.Preferences.totalChoices, id: \.self) { count in
+                    Text(count.formatted()).tag(count)
+                }
+            }
+            .accessibilityHint(String(localized: "settings.recentEpisodes.total.hint",
+                                      defaultValue: "Maximum episodes shown in Recently Updated on Home",
+                                      comment: "VoiceOver hint for the total picker."))
+
+            Picker(String(localized: "settings.recentEpisodes.perPodcast",
+                          defaultValue: "Episodes per podcast",
+                          comment: "Picker label for the default Recently Updated limit per podcast."),
+                   selection: $settings.recentlyUpdatedPerPodcastLimit) {
+                ForEach(RecentlyUpdatedFilter.Preferences.perPodcastChoices, id: \.self) { count in
+                    Text(count.formatted()).tag(count)
+                }
+            }
+            .accessibilityHint(String(localized: "settings.recentEpisodes.perPodcast.hint",
+                                      defaultValue: "Default maximum from each podcast in Recently Updated",
+                                      comment: "VoiceOver hint for the default per-podcast picker."))
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .navigationTitle(String(localized: RecentlyUpdatedSettingsLink.title))
+        .inlineNavigationBarTitle()
+    }
+}
+
+extension View {
+    /// A screen pushed from Settings. On the Mac it brings its own Back bar: the Settings window's toolbar
+    /// belongs to its tabs, and the back button SwiftUI put there drew off-centre in a box and never went
+    /// back. The iPhone and iPad keep the system back button.
+    @ViewBuilder
+    func settingsBackBar() -> some View {
+        #if os(macOS)
+        modifier(MacSettingsBackBar())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// The Back bar `settingsBackBar()` puts above a pushed Settings screen. `dismiss()` pops the push.
+private struct MacSettingsBackBar: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(true)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label { Text(SyncSetupCopy.back) } icon: { Image(systemName: "chevron.left") }
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut("[", modifiers: .command)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+            }
+    }
+}
+#endif
+
+#if os(macOS)
+/// Notifications on the Mac. macOS asks once, and a Don't Allow there stands until it is changed in System
+/// Settings, so the pane links there.
+enum MacNotificationPermission {
+    /// System Settings › Notifications, at this app's row.
+    static func settingsURL(bundleID: String) -> URL? {
+        URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(bundleID)")
+    }
+
+    /// Whether to say that macOS has notifications off: only when the listener wants them.
+    static func showsDeniedNote(status: UNAuthorizationStatus, notificationsOn: Bool) -> Bool {
+        notificationsOn && status == .denied
+    }
+}
+
+/// Under New Episode Notifications: whether macOS will show them, and the way to System Settings to change it.
+/// The status is read again when the app comes back to the front, so returning from System Settings updates it.
+private struct MacNotificationPermissionRow: View {
+    @Environment(\.openURL) private var openURL
+    let notificationsOn: Bool
+    @State private var status: UNAuthorizationStatus = .notDetermined
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if MacNotificationPermission.showsDeniedNote(status: status, notificationsOn: notificationsOn) {
+                Label(String(localized: "settings.notifications.denied",
+                             defaultValue: "Notifications for YourPods are turned off in System Settings.",
+                             comment: "Mac Settings, under New Episode Notifications, when macOS has notifications off for the app. 'System Settings' is Apple's app: use its name in your language."),
+                      systemImage: "bell.slash")
+                    .foregroundStyle(.secondary)
+            }
+            Button(String(localized: "menuBar.loginOpenSettings", defaultValue: "Open System Settings")) {
+                guard let id = Bundle.main.bundleIdentifier,
+                      let url = MacNotificationPermission.settingsURL(bundleID: id) else { return }
+                openURL(url)
+            }
+            .accessibilityHint(String(localized: "settings.notifications.openHint",
+                                      defaultValue: "Opens Notifications in System Settings, where you can allow YourPods to notify you.",
+                                      comment: "Mac Settings VoiceOver hint for Open System Settings under New Episode Notifications. Use Apple's own names for System Settings and its Notifications pane."))
+        }
+        .task { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            Task { await refresh() }
+        }
+    }
+
+    private func refresh() async {
+        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+}
+#endif
+
+/// A `NavigationStack` around `content` when `enabled`, and `content` alone when the caller already supplies a stack.
+private struct OptionalNavigationStack<Content: View>: View {
+    let enabled: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if enabled {
+            NavigationStack { content }
+        } else {
+            content
+        }
+    }
+}

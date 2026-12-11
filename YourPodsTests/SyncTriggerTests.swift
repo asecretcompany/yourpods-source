@@ -21,8 +21,8 @@ final class ForcePullSyncTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-force-pull"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -31,12 +31,12 @@ final class ForcePullSyncTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -47,6 +47,7 @@ final class ForcePullSyncTests: XCTestCase {
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "episodeActionMap",
             "serverProfiles",
         ]
@@ -268,8 +269,8 @@ final class PullToRefreshSyncTests: XCTestCase {
     private var downloadManager: DownloadManager!
     private let testProfileId = "test-profile-ptr"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -277,15 +278,20 @@ final class PullToRefreshSyncTests: XCTestCase {
         context = container.mainContext
 
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
+        let profile = ServerProfile(id: testProfileId, name: "Test gPodder account",
+                                    baseUrl: "https://gpodder.example.test", username: "listener",
+                                    deviceId: "test-device", profileType: .gpodder)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
         manager = PodcastManager(modelContext: context)
         audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = manager
-        settingsManager = SettingsManager()
+        settingsManager = SettingsManager.withTestAccounts()
         downloadManager = DownloadManager()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         downloadManager = nil
         settingsManager = nil
@@ -294,7 +300,7 @@ final class PullToRefreshSyncTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -305,12 +311,22 @@ final class PullToRefreshSyncTests: XCTestCase {
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "episodeActionMap",
             "savedQueue",
             "savedCurrentItem",
             "savedCurrentPosition",
             "serverProfiles",
             "proFirstSyncCompleted_testpro",
+            "proSettingsBaseAccount_testpro",
+            "proFirstReconcileOwedAfterSwitch_testpro",
+            "proPodcastSettingsAccountChanged_testpro",
+            "proSettingsCarriedFromAnotherAccount_testpro",
+            "proFirstSyncGuardBeforeThisBuild_testpro",
+            "proPodcastSettingsBaseAccount_testpro",
+            "proPodcastSettingsFirstPullOwed_testpro",
+            "proPodcastSettingsFirstPullAfterSwitch_testpro",
+            "proPodcastSettingsCarriedFromAnotherAccount_testpro",
         ]
         for key in keys {
             UserDefaults.standard.removeObject(forKey: key)
@@ -340,7 +356,7 @@ final class PullToRefreshSyncTests: XCTestCase {
         let profiles = try! JSONEncoder().encode([proProfile])
         UserDefaults.standard.set(profiles, forKey: "serverProfiles")
         // Re-init settingsManager to pick up profile
-        settingsManager = SettingsManager()
+        settingsManager = SettingsManager.withTestAccounts()
 
         let spy = SpySyncClientForPTR()
         await spy.setSupportsQueue(true)
@@ -558,8 +574,8 @@ final class ForegroundAndBackgroundSyncTests: XCTestCase {
     private var bgService: BackgroundRefreshService!
     private let testProfileId = "test-profile-fgbg"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -567,11 +583,18 @@ final class ForegroundAndBackgroundSyncTests: XCTestCase {
         context = container.mainContext
 
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
+        // The spy represents this concrete saved remote binding. An active ID alone no longer
+        // licenses a profileless unknown client to publish discovery work under a Vault owner.
+        let profile = ServerProfile(id: testProfileId, name: "gPodder test account",
+                                    baseUrl: "https://gpodder.example.test", username: "listener",
+                                    deviceId: "test-device", profileType: .gpodder)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
         manager = PodcastManager(modelContext: context)
         audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = manager
-        settingsManager = SettingsManager()
+        settingsManager = SettingsManager.withTestAccounts()
         downloadManager = DownloadManager()
         manager.downloadManager = downloadManager
         manager.settingsManager = settingsManager
@@ -584,7 +607,7 @@ final class ForegroundAndBackgroundSyncTests: XCTestCase {
         bgService.playerManager = playerManager
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         bgService = nil
         downloadManager = nil
@@ -594,17 +617,19 @@ final class ForegroundAndBackgroundSyncTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
         let keys = [
             "activeProfileId",
+            "serverProfiles",
             "subscriptionUrls_\(testProfileId)",
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "episodeActionMap",
             "savedQueue",
             "savedCurrentItem",
@@ -705,6 +730,149 @@ final class ForegroundAndBackgroundSyncTests: XCTestCase {
         XCTAssertNotNil(bgService.lastForegroundSyncDate,
                         "performSync must update lastForegroundSyncDate after completing")
     }
+
+    // MARK: - Bug 3: Cancelled syncs must not stamp the debounce
+
+    /// A sync cancelled mid-flight — a `BGAppRefreshTask` that expired ~30s in, or
+    /// the user quickly backgrounding the app right after opening it — must NOT
+    /// stamp `lastForegroundSyncDate`. `refreshAndSync` returns normally after
+    /// cooperative cancellation (it never throws), so an unconditional stamp makes
+    /// a sync that did essentially nothing (subscriptions started, RSS refresh
+    /// never reached) look identical to a completed one — silently suppressing the
+    /// next real sync for the full 5-minute debounce window
+    /// (`SyncLifecyclePolicy.iOSForegroundSyncDebounce`).
+    ///
+    /// Table-driven over both stamp sites — `performSync` (`BackgroundRefreshService.swift:169`)
+    /// and `performForegroundSync` (`:122`) are separate methods with separate
+    /// stamps, so proving the fix at one site proves nothing about the other.
+    ///
+    /// `CancelOnPullSyncClient` (defined in `SyncWriteCancellationGateTests.swift`,
+    /// same target) cancels the driving task from INSIDE `pullSubscriptionChanges`
+    /// — i.e. while `refreshAndSync` is still synchronously on the stack awaiting
+    /// that very call — landing the cancellation truly mid-flight with no real-time
+    /// sleep and no race: the cancel always happens at the same point every run.
+    func test_cancelledSync_doesNotStampLastForegroundSyncDate() async {
+        let drivers: [(name: String, run: (BackgroundRefreshService) async -> Void)] = [
+            ("performSync", { _ = await $0.performSync() }),
+            ("performForegroundSync", { await $0.performForegroundSync() }),
+        ]
+
+        for driver in drivers {
+            // GIVEN: no previous sync, and a sync client that cancels the driving
+            // task as soon as the subscription pull is reached.
+            bgService.lastForegroundSyncDate = nil
+
+            let cancelBox = CancelBox()
+            let client = CancelOnPullSyncClient {
+                cancelBox.task?.cancel()
+            }
+            manager.setSyncClient(client, deviceId: "test-device")
+            playerManager.setSyncClient(client, deviceId: "test-device")
+
+            // WHEN: the driving task is cancelled while refreshAndSync is still
+            // awaiting the (now-cancelled) subscription pull.
+            cancelBox.task = Task {
+                await driver.run(bgService)
+            }
+            _ = await cancelBox.task?.value
+
+            // THEN: the cancelled sync must not stamp the debounce — the next
+            // foreground open (or background task) should re-sync, not wait 5 minutes.
+            XCTAssertNil(
+                bgService.lastForegroundSyncDate,
+                "\(driver.name): a sync cancelled mid-flight must not stamp lastForegroundSyncDate — doing so silently suppresses the next real sync for 5 minutes"
+            )
+        }
+    }
+
+    // MARK: - A cancelled pipeline is never joined, and only a finished one stamps
+
+    private func waitUntilParked(_ client: GatedPullSyncClient) async {
+        for _ in 0..<10_000 where await !client.isParked { await Task.yield() }
+        let parked = await client.isParked
+        XCTAssertTrue(parked, "precondition: the first pipeline must be parked in its subscription pull")
+    }
+
+    /// Leaving the app cancels the foreground sync; coming straight back starts another
+    /// while the cancelled pipeline is still unwinding. Joining it returned at once and
+    /// stamped the debounce — no sync ran, and none would for 5 minutes.
+    func test_foregroundSyncAfterACancelledOne_runsAFreshPipeline_andStampsOnlyItsCompletion() async {
+        bgService.lastForegroundSyncDate = nil
+        let client = GatedPullSyncClient()
+        manager.setSyncClient(client, deviceId: "test-device")
+        playerManager.setSyncClient(client, deviceId: "test-device")
+
+        let first = Task { await bgService.performForegroundSync() }
+        await waitUntilParked(client)
+        // What the app does on `.background` (YourPodsApp scenePhase handler).
+        first.cancel()
+        manager.cancelActiveSync()
+
+        let second = Task { await bgService.performForegroundSync() }
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertNil(bgService.lastForegroundSyncDate, "nothing has finished yet")
+
+        await client.release()
+        await first.value
+        await second.value
+
+        let pulls = await client.pullCount
+        XCTAssertEqual(pulls, 2, "the second request must run its own pipeline, not join the cancelled one")
+        XCTAssertNotNil(bgService.lastForegroundSyncDate, "the second pipeline finished, so it stamps")
+    }
+
+    /// Only a pipeline that finished may stamp — whoever is awaiting it.
+    func test_aCallerWhosePipelineWasCancelled_doesNotStamp() async {
+        let rows: [(name: String, drive: (BackgroundRefreshService, PodcastManager, GatedPullSyncClient) async -> Void)] = [
+            ("a joiner of a pipeline cancelled after it joined", { service, manager, client in
+                let first = Task { await service.performForegroundSync() }
+                for _ in 0..<10_000 where await !client.isParked { await Task.yield() }
+                let joiner = Task { await service.performForegroundSync() }
+                for _ in 0..<200 { await Task.yield() }
+                manager.cancelActiveSync()
+                await client.release()
+                await first.value
+                await joiner.value
+            }),
+            ("a background sync displaced by a foreground refresh", { service, manager, client in
+                let background = Task { await service.performSync() }
+                for _ in 0..<10_000 where await !client.isParked { await Task.yield() }
+                let foreground = Task {
+                    await manager.refreshAndSync(playerManager: service.playerManager!,
+                                                 downloadManager: service.downloadManager!,
+                                                 settingsManager: service.settingsManager!,
+                                                 strategy: .serverWins, isBackground: false)
+                }
+                for _ in 0..<200 { await Task.yield() }
+                await client.release()
+                _ = await background.value
+                _ = await foreground.value
+            }),
+        ]
+        for row in rows {
+            bgService.lastForegroundSyncDate = nil
+            let client = GatedPullSyncClient()
+            manager.setSyncClient(client, deviceId: "test-device")
+            playerManager.setSyncClient(client, deviceId: "test-device")
+
+            await row.drive(bgService, manager, client)
+
+            let parkedOnce = await client.pullCount >= 1
+            XCTAssertTrue(parkedOnce, "[\(row.name)] precondition: the pipeline reached its pull")
+            XCTAssertNil(bgService.lastForegroundSyncDate,
+                         "[\(row.name)] a pipeline that was cancelled did not sync, so it must not stamp the debounce")
+        }
+    }
+
+    /// Control: an uncancelled foreground sync stamps.
+    func test_anUncancelledForegroundSync_stamps() async {
+        bgService.lastForegroundSyncDate = nil
+        let client = GatedPullSyncClient(gateFirstPull: false)
+        manager.setSyncClient(client, deviceId: "test-device")
+        playerManager.setSyncClient(client, deviceId: "test-device")
+        await bgService.performForegroundSync()
+        XCTAssertNotNil(bgService.lastForegroundSyncDate)
+    }
 }
 
 // MARK: - Spy SyncClient for Foreground/Background Tests
@@ -717,6 +885,9 @@ actor SpySyncClientForBGFG: SyncClient {
     var syncQueueCalled = false
     var getQueueCalled = false
     var getEpisodeActionsCalled = false
+    private(set) var episodeActionPullCount = 0
+    private var episodeActions: [EpisodeAction] = []
+    func setEpisodeActions(_ actions: [EpisodeAction]) { episodeActions = actions }
     var uploadEpisodeActionsCalled = false
     var pushSubscriptionsCalled = false
     var pullSubscriptionsCalled = false
@@ -750,6 +921,52 @@ actor SpySyncClientForBGFG: SyncClient {
 
     func getEpisodeActions(since: Int) async throws -> [EpisodeAction] {
         getEpisodeActionsCalled = true
+        episodeActionPullCount += 1
+        return episodeActions
+    }
+}
+
+/// Parks the FIRST subscription pull (or, with `gatesEpisodeActions`, the first episode
+/// action pull — the launch pull's) until `release()`, ignoring cancellation, so a test can
+/// act while a pipeline is mid-flight. Later pulls answer at once.
+actor GatedPullSyncClient: SyncClient {
+    var supportsQueueSync: Bool { false }
+    var supportsSettingsSync: Bool { false }
+    private(set) var pullCount = 0
+    private var gate: CheckedContinuation<Void, Never>?
+    private var gateUsed: Bool
+    private let gatesEpisodeActions: Bool
+    var isParked: Bool { gate != nil }
+
+    init(gateFirstPull: Bool = true, gatesEpisodeActions: Bool = false) {
+        gateUsed = !gateFirstPull
+        self.gatesEpisodeActions = gatesEpisodeActions
+    }
+
+    func release() {
+        gate?.resume()
+        gate = nil
+    }
+
+    private func parkIfFirst() async {
+        guard !gateUsed else { return }
+        gateUsed = true
+        await withCheckedContinuation { gate = $0 }
+    }
+
+    func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
+        pullCount += 1
+        if !gatesEpisodeActions { await parkIfFirst() }
+        return SubscriptionDelta(add: [], remove: [], timestamp: Int(Date().timeIntervalSince1970))
+    }
+
+    func getEpisodeActions(since: Int) async throws -> [EpisodeAction] {
+        if gatesEpisodeActions { await parkIfFirst() }
         return []
     }
+
+    func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult { QueueSyncResult(items: items, droppedItems: []) }
+    func getQueue() async throws -> [QueueSyncItem] { [] }
+    func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
+    func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }
 }

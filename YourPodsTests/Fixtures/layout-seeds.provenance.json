@@ -1,0 +1,8 @@
+{
+  "fixture": "layout-seeds.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/layout-seeds.json at 7546c07fa41dcb9b5d6df7573c917ade2527542d, vendored with its descriptive text shortened for this repository (sha256 197b79d6562ec0ed7f842d7affd7894bad0bcb80e037ad8e59a64cf1ddd1c90c, 6336 bytes)",
+  "server_main_commit_checked": "7546c07fa41dcb9b5d6df7573c917ade2527542d",
+  "server_commit_that_last_changed_the_fixture": "7546c07fa41dcb9b5d6df7573c917ade2527542d",
+  "server_commit_that_added_the_fixture": "0f4dac0ac678b679e34118e58fd7475a9be92c91",
+  "used_by": "LayoutCatalogSeedTests.test_seeds_equalTheServersLayoutSeedsFixture_includingHiddenEntries"
+}

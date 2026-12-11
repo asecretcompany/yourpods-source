@@ -33,8 +33,8 @@ final class DeletedModelAccessCrashTests: XCTestCase {
     private var context: ModelContext!
     private let testProfileId = "test-deleted-model"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -42,12 +42,12 @@ final class DeletedModelAccessCrashTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "episodeActionMap")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "activeProfileId")
         UserDefaults.standard.removeObject(forKey: "episodeActionMap")
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers

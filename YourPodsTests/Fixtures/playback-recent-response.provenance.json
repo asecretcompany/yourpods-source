@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-recent-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-recent-response.json, vendored byte for byte (sha256 bb614683e137200fdf4254c516c695aa5499cc59ec8e526e522d165973940242; identical at fff6475696926471308fe98dafd41d0f13d02b20, server 2026.10.387)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "7f84e8eef83de25bd4bb4dd116a14c1c1119be9c",
+  "server_commit_that_added_the_fixture": "3c7edf6ce218ff2623d6219bf36c6d46843471ec",
+  "used_by": "PulledEventTimeTests.test_theServersRecentFixture_stampsEachRowWithItsEventTime"
+}

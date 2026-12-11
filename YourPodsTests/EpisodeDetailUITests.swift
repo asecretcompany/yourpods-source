@@ -1,5 +1,6 @@
 /// Unified Episode Detail UI Tests — Navigation, Presentation, Sheet
 import XCTest
+import SwiftData
 @testable import YourPods
 
 // MARK: - From EpisodeDetailNavigationTests.swift
@@ -79,14 +80,14 @@ final class EpisodeDetailNavigationTests: XCTestCase {
     func test_navigateToLibrary_setsTabAndPodcast() {
         // Given: NavigationState on the Home tab
         let nav = NavigationState()
-        nav.selectedTab = 0
+        nav.selectedTab = .home
         let podcast = Podcast(url: "https://example.com/feed", title: "My Pod")
         
         // When: navigating to the podcast's library view
         nav.navigateToLibrary(podcast: podcast)
         
         // Then: tab should switch to Library (1) and podcast should be set
-        XCTAssertEqual(nav.selectedTab, 1, "Should switch to the Library tab")
+        XCTAssertEqual(nav.selectedTab, .library, "Should switch to the Library tab")
         XCTAssertNotNil(nav.podcastToNavigate, "Should set the podcast to navigate to")
         XCTAssertEqual(nav.podcastToNavigate?.url, "https://example.com/feed")
     }
@@ -97,12 +98,48 @@ final class EpisodeDetailNavigationTests: XCTestCase {
         let nav = NavigationState()
         let podcast = Podcast(url: "https://example.com/feed", title: "My Pod")
         nav.navigateToLibrary(podcast: podcast)
-        
+
         // When: the navigation is consumed (view reads and clears it)
         nav.podcastToNavigate = nil
-        
+
         // Then: the navigation state should be cleared
         XCTAssertNil(nav.podcastToNavigate, "Should be nil after consumption")
+    }
+
+    // MARK: - NavigationState.openLibrary Tests
+
+    @MainActor
+    func test_openLibrary_setsTabAndFilter() {
+        // Given: NavigationState on the Home tab
+        let nav = NavigationState()
+        nav.selectedTab = .home
+
+        // When: a Home section's "See All" opens the Library on a filter
+        nav.openLibrary(filter: .inProgress)
+
+        // Then: tab should switch to Library and the filter should be queued
+        XCTAssertEqual(nav.selectedTab, .library, "Should switch to the Library tab")
+        XCTAssertEqual(nav.libraryFilterToApply, .inProgress)
+    }
+
+    @MainActor
+    func test_openLibrary_setsThePendingFilter() {
+        // Given: NavigationState on the Home tab
+        let nav = NavigationState()
+
+        // When: a Home section's "See All" opens the Library on a filter
+        nav.openLibrary(filter: .downloaded)
+
+        // Then: the filter is queued for LibraryView to drain — asserted here,
+        // before anything touches the property, so this actually exercises
+        // openLibrary(filter:)'s body. (The previous version assigned
+        // libraryFilterToApply = nil itself before asserting nil, so gutting
+        // openLibrary(filter:) entirely left this test green. LibraryView's
+        // own drain of the value — from both .onAppear and .onChange — is
+        // pinned separately, by LibraryPendingFilterDrainGuardTests, since
+        // LibraryView is a View struct XCTest cannot host.)
+        XCTAssertEqual(nav.libraryFilterToApply, .downloaded,
+                       "openLibrary must set libraryFilterToApply so LibraryView has something to consume")
     }
 }
 
@@ -352,10 +389,11 @@ final class EpisodeDetailSheetTests: XCTestCase {
     }
 
     @MainActor
-    func test_markCurrentEpisodeAsPlayed_advances_whenNextEpisodeQueued() async {
+    func test_markCurrentEpisodeAsPlayed_advances_whenNextEpisodeQueued() async throws {
         // Given: a playing episode WITH a next item queued (what the sheet's
         // 'Played' button promises: mark played and keep the queue going)
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let currentItem = QueueItem(
             id: "ep-playing", title: "Currently Playing", podcastTitle: "Pod",
@@ -381,6 +419,53 @@ final class EpisodeDetailSheetTests: XCTestCase {
         let advanced = await pollUntil { audioManager.currentItem?.id == "ep-next" }
         XCTAssertTrue(advanced,
                       "Mark-as-played from the detail sheet advances to the queued episode")
+    }
+
+    // MARK: - markPlayed: the sheet's Played button and the Mac's Episode menu share it
+
+    @MainActor
+    private func makeMarkPlayedFixture() throws -> (container: ModelContainer, audio: AudioManager, player: PlayerManager, podcasts: PodcastManager) {
+        let container = try ModelContainer(for: Podcast.self, Episode.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let audioManager = AudioManager()
+        audioManager.currentItem = QueueItem(
+            id: "ep-playing", title: "Currently Playing", podcastTitle: "Pod",
+            audioUrl: "https://example.com/ep1.mp3", artworkUrl: nil,
+            durationSeconds: 3600, positionSeconds: 1200,
+            podcastUrl: "https://example.com/feed", pubDate: nil
+        )
+        audioManager.testableSetPlaybackState(position: 1200, duration: 3600)
+        audioManager.isPlaying = true
+        return (container, audioManager, PlayerManager(audioManager: audioManager),
+                PodcastManager(modelContext: container.mainContext))
+    }
+
+    @MainActor
+    func test_markPlayed_forThePlayingEpisode_goesThroughThePlayer_andStopsWhenQueueEmpty() throws {
+        let fixture = try makeMarkPlayedFixture()
+        let playing = Episode(guid: "ep-playing", title: "Currently Playing")
+
+        EpisodeDetailSheetHelper.markPlayed(playing, player: fixture.player, podcast: fixture.podcasts)
+
+        XCTAssertNil(fixture.audio.currentItem, "With an empty queue, marking the playing episode played stops playback")
+        XCTAssertFalse(fixture.audio.isPlaying)
+    }
+
+    @MainActor
+    func test_markPlayed_forAnotherEpisode_marksItPlayed_andLeavesPlaybackAlone() throws {
+        let fixture = try makeMarkPlayedFixture()
+        let context = fixture.container.mainContext
+        let podcast = Podcast(url: "https://example.com/feed", title: "Pod")
+        context.insert(podcast)
+        let other = Episode(guid: "ep-other", title: "Not Playing", podcast: podcast)
+        context.insert(other)
+
+        EpisodeDetailSheetHelper.markPlayed(other, player: fixture.player, podcast: fixture.podcasts)
+
+        let stored = podcast.episodes.first { $0.guid == "ep-other" }
+        XCTAssertEqual(stored?.isPlayed, true, "a data-only update marks the episode played")
+        XCTAssertEqual(fixture.audio.currentItem?.id, "ep-playing", "the playing episode is untouched")
+        XCTAssertTrue(fixture.audio.isPlaying, "playback keeps going")
     }
 }
 
@@ -652,6 +737,143 @@ final class EpisodeDetailResolveTests: XCTestCase {
         XCTAssertEqual(result?.imageUrl, "https://cdn.example.com/episode-specific-ship-photo.jpg",
                        "REGRESSION: Episode-specific artwork URL must carry through from QueueItem — " +
                        "using podcast-level artwork shows the wrong image in the detail sheet")
+    }
+}
+
+// MARK: - From resolveSubscribedEpisode review finding (Important — scope widening)
+
+/// Tests for `EpisodeDetailSheetHelper.resolveSubscribedEpisode`, which scopes
+/// an indexed candidate lookup (e.g. `PodcastManager.episodes(withGuids:)`) to
+/// the active profile's subscriptions.
+///
+/// `episodes(withGuids:)` is an unscoped, whole-store `FetchDescriptor<Episode>`
+/// fetch with no profile filter — the original linear scan in
+/// `resolveEpisodeForDisplay` was strictly bounded to `subscriptions`. This is
+/// a REAL, reachable gap, not hypothetical: `PodcastManager.syncSubscriptions()`'s
+/// remote-deletion step disassociates a podcast from the active profile's URL
+/// set WITHOUT deleting its `Podcast`/`Episode` rows ("may belong to other
+/// profiles or be recoverable"), so a disassociated-but-undeleted (or
+/// other-local-profile) row can persist in the shared SwiftData store and be
+/// found by guid — something the linear scan over `subscriptions` alone could
+/// never do. These tests encode the decision to SCOPE the indexed lookup
+/// rather than accept the widening.
+final class EpisodeDetailSubscribedEpisodeScopeTests: XCTestCase {
+
+    func test_resolveSubscribedEpisode_acceptsCandidateBelongingToSubscribedPodcast() {
+        // Given: a candidate episode whose podcast IS in subscriptions
+        let podcast = Podcast(url: "https://example.com/feed", title: "Subscribed Pod")
+        let episode = Episode(guid: "ep-1", title: "Subscribed Episode")
+        episode.podcast = podcast
+
+        // When
+        let result = EpisodeDetailSheetHelper.resolveSubscribedEpisode(
+            guid: "ep-1",
+            candidateEpisodes: [episode],
+            subscriptions: [podcast],
+            fallbackQueueItem: nil
+        )
+
+        // Then: the candidate is accepted directly — no need to fall back
+        XCTAssertTrue(result === episode, "A candidate whose podcast IS subscribed must be accepted as-is")
+    }
+
+    func test_resolveSubscribedEpisode_rejectsCandidateFromDisassociatedOrOtherProfilePodcast() {
+        // Given: a candidate episode whose podcast is NOT in subscriptions —
+        // e.g. syncSubscriptions()'s remote-deletion step disassociated it
+        // from the active profile without deleting its rows, or it belongs
+        // to a different local profile that happens to share this SwiftData
+        // store.
+        let disassociatedPodcast = Podcast(url: "https://example.com/other-profile-feed", title: "Other Profile Pod")
+        let staleCandidate = Episode(guid: "ep-collision", title: "Stale Row")
+        staleCandidate.podcast = disassociatedPodcast
+
+        let queueItem = QueueItem(
+            id: "ep-collision",
+            title: "Currently Playing (Search)",
+            podcastTitle: "Search Pod",
+            audioUrl: "https://cdn.example.com/ep.mp3",
+            artworkUrl: nil,
+            durationSeconds: 1200,
+            podcastUrl: "https://example.com/search-feed",
+            pubDate: nil
+        )
+
+        // When: the active profile's subscriptions do NOT include the candidate's podcast
+        let result = EpisodeDetailSheetHelper.resolveSubscribedEpisode(
+            guid: "ep-collision",
+            candidateEpisodes: [staleCandidate],
+            subscriptions: [], // active profile has no subscriptions matching this podcast
+            fallbackQueueItem: queueItem
+        )
+
+        // Then: the stale/other-profile candidate must be REJECTED, falling back
+        // to the transient QueueItem construction instead — never silently
+        // returned just because an indexed fetch happened to find a row.
+        XCTAssertNotNil(result)
+        XCTAssertFalse(result === staleCandidate,
+                       "REGRESSION GUARD (Important): a candidate whose podcast is not in the active " +
+                       "profile's subscriptions must never be returned directly — episodes(withGuids:) " +
+                       "is an unscoped whole-store fetch and can find disassociated-but-undeleted or " +
+                       "other-profile rows")
+        XCTAssertEqual(result?.title, "Currently Playing (Search)",
+                       "Must fall back to the transient QueueItem construction instead")
+    }
+
+    func test_resolveSubscribedEpisode_noCandidates_fallsBackToTransient() {
+        // Given: no candidates at all (e.g. episodes(withGuids:) found nothing)
+        let queueItem = QueueItem(
+            id: "ep-none",
+            title: "Search Only",
+            podcastTitle: "Pod",
+            audioUrl: "https://cdn.example.com/ep.mp3",
+            artworkUrl: nil,
+            durationSeconds: 900,
+            podcastUrl: "https://example.com/feed",
+            pubDate: nil
+        )
+
+        // When
+        let result = EpisodeDetailSheetHelper.resolveSubscribedEpisode(
+            guid: "ep-none",
+            candidateEpisodes: [],
+            subscriptions: [],
+            fallbackQueueItem: queueItem
+        )
+
+        // Then
+        XCTAssertEqual(result?.guid, "ep-none")
+        XCTAssertEqual(result?.title, "Search Only")
+    }
+
+    func test_resolveSubscribedEpisode_candidateWithNilPodcast_isRejected() {
+        // Given: a candidate with no podcast relationship at all (defensive —
+        // e.g. a not-yet-fully-loaded relationship) — must not crash and must
+        // not be trusted just because it matched the guid.
+        let orphanCandidate = Episode(guid: "ep-orphan", title: "Orphan")
+        // orphanCandidate.podcast is nil by default
+
+        let queueItem = QueueItem(
+            id: "ep-orphan",
+            title: "Fallback Title",
+            podcastTitle: "Pod",
+            audioUrl: "https://cdn.example.com/ep.mp3",
+            artworkUrl: nil,
+            durationSeconds: 900,
+            podcastUrl: "https://example.com/feed",
+            pubDate: nil
+        )
+
+        // When
+        let result = EpisodeDetailSheetHelper.resolveSubscribedEpisode(
+            guid: "ep-orphan",
+            candidateEpisodes: [orphanCandidate],
+            subscriptions: [],
+            fallbackQueueItem: queueItem
+        )
+
+        // Then: falls back rather than trusting a podcast-less candidate
+        XCTAssertFalse(result === orphanCandidate)
+        XCTAssertEqual(result?.title, "Fallback Title")
     }
 }
 

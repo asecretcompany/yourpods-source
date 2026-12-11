@@ -1,6 +1,7 @@
 import XCTest
 import SwiftData
 import SQLite3
+import os
 @testable import YourPods
 
 // MARK: - WAL Auto-Checkpoint Disable Tests
@@ -110,6 +111,16 @@ final class BatchHiddenChangesTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "hiddenEpisodeGuids")
+        // Pending-push records are DURABLE and profile-scoped, and a `.serverDelta`
+        // apply skips any guid still pending. An earlier test class that recorded a push
+        // for a guid this class also uses ("ep-1", "ep-2") would therefore make these
+        // applies silent no-ops — the failure looks like "hiding stopped working" and has
+        // nothing to do with this file. Clear the whole family, not one key: it is scoped
+        // by profile id, so the exact key name depends on which provider the test used.
+        for key in UserDefaults.standard.dictionaryRepresentation().keys
+        where key.hasPrefix("pendingHiddenPushes_") || key.hasPrefix("pendingFavoritePushes_") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -124,7 +135,7 @@ final class BatchHiddenChangesTests: XCTestCase {
 
     /// applyHiddenChanges must call storeHealthCheck exactly once for N changes.
     func test_applyHiddenChanges_callsHealthCheckOnce() {
-        var healthCheckCount = 0
+        let healthCheckCount = OSAllocatedUnfairLock(initialState: 0)
         let svc = EpisodeActionSyncService(
             modelContext: context,
             subscriptionsProvider: { [] },
@@ -132,7 +143,7 @@ final class BatchHiddenChangesTests: XCTestCase {
             profileIdProvider: { nil },
             deviceIdProvider: { "test-device" },
             storeHealthCheck: {
-                healthCheckCount += 1
+                healthCheckCount.withLock { $0 += 1 }
                 return true
             }
         )
@@ -140,9 +151,9 @@ final class BatchHiddenChangesTests: XCTestCase {
         let changes = (0..<10).map {
             HiddenStateChange(guid: "ep-\($0)", hidden: true)
         }
-        svc.applyHiddenChanges(changes)
+        svc.applyHiddenChanges(changes, origin: .serverDelta)
 
-        XCTAssertEqual(healthCheckCount, 1,
+        XCTAssertEqual(healthCheckCount.withLock { $0 }, 1,
                        "applyHiddenChanges must call storeHealthCheck exactly once, not once per change")
     }
 
@@ -161,7 +172,7 @@ final class BatchHiddenChangesTests: XCTestCase {
             HiddenStateChange(guid: "ep-2", hidden: true),
             HiddenStateChange(guid: "ep-3", hidden: false),
         ]
-        svc.applyHiddenChanges(changes)
+        svc.applyHiddenChanges(changes, origin: .serverDelta)
 
         XCTAssertTrue(svc.isHidden(guid: "ep-1"))
         XCTAssertTrue(svc.isHidden(guid: "ep-2"))
@@ -192,10 +203,12 @@ final class BatchHiddenChangesTests: XCTestCase {
         svc.applyHiddenChanges([
             HiddenStateChange(guid: "ep-1", hidden: true),
             HiddenStateChange(guid: "ep-2", hidden: true),
-        ])
+        ], origin: .serverDelta)
 
-        XCTAssertTrue(ep1.isPlayed, "Hiding must set isPlayed = true")
-        XCTAssertTrue(ep2.isPlayed, "Hiding must set isPlayed = true")
+        XCTAssertTrue(svc.isHidden(guid: ep1.guid), "Hiding must record hidden-ness")
+        XCTAssertTrue(svc.isHidden(guid: ep2.guid), "Hiding must record hidden-ness")
+        XCTAssertFalse(ep1.isPlayed, "Hiding must not forge a play")
+        XCTAssertFalse(ep2.isPlayed, "Hiding must not forge a play")
     }
 
     /// applyHiddenChanges must skip saves when storeHealthCheck fails.
@@ -212,7 +225,7 @@ final class BatchHiddenChangesTests: XCTestCase {
         let changes = [
             HiddenStateChange(guid: "ep-1", hidden: true),
         ]
-        svc.applyHiddenChanges(changes)
+        svc.applyHiddenChanges(changes, origin: .serverDelta)
 
         // Hidden state in memory should still be updated
         XCTAssertTrue(svc.isHidden(guid: "ep-1"),
@@ -221,7 +234,7 @@ final class BatchHiddenChangesTests: XCTestCase {
 
     /// setHidden must NOT call safeSave — callers are responsible for saving.
     func test_setHidden_doesNotSave() {
-        var healthCheckCount = 0
+        let healthCheckCount = OSAllocatedUnfairLock(initialState: 0)
         let svc = EpisodeActionSyncService(
             modelContext: context,
             subscriptionsProvider: { [] },
@@ -229,14 +242,14 @@ final class BatchHiddenChangesTests: XCTestCase {
             profileIdProvider: { nil },
             deviceIdProvider: { "test-device" },
             storeHealthCheck: {
-                healthCheckCount += 1
+                healthCheckCount.withLock { $0 += 1 }
                 return true
             }
         )
 
         svc.setHidden(guid: "ep-1", hidden: true)
 
-        XCTAssertEqual(healthCheckCount, 0,
+        XCTAssertEqual(healthCheckCount.withLock { $0 }, 0,
                        "setHidden must NOT call storeHealthCheck — caller is responsible for saving")
     }
 }

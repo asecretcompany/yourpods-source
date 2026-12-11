@@ -6,23 +6,27 @@ import XCTest
 @MainActor
 final class ColdStartRestoreTests: XCTestCase {
 
-    private let defaults = UserDefaults.standard
+    private var fixture: AudioPersistenceFixture!
+    private var defaults: UserDefaults { fixture.defaults }
     private let queueKey = "savedQueue"
     private let currentItemKey = "savedCurrentItem"
     private let positionKey = "savedCurrentPosition"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
+        fixture = try AudioPersistenceFixture()
         defaults.removeObject(forKey: queueKey)
         defaults.removeObject(forKey: currentItemKey)
         defaults.removeObject(forKey: positionKey)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removeObject(forKey: queueKey)
         defaults.removeObject(forKey: currentItemKey)
         defaults.removeObject(forKey: positionKey)
-        super.tearDown()
+        try fixture.cleanUp()
+        fixture = nil
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode") -> QueueItem {
@@ -41,7 +45,7 @@ final class ColdStartRestoreTests: XCTestCase {
 
     // MARK: - Cold-Start Position Restore
 
-    func test_restoreQueue_restoresCurrentPosition() {
+    func test_restoreQueue_restoresCurrentPosition() async throws {
         // GIVEN: A saved position of 120.5 seconds
         let encoder = JSONEncoder()
         let currentItem = makeItem(id: "cold-ep", title: "Cold Start Episode")
@@ -49,19 +53,19 @@ final class ColdStartRestoreTests: XCTestCase {
         defaults.set(120.5, forKey: positionKey)
 
         // WHEN: restoreQueue is called
-        let manager = AudioManager()
-        manager.restoreQueue()
+        let manager = try await fixture.makeManager()
+        try await manager.restoreQueue()
 
         // THEN: currentPosition should be restored (not 0)
         XCTAssertEqual(manager.currentPosition, 120.5, accuracy: 0.1,
                        "currentPosition must be restored from UserDefaults on cold start")
     }
 
-    func test_restoreQueue_restoresCurrentPosition_zero_whenNothingSaved() {
+    func test_restoreQueue_restoresCurrentPosition_zero_whenNothingSaved() async throws {
         // GIVEN: No saved position
         // WHEN: restoreQueue is called
-        let manager = AudioManager()
-        manager.restoreQueue()
+        let manager = try await fixture.makeManager()
+        try await manager.restoreQueue()
 
         // THEN: currentPosition should remain 0
         XCTAssertEqual(manager.currentPosition, 0, accuracy: 0.1,
@@ -107,12 +111,13 @@ final class ColdStartRestoreTests: XCTestCase {
     
     // MARK: - Stale Position Refresh (Background Auto-Advance Fix)
     
-    func test_completion_advancesWhenPositionRefreshedFromPlayer() {
+    func test_completion_advancesWhenPositionRefreshedFromPlayer() async throws {
         // GIVEN: An episode where the periodic time observer is stale (at 50%)
         // but AVPlayer's actual position is at 99% (near the end).
         // This simulates background mode where the time observer hasn't fired
         // recently but the episode has actually reached the end.
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         var completedIds: [String] = []
         manager.onEpisodeCompleted = { completedIds.append($0.id) }
         
@@ -139,10 +144,11 @@ final class ColdStartRestoreTests: XCTestCase {
                        "onEpisodeCompleted should fire for the completed episode")
     }
     
-    func test_completion_stillSpuriousWhenRefreshedPositionFarFromEnd() {
+    func test_completion_stillSpuriousWhenRefreshedPositionFarFromEnd() async throws {
         // GIVEN: Both the stale position AND AVPlayer's actual position are far from the end.
         // This is a genuine spurious completion (stream error).
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let ep1 = makeItem(id: "ep-spurious")
         let ep2 = makeItem(id: "ep-next")
         manager.currentItem = ep1

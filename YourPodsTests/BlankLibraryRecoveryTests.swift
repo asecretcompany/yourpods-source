@@ -19,22 +19,26 @@ final class BlankLibraryRecoveryTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-recovery"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
+        let profile = ServerProfile(id: testProfileId, name: "Test gPodder account",
+                                    baseUrl: "https://gpodder.example.test", username: "listener",
+                                    deviceId: "test-device", profileType: .gpodder)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -44,6 +48,7 @@ final class BlankLibraryRecoveryTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "serverProfiles",

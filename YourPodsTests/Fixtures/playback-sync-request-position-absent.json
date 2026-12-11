@@ -1,0 +1,25 @@
+{
+  "endpoint": "POST /api/yourpods/playback/sync",
+  "contract": "SYNC_CONTRACT.md §1.5 server rule 1 (absent is not zero; 2026-10-06 correction), §1.7 (\"Flags-only writes carry their own instant\": the legacy unstamped clear)",
+  "note": "A LEGACY UNSTAMPED CLEAR (relabelled 2026-10-30). The server still accepts it, because old clients never go away, but it is not the shape a new client sends: a new client sends playback-sync-request-stamped-stop.json, which carries the tap time and no completed key. With no clientUpdatedAt this body is never older than the row, so it clears a newer nowPlaying:true from another device, and its explicit completed:false un-completes a finished row on the versioned arm. What follows is the original description. A versioned clear that has nothing to stand behind: the device stops claiming the episode (nowPlaying:false) but observed no playhead this launch, so it sends NO positionSec and NO clientUpdatedAt key at all (§1.7). The server keeps the stored position and the stored event time, assigns nowPlaying and completed, and bumps the version. baseVersion 1 matches a row the account already holds (the parity test seeds one); a stale baseVersion conflicts like any other CAS push, and the conflict files no sync_conflicts row, because a push with no position has nothing to disagree about. Omitting a key is not the same as sending 0 or null.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/show.xml",
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "episodeGuid": "ep-42-guid",
+    "durationSec": 3600,
+    "nowPlaying": false,
+    "completed": false,
+    "deviceId": "yourpods-ios",
+    "baseVersion": 1
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/show.xml",
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "episode_guid": "ep-42-guid",
+    "duration_sec": 3600,
+    "now_playing": false,
+    "completed": false,
+    "device_id": "yourpods-ios",
+    "base_version": 1
+  }
+}

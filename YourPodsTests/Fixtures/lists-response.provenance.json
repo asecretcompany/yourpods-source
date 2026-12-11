@@ -1,0 +1,8 @@
+{
+  "fixture": "lists-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/lists-response.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 4f989b4aff1e0752db10ef68b29b9e556215d03ffc659bf33af7f62c8fdc2e7a, 499 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "f0ee49a4c30e8b31858b02f943f1d42aefa2a2b4",
+  "server_commit_that_added_the_fixture": "f0ee49a4c30e8b31858b02f943f1d42aefa2a2b4",
+  "used_by": "SavedListFixtureWireTests.test_fetchLists_decodesListsResponse: the real YourPodsProClient.fetchLists() through SavedListSyncCapable decodes the fixture's bytes (two lists, a tombstone, times kept as written)"
+}

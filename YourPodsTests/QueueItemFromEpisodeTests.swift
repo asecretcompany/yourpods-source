@@ -134,3 +134,27 @@ final class QueueItemFromEpisodeTests: XCTestCase {
         XCTAssertEqual(item!.positionSeconds, 0, "Played episode at exact duration should reset to 0")
     }
 }
+
+/// 26.10 field report ("Now Playing icon is stuck on previous podcast thumbnail"): an item rebuilt from a server queue
+/// or playback row with no `art_url` has a nil `artworkUrl` and the podcast logo only in `fallbackArtworkUrl`. The lock
+/// screen already tries both (`AudioManager.artworkCandidates`); the in-app views read `artworkUrl` alone and got no url.
+final class QueueItemDisplayArtworkTests: XCTestCase {
+
+    func test_displayArtworkUrl_prefersTheEpisodeArt_thenThePodcastLogo() {
+        // (artworkUrl, fallbackArtworkUrl, expected)
+        let cases: [(String?, String?, String?, line: UInt)] = [
+            ("https://e/ep.jpg", "https://e/logo.jpg", "https://e/ep.jpg", #line),
+            (nil, "https://e/logo.jpg", "https://e/logo.jpg", #line),
+            ("", "https://e/logo.jpg", "https://e/logo.jpg", #line),   // a feed's itunes:image href=""
+            (nil, nil, nil, #line),
+            (nil, "", nil, #line),
+        ]
+        for (art, fallback, expected, line) in cases {
+            var item = QueueItem(id: "g", title: "t", podcastTitle: "p", audioUrl: "https://e/a.mp3",
+                                 artworkUrl: art, durationSeconds: nil, podcastUrl: "https://e/feed",
+                                 pubDate: nil, privacyMode: false)
+            item.fallbackArtworkUrl = fallback
+            XCTAssertEqual(item.displayArtworkUrl, expected, line: line)
+        }
+    }
+}

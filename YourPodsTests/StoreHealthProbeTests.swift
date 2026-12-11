@@ -15,14 +15,14 @@ final class StoreHealthProbeTests: XCTestCase {
     
     private let sentinelKey = "saveSentinelInProgress"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: sentinelKey)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: sentinelKey)
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Sentinel Coverage
@@ -175,15 +175,11 @@ final class StoreHealthProbeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
         // Release the container before preflight — matches production flow
         // where preflightCheck runs before ModelContainer is created.
         // preflightCheck deletes the SHM file; an active container would break.
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let probe = Podcast(url: "__preflight_test__", title: "Test")
             ctx.insert(probe)
             try ctx.save()
@@ -221,14 +217,26 @@ final class StoreHealthProbeTests: XCTestCase {
         
         let storeURL = tempDir.appendingPathComponent("default.store")
         
-        // Create a valid store first
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
-        let container = try ModelContainer(for: schema, configurations: [config])
-        let ctx = container.mainContext
-        let probe = Podcast(url: "__corrupt_test__", title: "Test")
-        ctx.insert(probe)
-        try ctx.save()
+        // Create a valid store first.
+        //
+        // The container MUST be released before the corruption below, and that is
+        // load-bearing rather than tidiness. Held open, the rows this saves are still
+        // in the -wal (measured: 61832 bytes) while the pages overwritten below are in
+        // the main file, and the probe cannot get a consistent read at all — it reports
+        // SQLITE_IOERR (10), which is `.indeterminate`, NOT corruption. Releasing it
+        // checkpoints the WAL into the main file (measured: 0 bytes), so overwriting
+        // page bytes destroys real data and the probe reports SQLITE_CORRUPT (11).
+        //
+        // This test used to hold the container and pass anyway, because the old
+        // `preflightCheck` answered `preflightBody(...) == .healthy` and so reported a
+        // transient I/O error with the same `false` as corruption. It was green while
+        // proving nothing about corruption detection. Now that the Bool delegates to
+        // `preflightVerdict().isCorrupt`, the setup has to actually produce corruption.
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
+            let probe = Podcast(url: "__corrupt_test__", title: "Test")
+            ctx.insert(probe)
+            try ctx.save()
+        }
         
         // Now corrupt the store by overwriting interior pages with garbage.
         // Keep the first 100 bytes (SQLite header) intact so sqlite3_open succeeds,
@@ -276,13 +284,9 @@ final class StoreHealthProbeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
         // Release container before preflight — matches production flow.
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let podcast = Podcast(url: "__wal_preserve_test__", title: "WAL Preserve")
             ctx.insert(podcast)
             try ctx.save()
@@ -378,13 +382,9 @@ final class StoreHealthProbeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
         // Release container before preflight — matches production flow.
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let podcast = Podcast(url: "__no_delete_wal_test__", title: "No WAL Delete")
             ctx.insert(podcast)
             try ctx.save()
@@ -425,13 +425,9 @@ final class StoreHealthProbeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
         // Release container before corrupting SHM and running preflight.
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let podcast = Podcast(url: "__shm_corrupt_test__", title: "SHM Corrupt")
             ctx.insert(podcast)
             try ctx.save()
@@ -472,7 +468,7 @@ final class StoreHealthProbeTests: XCTestCase {
 
     /// A WAL file with an invalid header that can't be checkpointed
     /// must cause preflight to fail (preventing the pread crash later).
-    func test_preflightCheck_invalidWalHeader_returnsFalse() throws {
+    func test_preflightCheck_invalidWalHeader_isTreatedAsEmpty() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -498,11 +494,8 @@ final class StoreHealthProbeTests: XCTestCase {
         // Act
         let isHealthy = StoreHealthProbe.preflightCheck(storeURL: storeURL)
         
-        // Note: SQLite may ignore an unrecognized WAL and still pass the
-        // checkpoint step. The raw write probe (Step 3) provides the additional
-        // safety net. This test documents the actual SQLite behavior.
-        // Either outcome is acceptable:
-        //   - false: SQLite detected WAL corruption → good
-        //   - true: SQLite ignored the garbage WAL and the write probe passed → acceptable
+        // A WAL whose header has bad magic is an empty WAL to SQLite: it is ignored, the
+        // checkpoint step passes, and so does the raw write probe.
+        XCTAssertTrue(isHealthy, "a WAL with an invalid header is treated as empty, not as corruption")
     }
 }

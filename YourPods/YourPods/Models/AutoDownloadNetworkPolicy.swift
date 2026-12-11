@@ -13,9 +13,9 @@ enum AutoDownloadNetworkPolicy: String, CaseIterable {
     /// User-facing display name for settings UI.
     var displayName: String {
         switch self {
-        case .wifiOnly: return "Wi-Fi Only"
-        case .cellularOnly: return "Cellular Only"
-        case .wifiAndCellular: return "Wi-Fi & Cellular"
+        case .wifiOnly: return String(localized: "downloadNetwork.wifiOnly", defaultValue: "Wi-Fi Only", comment: "Download Network picker option: automatic downloads run only on Wi-Fi. Short picker row; use the platform's own word for Wi-Fi.")
+        case .cellularOnly: return String(localized: "downloadNetwork.cellularOnly", defaultValue: "Cellular Only", comment: "Download Network picker option: automatic downloads run only on the mobile/cellular network. Short picker row.")
+        case .wifiAndCellular: return String(localized: "downloadNetwork.wifiAndCellular", defaultValue: "Wi-Fi & Cellular", comment: "Download Network picker option: automatic downloads run on Wi-Fi or the mobile/cellular network. Short picker row.")
         }
     }
     

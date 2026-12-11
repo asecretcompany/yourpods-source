@@ -1,0 +1,8 @@
+{
+  "fixture": "queue-clips-response.json",
+  "source": "yourpods-pro commit fff6475696926471308fe98dafd41d0f13d02b20 docs/sync-contract/fixtures/queue-clips-response.json, vendored byte for byte (sha256 f2d59c2cf9017dfd484ecacd85113b06be9ecf1504b13c18257ef4ace51baad5)",
+  "server_main_commit_checked": "fff6475696926471308fe98dafd41d0f13d02b20",
+  "server_commit_that_last_changed_the_fixture": "587c684feae174d745b88e2db74835f4798c7e5a",
+  "server_commit_that_added_the_fixture": "882ef5790aa879add62f89d3941eab99e4834d59",
+  "used_by": "QueueClipWireTests.test_theClipsResponseFixture_decodesIntoAnEpisodeRowAMomentRowAndATopicRow"
+}

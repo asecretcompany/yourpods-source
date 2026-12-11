@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// Podcast search result from an external search API.
-struct PodcastSearchResult: Identifiable {
+struct PodcastSearchResult: Identifiable, Sendable {
     let id = UUID()
     let title: String
     let feedUrl: String
@@ -59,7 +59,9 @@ struct ITunesSearchProvider: PodcastSearchProvider {
         ]
         
         guard let url = components.url else { return [] }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        var uaRequest = URLRequest(url: url)
+        uaRequest.applyYourPodsUserAgent()
+        let (data, _) = try await URLSession.shared.data(for: uaRequest)
         
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = json["results"] as? [[String: Any]] else { return [] }
@@ -106,7 +108,7 @@ struct PodcastIndexSearchProvider: PodcastSearchProvider {
         request.setValue(apiKey, forHTTPHeaderField: "X-Auth-Key")
         request.setValue(epoch, forHTTPHeaderField: "X-Auth-Date")
         request.setValue(hashHex, forHTTPHeaderField: "Authorization")
-        request.setValue("YourPods/1.0", forHTTPHeaderField: "User-Agent")
+        request.applyYourPodsUserAgent()
         
         let (data, response) = try await URLSession.shared.data(for: request)
         

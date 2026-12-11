@@ -4,8 +4,8 @@ import Foundation
 /// Return-only entity: fixed id "stats"; the query re-materializes
 /// current stats so Shortcuts can re-resolve a saved magic variable.
 struct ListeningStatsEntity: AppEntity {
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Listening Stats")
-    static var defaultQuery = ListeningStatsEntityQuery()
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Listening Stats")
+    static let defaultQuery = ListeningStatsEntityQuery()
 
     let id: String
     @Property(title: "Minutes Today") var minutesToday: Int

@@ -1,0 +1,6 @@
+{
+  "fixture": "whats-new-hostile-contract.json",
+  "source": "yourpods-site origin/main contract/fixtures/hostile/whats-new.json at 97651ddac8c4939df570a77a6578c4515610122c and vendored byte for byte (sha256 1161f13dccbbde818c4f603ddac157224553d56f94c14306da4f07e18110627c, 1735 bytes)",
+  "site_commit": "97651ddac8c4939df570a77a6578c4515610122c",
+  "used_by": "AnnouncementContractFixtureTests (SHA-256 pin and in-bundle check) and AnnouncementHostileContractTests (every highlight on iOS and Mac, and that no hostile link is offered)"
+}

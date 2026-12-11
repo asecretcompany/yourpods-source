@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-feedback-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-feedback-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 3338141a2fadb8b59bca3e564d02118645afdfff4865d5edcba36206452df105, 1685 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "1cce9fc22e8988d14f2ab90827ed13855df98034",
+  "server_commit_that_added_the_fixture": "1cce9fc22e8988d14f2ab90827ed13855df98034",
+  "used_by": "UltraClientWireTests.test_submitVote_aVote_sendsTheFixturesCanonicalBody_andReadsTheVoteNowStored"
+}

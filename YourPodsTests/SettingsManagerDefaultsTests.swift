@@ -116,6 +116,30 @@ final class SettingsManagerDefaultsTests: XCTestCase {
                        "Auto-hide days must persist across instances")
     }
     
+    @MainActor
+    func test_recentEpisodeLimitsPersistAndResumeInheritanceAfterReset() async throws {
+        let suite = "RecentEpisodeLimits-\(UUID())"
+        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { isolatedDefaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: isolatedDefaults)
+        XCTAssertEqual(settings.recentlyUpdatedPerPodcastLimit, 2)
+        XCTAssertNil(settings.recentlyUpdatedLimitOverride(for: "feed-a"))
+
+        settings.recentlyUpdatedLimit = 15
+        settings.recentlyUpdatedPerPodcastLimit = 4
+        settings.setRecentlyUpdatedLimitOverride(6, for: "feed-a")
+        let reopened = SettingsManager(defaults: isolatedDefaults)
+        XCTAssertEqual(reopened.recentEpisodePreferences, .init(total: 15, perPodcast: 4, feedOverrides: ["feed-a": 6]))
+
+        reopened.activeProfileId = "another-profile"
+        reopened.recentlyUpdatedPerPodcastLimit = 3
+        XCTAssertEqual(reopened.recentlyUpdatedLimitOverride(for: "feed-a"), 6)
+        XCTAssertNil(reopened.recentlyUpdatedLimitOverride(for: "feed-b"))
+        reopened.setRecentlyUpdatedLimitOverride(nil, for: "feed-a")
+        XCTAssertEqual(reopened.recentEpisodePreferences, .init(total: 15, perPodcast: 3))
+        XCTAssertNil(SettingsManager(defaults: isolatedDefaults).recentlyUpdatedLimitOverride(for: "feed-a"))
+    }
+
     func test_recentlyUpdatedLimit_persistsRoundTrip() {
         defaults.removeObject(forKey: "recentlyUpdatedLimit")
         let settings = SettingsManager()

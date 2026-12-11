@@ -1,0 +1,29 @@
+{
+  "endpoint": "POST /api/yourpods/migrate",
+  "contract": "SYNC_CONTRACT.md §4.2 rule 3, §2 (what writes a nil clientUpdatedAt)",
+  "note": "The first-sign-in upload: the device's subscriptions and its episode actions in the gPodder vocabulary. camelCase only: the handler decodes with encoding/json, so a snake_case `episode_actions` matches no field, the history decodes empty and the upload still answers 200 with only the subscriptions imported. That is why this file has no legacySnake and is not in the server's casing-parity test; the server's contract test posts it and checks each key landed. The body shape is not written out in SYNC_CONTRACT (§4.2 rule 3 says only that the payload is subscriptions + episode actions, free data, sync-tier). It is what iOS sends: ProMigrateRequest and ProMigrateAction through its camelCase encoder (YourPodsProClient.migrate), where episodeGuid, positionSec and totalSec are optional and omitted when nil, and timestamp is an RFC 3339 string with a zone designator. A play action with a positionSec also restores the episode's position (the second action leaves out totalSec and episodeGuid, the first carries them). The import writes no event time on the playback row (§2: `POST /migrate`'s import writes NULL clientUpdatedAt). The answer is {\"message\", \"subscriptionsCount\", \"episodeActionsCount\"}, which iOS reads.",
+  "canonical": {
+    "subscriptions": [
+      "https://feeds.example.com/migrate-alpha.xml",
+      "https://feeds.example.com/migrate-beta.xml"
+    ],
+    "episodeActions": [
+      {
+        "podcastUrl": "https://feeds.example.com/migrate-alpha.xml",
+        "episodeUrl": "https://cdn.example.com/migrate-alpha-1.mp3",
+        "episodeGuid": "migrate-alpha-1-guid",
+        "action": "play",
+        "positionSec": 612,
+        "totalSec": 3600,
+        "timestamp": "2026-09-14T08:30:00Z"
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/migrate-beta.xml",
+        "episodeUrl": "https://cdn.example.com/migrate-beta-7.mp3",
+        "action": "play",
+        "positionSec": 95,
+        "timestamp": "2026-09-15T19:05:00Z"
+      }
+    ]
+  }
+}

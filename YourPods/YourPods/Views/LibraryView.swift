@@ -1,21 +1,43 @@
 import SwiftUI
 import SwiftData
+import OSLog
 
 /// Library screen showing all subscribed podcasts with reorder, filter, and management.
 struct LibraryView: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// At accessibility sizes the empty state drops its icon: with the import action under it, the taller state pushed the icon over the filter chips.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(PodcastManager.self) private var podcastManager
     @Environment(PlayerManager.self) private var playerManager
     @Environment(DownloadManager.self) private var downloadManager
     @Environment(SettingsManager.self) private var settingsManager
     @Environment(NavigationState.self) private var navigationState
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.transcriptPresentation) private var transcriptPresentation
+    @Environment(\.transcriptTools) private var transcriptTools
+    @Environment(\.ultraStore) private var ultraStore
+    @Environment(\.savedListLibrary) private var savedListLibrary
+    @Environment(\.ultraRun) private var ultraRun
+    @Environment(\.podcastImporter) private var podcastImporter
     @State private var searchText = ""
-    @State private var filterMode: LibraryFilter = .all
+    @State private var isSearchPresented = false
     @State private var isEditing = false
     @State private var showManageGroups = false
+    /// Manage Groups opens with the genre preview already asked: the groups tip's "Organize by Genre".
+    @State private var manageGroupsOpensGenrePreview = false
     @State private var moveToGroupPodcast: Podcast? = nil
-    @State private var showMoveToGroup = false
     @State private var showNoGroupsAlert = false
+    /// The shared import sheet, opened from the empty Library's "Import from Another App".
+    @State private var showImport = false
+    /// A podcast with downloads that is being unsubscribed: the Keep Downloads? question is about to ask
+    /// what to do with them.
+    @State private var pendingUnsubscribe: PendingUnsubscribe?
+#if os(macOS)
+    /// The podcast the Delete key, the context menu or the VoiceOver action asked to unsubscribe
+    /// from; the confirmation dialog acts on it.
+    @State private var podcastToUnsubscribe: Podcast?
+    @State private var showUnsubscribeDialog = false
+#endif
     
     // Episode search
     @State private var searchDescriptions = false
@@ -31,9 +53,6 @@ struct LibraryView: View {
     // Group collapse state — tracks which group IDs are collapsed
     @State private var collapsedGroups: Set<String> = []
     
-    // Trigger to force re-read of groups from UserDefaults
-    @State private var groupsVersion = 0
-    
     // Programmatic navigation path for cross-tab deep linking
     @State private var libraryPath = NavigationPath()
     
@@ -43,6 +62,14 @@ struct LibraryView: View {
         case downloaded = "Downloaded"
         case unplayed = "Unplayed"
         case inProgress = "In Progress"
+        case favorites = "Favorites"
+
+        /// The filter the Library shows: a stored Groups with no groups left (the last group was
+        /// deleted, or the profile changed) shows All, and anything else is itself. The stored
+        /// value is not touched, so Groups returns once a group exists again.
+        func shown(hasGroups: Bool) -> LibraryFilter {
+            self == .groups && !hasGroups ? .all : self
+        }
 
         /// The chips rendered `filter.rawValue` directly, and a raw value is a
         /// plain `String` — so the five filter names never entered the catalog
@@ -67,14 +94,24 @@ struct LibraryView: View {
             case .inProgress:
                 String(localized: "library.filter.inProgress", defaultValue: "In Progress",
                        comment: "Library filter chip limiting the list to episodes the user has started but not finished. Keep it short — these are small pills in a horizontal row.")
+            case .favorites:
+                String(localized: "library.filter.favorites", defaultValue: "Favorites",
+                       comment: "Library filter chip limiting the list to episodes the user has starred. A saved list the user curates by hand — not 'most played' and not a recommendation. Keep it short — these are small pills in a horizontal row.")
             }
         }
     }
     
+    /// The filter the Library shows, remembered in `SettingsManager.libraryFilter`. `groups` is a
+    /// `UserDefaults` read plus a JSON decode, and this is read many times per body, so it is
+    /// consulted only when the stored filter is Groups.
+    private var filterMode: LibraryFilter {
+        let stored = settingsManager.libraryFilter
+        return stored == .groups ? stored.shown(hasGroups: !groups.isEmpty) : stored
+    }
+
     /// Current profile's groups, loaded from UserDefaults.
     private var groups: [PodcastGroup] {
-        // groupsVersion dependency forces SwiftUI to re-read on mutation
-        _ = groupsVersion
+        _ = podcastManager.groupLibraryRevision
         guard let profileId = settingsManager.activeProfileId else { return [] }
         return PodcastGroup.loadGroups(forProfileId: profileId)
     }
@@ -87,29 +124,38 @@ struct LibraryView: View {
             podcasts = podcasts.filter { $0.title.localizedCaseInsensitiveContains(searchText) }
         }
         
-        // Category filter (groups mode handled separately in body)
-        switch filterMode {
+        // Category filter (groups mode handled separately in body).
+        //
+        // A show qualifies when any of its episodes matches the filter, using the
+        // very same per-episode rule the episode lens applies — see
+        // `LibraryEpisodeList.matches`. Spelling the three cases out separately here
+        // is what let the hide check drift: Unplayed excluded shelved episodes and
+        // Downloaded / In Progress did not.
+        //
+        // `filterMode` is a `UserDefaults` read, so it is read once here and the per-episode
+        // closure uses the local.
+        let filter = filterMode
+        switch filter {
         case .all, .groups:
             break
-        case .downloaded:
+        case .downloaded, .unplayed, .inProgress, .favorites:
             podcasts = podcasts.filter { podcast in
                 podcast.episodes.contains {
-                    EpisodeFilterPredicate.isDownloaded($0, isDownloaded: downloadManager.isDownloaded)
-                }
-            }
-        case .unplayed:
-            podcasts = podcasts.filter { podcast in
-                podcast.episodes.contains(where: EpisodeFilterPredicate.isUnplayed)
-            }
-        case .inProgress:
-            podcasts = podcasts.filter { podcast in
-                podcast.episodes.contains {
-                    EpisodeFilterPredicate.isInProgress($0, hasAction: { podcastManager.getLatestAction(for: $0) != nil })
+                    LibraryEpisodeList.matches($0, filter: filter,
+                                               isDownloaded: downloadManager.isDownloaded,
+                                               isHidden: isEpisodeGuidHidden,
+                                               isFavorite: isEpisodeGuidFavorite)
                 }
             }
         }
-        
-        return podcasts
+
+        // Ordering is applied last, and never writes: `LibrarySort` reads
+        // `sortOrder` for Custom and leaves it untouched for every other mode,
+        // so a trip through A–Z cannot destroy a hand-built order. Drag-reorder
+        // is disabled outside Custom for the same reason (see the Sort By
+        // picker), which keeps `reorderSubscriptions`'s index arithmetic
+        // operating on the one ordering that matches `sortOrder`.
+        return LibrarySort.sorted(podcasts, by: settingsManager.librarySortOrder)
     }
 
     /// Groups is podcast-only, so it forces the podcast lens regardless of the stored preference.
@@ -121,10 +167,24 @@ struct LibraryView: View {
     private var isEpisodeSearchActive: Bool {
         searchText.count >= LibrarySearchService.minimumQueryLength
     }
-    
+
     var body: some View {
+        let opensGenrePreview = $manageGroupsOpensGenrePreview
+        let manageGroups = $showManageGroups
+        // Read here, not only in the sheet's closure: a value read only there is captured stale when it is set in the same
+        // action that presents the sheet, and Manage Groups would open without the genre preview.
+        let sheetOpensGenrePreview = manageGroupsOpensGenrePreview
         NavigationStack(path: $libraryPath) {
             VStack(spacing: 0) {
+                // An import's progress, then its summary.
+                if let podcastImporter {
+                    ImportProgressBanner(
+                        importer: podcastImporter,
+                        onSearch: { navigationState.searchForPodcast(named: $0) },
+                        addWithPassword: { url, username, password in
+                            try await podcastManager.addSubscription(url: url, username: username, password: password)
+                        })
+                }
                 // Filter bar
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -134,7 +194,7 @@ struct LibraryView: View {
                             else {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.2)) {
-                                        filterMode = filter
+                                        settingsManager.libraryFilter = filter
                                     }
                                 } label: {
                                     HStack(spacing: 4) {
@@ -155,6 +215,9 @@ struct LibraryView: View {
                                     .foregroundColor(filterMode == filter ? .accentColor : .primary)
                                     .clipShape(Capsule())
                                 }
+                                // The chip marks the active filter with weight and colour
+                                // only, which VoiceOver cannot see; say the state instead.
+                                .accessibilityAddTraits(filterMode == filter ? .isSelected : [])
                             }
                         }
                         
@@ -178,17 +241,30 @@ struct LibraryView: View {
                                         ? Color.orange.opacity(0.15)
                                         : Color.gray.opacity(0.1)
                                 )
-                                .foregroundColor(searchDescriptions ? .orange : .primary)
+                                .foregroundColor(searchDescriptions ? ContrastPreference.chipText(.orange, contrast: contrast) : .primary)
                                 .clipShape(Capsule())
                             }
-                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                            .motionTransition(.opacity.combined(with: .scale(scale: 0.8)))
                             .accessibilityLabel("Search Details")
+                            #if os(macOS)
+                            .accessibilityHint(searchDescriptions ? "Searching episode descriptions. Turns this off." : "Also searches episode descriptions.")
+                            #else
                             .accessibilityHint(searchDescriptions ? "Searching episode descriptions. Tap to disable." : "Tap to also search episode descriptions.")
+                            #endif
                         }
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                 }
+
+                // Tips 6 (new-episode notifications) and 8 (groups), one at a time: rows under the filter bar, above the list.
+                // Above the filter bar, a drawn tip hid the large title. Tip 8 is a row, not a popover on View Options: that
+                // popover never presented. Empty while neither is showing.
+                LibraryTipRows {
+                    opensGenrePreview.wrappedValue = true
+                    manageGroups.wrappedValue = true
+                }
+                .padding(.horizontal)
                 
                 // Connectivity banner
                 OfflineBanner {
@@ -213,7 +289,11 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
-            .searchable(text: $searchText, prompt: "Search podcasts & episodes")
+            .searchable(text: $searchText, isPresented: $isSearchPresented, prompt: "Search podcasts & episodes")
+            .onChange(of: navigationState.librarySearchRequested, initial: true) { _, requested in
+                guard requested else { return }
+                if navigationState.consumeLibrarySearchRequest() { isSearchPresented = true }
+            }
             .task(id: "\(searchText)-\(searchDescriptions)") {
                 // Debounced episode search
                 guard searchText.count >= LibrarySearchService.minimumQueryLength else {
@@ -239,7 +319,7 @@ struct LibraryView: View {
             .toolbar {
                 if isSelectingForGroup {
                     ToolbarItem(placement: .automatic) {
-                        Button("Done") {
+                        AdaptiveToolbarButton("Done", systemImage: "checkmark", semantic: .action) {
                             isSelectingForGroup = false
                             selectedPodcasts.removeAll()
                         }
@@ -249,17 +329,57 @@ struct LibraryView: View {
                         Button {
                             navigationState.switchToAddPodcasts()
                         } label: {
-                            Image(systemName: "plus")
+                            Label("Add Podcast", systemImage: "plus")
                         }
+                        .accessibilityLabel(String(localized: "Add Podcast",
+                                                   comment: "VoiceOver name for the Library toolbar button that opens podcast search and feed-URL entry."))
+                        .macTooltip(String(localized: "Add Podcast"))
                     }
+                    .prioritizeToolbarAction()
 
                     ToolbarItem(placement: .automatic) {
                         NavigationLink(value: "notes") {
-                            Image(systemName: "note.text")
+                            Label("Notes", systemImage: "note.text")
                         }
                         .accessibilityLabel("Notes")
+                        .macTooltip("Notes")
                     }
-                    
+                    .prioritizeToolbarAction(false)
+
+                    // Downloads ships hidden in the tab-bar editor — the phone's
+                    // five slots are spoken for — so without an entry point here
+                    // the screen is reachable only by editing the tab bar or
+                    // digging through Settings → Storage. `switchToDownloads()`
+                    // presents it modally when its tab is hidden, which is the
+                    // case for anyone who has not turned it on.
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            navigationState.switchToDownloads()
+                        } label: {
+                            Label(LocalizedStringResource("library.downloads.button", defaultValue: "Downloads"),
+                                  systemImage: "arrow.down.circle")
+                        }
+                        .accessibilityLabel(String(localized: "library.downloads.button",
+                                                   defaultValue: "Downloads",
+                                                   comment: "VoiceOver name for the Library toolbar button that opens the Downloads screen, listing every episode saved on this device."))
+                        .macTooltip(String(localized: "library.downloads.button", defaultValue: "Downloads"))
+                    }
+                    .prioritizeToolbarAction(false)
+
+                    // Playlists, like Downloads, ships hidden in the phone's tab bar (sixth in the seed order). Without this a
+                    // listener who adds to a playlist cannot find it again; `switchToLists()` presents it modally while its tab
+                    // is hidden.
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            navigationState.switchToLists()
+                        } label: {
+                            Label("Playlists", systemImage: "music.note.list")
+                        }
+                        .accessibilityLabel("Playlists")
+                        .macTooltip("Playlists")
+                    }
+                    .prioritizeToolbarAction(false)
+
                     ToolbarItem(placement: .automatic) {
                         Menu {
                             // Lens toggle — hidden while Groups (podcast-only) is active.
@@ -280,12 +400,31 @@ struct LibraryView: View {
                                 }
                                 .pickerStyle(.inline)
                             } else {
-                                // Podcast-lens: management actions.
+                                // Podcast-lens: sort, then management actions.
+                                Picker("Sort By", selection: Bindable(settingsManager).librarySortOrder) {
+                                    ForEach(LibrarySortOrder.allCases, id: \.self) { order in
+                                        Text(order.displayName).tag(order)
+                                    }
+                                }
+                                .pickerStyle(.inline)
+
+#if os(iOS)
+                                Divider()
+
                                 Button {
                                     isEditing.toggle()
                                 } label: {
                                     Label(isEditing ? "Done Reordering" : "Reorder", systemImage: "arrow.up.arrow.down")
                                 }
+                                // Dragging writes `sortOrder`, which only the
+                                // Custom sort reads — so reordering while sorted
+                                // A–Z would accept the drag and visibly change
+                                // nothing. Disabled rather than hidden, so the
+                                // affordance stays where the user expects it and
+                                // the Sort By picker directly above explains why
+                                // it is unavailable.
+                                .disabled(settingsManager.librarySortOrder != .custom)
+#endif
 
                                 Divider()
 
@@ -306,10 +445,31 @@ struct LibraryView: View {
                                     Label("Move to Group", systemImage: "folder")
                                 }
                             }
+
+#if os(iOS)
+                            if let transcriptTools {
+                                Divider()
+
+                                Button {
+                                    transcriptTools.openTranscriptSearch()
+                                } label: {
+                                    Label(String(localized: "Transcript Search", defaultValue: "Transcript Search"),
+                                          systemImage: "text.magnifyingglass")
+                                }
+                                // The same hint the reader's Tools menu gives this action (TranscriptListSheet).
+                                .accessibilityHint(TranscriptDeviceCopy.searchQueryHint(.current))
+                            }
+#endif
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Label(LocalizedStringResource("a11y.library.options", defaultValue: "View Options"),
+                                  systemImage: "ellipsis.circle")
                         }
+                        .accessibilityLabel(String(localized: "a11y.library.options",
+                                                   defaultValue: "View Options",
+                                                   comment: "VoiceOver name for the Library toolbar menu holding the Podcasts/Episodes view toggle, the sort order, and the management actions."))
+                        .macTooltip(String(localized: "a11y.library.options", defaultValue: "View Options"))
                     }
+                    .prioritizeToolbarAction()
                 }
             }
             .navigationDestination(for: Podcast.self) { podcast in
@@ -326,24 +486,44 @@ struct LibraryView: View {
                 // empty states when the library is empty. (effectiveLens is forced to .podcasts
                 // under Groups, so Groups behavior is unchanged.)
                 if podcastManager.subscriptions.isEmpty && effectiveLens == .podcasts {
-                    ContentUnavailableView(
-                        "No Podcasts",
-                        systemImage: "waveform",
-                        description: Text("Tap + to search and add podcasts.")
-                    )
+                    ContentUnavailableView {
+                        if dynamicTypeSize.isAccessibilitySize {
+                            Label("No Podcasts", systemImage: "waveform").labelStyle(.titleOnly)
+                        } else {
+                            Label("No Podcasts", systemImage: "waveform")
+                        }
+                    } description: {
+                        emptyLibraryHint
+                    } actions: {
+                        // Hidden when this window has no importer (a macOS sheet inherits no environment): the sheet would be empty.
+                        if podcastImporter != nil {
+                            Button {
+                                showImport = true
+                            } label: {
+                                Label(ImportStrings.importFromAnotherApp, systemImage: "square.and.arrow.down")
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityHint(ImportStrings.opensImportScreen)
+                        }
+                    }
                 }
             }
-            .sheet(isPresented: $showManageGroups) {
-                ManageGroupsView()
+            .importSourceSheet(isPresented: $showImport)
+            // Tip 8 (groups): eligible with enough followed shows and no group; any group retires it.
+            .task(id: GroupsTipKey(followed: podcastManager.subscriptions.count, groups: groups.count)) {
+                let verdict = GroupsTipEligibility.verdict(followedShows: podcastManager.subscriptions.count, groupCount: groups.count)
+                TipsCenter.shared.setEligible(.groups, verdict == .eligible)
+                if verdict == .retire { TipsCenter.shared.featureUsed(.groups) }
+            }
+            .sheet(isPresented: $showManageGroups, onDismiss: { manageGroupsOpensGenrePreview = false }) {
+                ManageGroupsView(opensGenrePreview: sheetOpensGenrePreview)
                     .environment(settingsManager)
                     .environment(podcastManager)
-                    .onDisappear { groupsVersion += 1 }
             }
-            .sheet(isPresented: $showMoveToGroup) {
-                if let podcast = moveToGroupPodcast {
-                    MoveToGroupSheet(podcast: podcast, groups: groups)
-                        .environment(podcastManager)
-                }
+            .sheet(item: $moveToGroupPodcast) { podcast in
+                MoveToGroupSheet(podcast: podcast, groups: groups)
+                    .environment(podcastManager)
             }
             .sheet(isPresented: $showBulkMoveSheet) {
                 BulkMoveToGroupSheet(
@@ -375,9 +555,11 @@ struct LibraryView: View {
                             .foregroundColor(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
+                    // A custom label: without `.plain` macOS draws its button bezel around it.
+                    .buttonStyle(.plain)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .motionTransition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: isSelectingForGroup)
@@ -392,19 +574,67 @@ struct LibraryView: View {
                     .environment(downloadManager)
                     .environment(settingsManager)
                     .environment(navigationState)
+                    .environment(\.transcriptPresentation, transcriptPresentation)
+                    .environment(\.transcriptTools, transcriptTools)
+                    .environment(\.ultraStore, ultraStore)
+                    .environment(\.ultraRun, ultraRun)
+                    .environment(\.savedListLibrary, savedListLibrary)
                     .modelContext(modelContext)
             }
+            .confirmationDialog("Keep Downloads?",
+                                isPresented: Binding(get: { pendingUnsubscribe != nil },
+                                                     set: { if !$0 { pendingUnsubscribe = nil } }),
+                                titleVisibility: .visible,
+                                presenting: pendingUnsubscribe) { pending in
+                Button("Keep Downloads") { unsubscribe(pending, downloads: .keep) }
+                Button("Delete Downloads", role: .destructive) { unsubscribe(pending, downloads: .delete) }
+                Button("Cancel", role: .cancel) { }
+            } message: { pending in
+                Text("Keep the episodes you downloaded from \(pending.title), or delete them?")
+            }
+#if os(macOS)
+            .confirmationDialog(
+                "Unsubscribe from \(unsubscribeName)?",
+                isPresented: $showUnsubscribeDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Unsubscribe", role: .destructive) {
+                    if let podcast = podcastToUnsubscribe {
+                        Task { if await podcastManager.removeSubscription(podcast) { ultraStore?.scheduler.kick() } }
+                    }
+                    podcastToUnsubscribe = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    podcastToUnsubscribe = nil
+                }
+            }
+#endif
             .onAppear {
                 handlePendingPodcastNavigation()
+                applyPendingLibraryFilter()
             }
             .onChange(of: navigationState.podcastToNavigate) { _, podcast in
                 if podcast != nil {
                     handlePendingPodcastNavigation()
                 }
             }
+            .onChange(of: navigationState.libraryFilterToApply) { _, requested in
+                if requested != nil {
+                    applyPendingLibraryFilter()
+                }
+            }
         }
     }
-    
+
+    /// The empty-library hint: the iOS text says Tap, the Mac's says Click.
+    private var emptyLibraryHint: Text {
+        #if os(macOS)
+        return Text("Click + to search and add podcasts.")
+        #else
+        return Text("Tap + to search and add podcasts.")
+        #endif
+    }
+
     /// Consume `navigationState.podcastToNavigate` and push it onto the library nav stack.
     private func handlePendingPodcastNavigation() {
         guard let podcast = navigationState.podcastToNavigate else { return }
@@ -413,45 +643,60 @@ struct LibraryView: View {
             libraryPath.append(podcast)
         }
     }
-    
+
+    /// Consume `navigationState.libraryFilterToApply` and switch to that lens.
+    ///
+    /// Also called from `.onAppear`, not just `.onChange`: `openLibrary(filter:)`
+    /// sets `libraryFilterToApply` and `selectedTab` in the same call, and
+    /// `TabView` mounts this view's `.onChange` modifier only once it becomes
+    /// the selected tab — by then the value has already transitioned from `nil`
+    /// to the requested filter, so `.onChange` alone never observes the change
+    /// and this had no effect until `.onAppear` also drained it. Same shape as
+    /// `handlePendingPodcastNavigation`.
+    private func applyPendingLibraryFilter() {
+        guard let requested = navigationState.libraryFilterToApply else { return }
+        settingsManager.libraryFilter = requested
+        navigationState.libraryFilterToApply = nil
+    }
+
     // MARK: - Flat List (All / Downloaded / Unplayed / In Progress)
     
     private var flatListView: some View {
         List {
 
 
-            // Podcast matches
-            if isEpisodeSearchActive && !filteredSubscriptions.isEmpty {
+            // Podcast matches. Filtered and sorted once per render, not once per use: the sort reads every
+            // podcast's episode list.
+            let ordered = filteredSubscriptions
+            if isEpisodeSearchActive && !ordered.isEmpty {
                 Section {
-                    ForEach(filteredSubscriptions) { podcast in
-                        NavigationLink(value: podcast) {
-                            PodcastRow(podcast: podcast, unplayedCount: unplayedCount(podcast))
-                        }
-                        .contextMenu { podcastContextMenu(podcast) }
+                    ForEach(ordered) { podcast in
+                        podcastRow(podcast)
                     }
                 } header: {
                     Text("Podcasts")
                 }
             } else if !isEpisodeSearchActive {
-                ForEach(filteredSubscriptions) { podcast in
+                ForEach(ordered, id: \.url) { podcast in
                     if isSelectingForGroup {
                         selectableRow(podcast)
                     } else {
-                        NavigationLink(value: podcast) {
-                            PodcastRow(podcast: podcast, unplayedCount: unplayedCount(podcast))
-                        }
-                        .contextMenu { podcastContextMenu(podcast) }
+                        podcastRow(podcast, movableWithin: ordered)
                     }
                 }
                 .onDelete { indexSet in
                     for idx in indexSet {
-                        let podcast = filteredSubscriptions[idx]
-                        Task { await podcastManager.removeSubscription(podcast) }
+                        let podcast = ordered[idx]
+                        if podcastManager.hasDownloads(of: podcast) {
+                            pendingUnsubscribe = PendingUnsubscribe(podcast)
+                        } else {
+                            Task { if await podcastManager.removeSubscription(podcast) { ultraStore?.scheduler.kick() } }
+                        }
                     }
                 }
-                .onMove { from, to in
-                    podcastManager.reorderSubscriptions(from: from, to: to, filteredList: filteredSubscriptions)
-                }
+                .adaptiveReorderable(legacyMove: { from, to in
+                    podcastManager.reorderSubscriptions(from: from, to: to, filteredList: ordered)
+                })
             }
             
             // Episode matches
@@ -467,6 +712,7 @@ struct LibraryView: View {
                             EpisodeSearchRow(result: result)
                         }
                         .buttonStyle(.plain)
+                        .adaptiveEpisodeDragSource { .episode(result.episode) }
                     }
                     if !showAllEpisodeResults && episodeSearchResults.count > 10 {
                         Button {
@@ -489,6 +735,28 @@ struct LibraryView: View {
             }
         }
         .listStyle(.plain)
+        .adaptiveReorderContainer(
+            for: Podcast.self, itemID: \.url,
+            isEnabled: settingsManager.librarySortOrder == .custom
+                && !isEpisodeSearchActive && !isSelectingForGroup && filterMode != .groups
+        ) { sourceIDs, destinationID in
+            let logger = Logger(subsystem: "com.yourpods", category: "library")
+            guard settingsManager.librarySortOrder == .custom,
+                  !isEpisodeSearchActive, !isSelectingForGroup, filterMode != .groups else {
+                logger.debug("⟦reorder⟧ library rejected reason=unavailable")
+                return
+            }
+            let ordered = filteredSubscriptions
+            guard let move = IdentityReorder.arguments(
+                moving: sourceIDs, before: destinationID, in: ordered.map(\.url)
+            ) else {
+                logger.debug("⟦reorder⟧ library rejected reason=stale-or-invalid-or-no-op")
+                return
+            }
+            podcastManager.reorderSubscriptions(from: move.from, to: move.to, filteredList: ordered)
+            logger.debug("⟦reorder⟧ library accepted")
+        }
+        .miniPlayerScrollInset()
         #if os(iOS)
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
         #endif
@@ -517,8 +785,11 @@ struct LibraryView: View {
             }
             
             // Grouped sections
+            let visible = filteredSubscriptions
+            // A show under a folder this profile does not hold is listed under Ungrouped, not dropped.
+            let grouping = PodcastGroup.grouping(of: visible, groups: groups)
             ForEach(groups) { group in
-                let groupPodcasts = filteredSubscriptions.filter { $0.groupId == group.id }
+                let groupPodcasts = grouping.byGroup[group.id] ?? []
                 if !groupPodcasts.isEmpty || !searchText.isEmpty {
                     Section {
                         if !collapsedGroups.contains(group.id) {
@@ -526,10 +797,7 @@ struct LibraryView: View {
                                 if isSelectingForGroup {
                                     selectableRow(podcast)
                                 } else {
-                                    NavigationLink(value: podcast) {
-                                        PodcastRow(podcast: podcast, unplayedCount: unplayedCount(podcast))
-                                    }
-                                    .contextMenu { podcastContextMenu(podcast) }
+                                    podcastRow(podcast)
                                 }
                             }
                         }
@@ -540,7 +808,7 @@ struct LibraryView: View {
             }
             
             // Ungrouped section
-            let ungrouped = filteredSubscriptions.filter { $0.groupId == nil }
+            let ungrouped = grouping.ungrouped
             if !ungrouped.isEmpty {
                 Section {
                     if !collapsedGroups.contains("_ungrouped") {
@@ -548,10 +816,7 @@ struct LibraryView: View {
                             if isSelectingForGroup {
                                 selectableRow(podcast)
                             } else {
-                                NavigationLink(value: podcast) {
-                                    PodcastRow(podcast: podcast, unplayedCount: unplayedCount(podcast))
-                                }
-                                .contextMenu { podcastContextMenu(podcast) }
+                                podcastRow(podcast)
                             }
                         }
                     }
@@ -564,6 +829,7 @@ struct LibraryView: View {
             }
         }
         .listStyle(.plain)
+        .miniPlayerScrollInset()
         .refreshable {
             let strategy = settingsManager.syncConflictStrategy
             let conflicts = await podcastManager.refreshAndSync(
@@ -614,6 +880,8 @@ struct LibraryView: View {
             }
         }
         .textCase(nil)
+        .accessibilityValue(collapsedGroups.contains(group.id) ? "Collapsed" : "Expanded")
+        .accessibilityAddTraits(.isHeader)
         .contextMenu {
             if !isUngrouped {
                 let idx = groups.firstIndex(where: { $0.id == group.id })
@@ -652,7 +920,7 @@ struct LibraryView: View {
             mutableGroups[i].sortOrder = i
         }
         PodcastGroup.saveGroups(mutableGroups, forProfileId: profileId)
-        groupsVersion += 1
+        podcastManager.groupLibraryDidChange()
     }
     
     // MARK: - Selectable Row (Multi-select mode)
@@ -674,12 +942,72 @@ struct LibraryView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedPodcasts.contains(podcast.url) ? .isSelected : [])
     }
-    
+
+    /// Answers the Keep Downloads? question. The show is looked up live: a sync can have removed it while the
+    /// question was open, and then there is nothing left to unsubscribe from.
+    private func unsubscribe(_ pending: PendingUnsubscribe, downloads: UnsubscribeDownloads) {
+        guard let podcast = podcastManager.subscriptions.first(where: { $0.url == pending.url }) else { return }
+        Task { if await podcastManager.removeSubscription(podcast, downloads: downloads) { ultraStore?.scheduler.kick() } }
+    }
+
     // MARK: - Context Menu
-    
+
+#if os(macOS)
+    /// The title in the confirmation dialog; a plain identifier keeps the interpolation a simple
+    /// `%@` for the catalog.
+    private var unsubscribeName: String { podcastToUnsubscribe?.title ?? "" }
+
+    private func askToUnsubscribe(_ podcast: Podcast) {
+        if podcastManager.hasDownloads(of: podcast) {
+            pendingUnsubscribe = PendingUnsubscribe(podcast)
+        } else {
+            podcastToUnsubscribe = podcast
+            showUnsubscribeDialog = true
+        }
+    }
+
+    /// Moves a podcast one place in the Library's custom order. The index is found when the action
+    /// runs, against the live list.
+    private func movePodcast(_ podcast: Podcast, _ direction: RowMove.Direction) {
+        let ordered = filteredSubscriptions
+        guard let index = ordered.firstIndex(where: { $0.url == podcast.url }),
+              let step = RowMove.arguments(at: index, direction, count: ordered.count) else { return }
+        podcastManager.reorderSubscriptions(from: step.from, to: step.to, filteredList: ordered)
+    }
+#endif
+
+    /// The directions a row can move: only on the Mac, only in the flat list, only in Custom order.
+    private func availableMoves(for podcast: Podcast, within ordered: [Podcast]?) -> [RowMove.Direction] {
+#if os(macOS)
+        guard let ordered, settingsManager.librarySortOrder == .custom,
+              let index = ordered.firstIndex(where: { $0.url == podcast.url }) else { return [] }
+        return RowMove.available(at: index, count: ordered.count)
+#else
+        return []
+#endif
+    }
+
+    /// One subscription: opens the podcast, with its context menu. On the Mac it also takes the
+    /// keyboard and VoiceOver actions: Delete asks to unsubscribe, ⌥↑ and ⌥↓ move it when the list
+    /// is in Custom order.
     @ViewBuilder
-    private func podcastContextMenu(_ podcast: Podcast) -> some View {
+    private func podcastRow(_ podcast: Podcast, movableWithin ordered: [Podcast]? = nil) -> some View {
+        let moves = availableMoves(for: podcast, within: ordered)
+        NavigationLink(value: podcast) {
+            PodcastRow(podcast: podcast, unplayedCount: unplayedCount(podcast))
+        }
+        .contextMenu { podcastContextMenu(podcast, moves: moves) }
+#if os(macOS)
+        .modifier(PodcastRowKeyboard(moves: moves,
+                                     onUnsubscribe: { askToUnsubscribe(podcast) },
+                                     onMove: { movePodcast(podcast, $0) }))
+#endif
+    }
+
+    @ViewBuilder
+    private func podcastContextMenu(_ podcast: Podcast, moves: [RowMove.Direction] = []) -> some View {
         // Group actions
         if groups.isEmpty {
             Button {
@@ -690,7 +1018,6 @@ struct LibraryView: View {
         } else {
             Button {
                 moveToGroupPodcast = podcast
-                showMoveToGroup = true
             } label: {
                 Label("Move to Group…", systemImage: "folder")
             }
@@ -701,35 +1028,68 @@ struct LibraryView: View {
                 Label("New Group…", systemImage: "folder.badge.plus")
             }
             
-            if podcast.groupId != nil {
+            // A show under a folder this profile does not hold (removed elsewhere, or another profile's) is listed as ungrouped,
+            // so it is not offered a removal.
+            if PodcastGroup.effectiveGroupId(podcast.groupId, knownGroupIds: Set(groups.map(\.id))) != nil {
                 Button {
-                    podcast.groupId = nil
-                    try? podcastManager.saveContext()
+                    podcastManager.setGroupFromUser(nil, for: [podcast])
                 } label: {
                     Label("Remove from Group", systemImage: "folder.badge.minus")
                 }
             }
         }
         
+#if os(iOS)
         Divider()
-        
+
         // Reorder
         Button {
             isEditing.toggle()
         } label: {
             Label(isEditing ? "Done Reordering" : "Reorder Library", systemImage: "arrow.up.arrow.down")
         }
+#else
+        if !moves.isEmpty {
+            Divider()
+            if moves.contains(.up) {
+                Button { movePodcast(podcast, .up) } label: { Label("Move Up", systemImage: "arrow.up") }
+            }
+            if moves.contains(.down) {
+                Button { movePodcast(podcast, .down) } label: { Label("Move Down", systemImage: "arrow.down") }
+            }
+        }
+        Divider()
+        Button(role: .destructive) { askToUnsubscribe(podcast) } label: {
+            Label("Unsubscribe", systemImage: "minus.circle")
+        }
+#endif
     }
     
-    /// Count unplayed episodes since markedPlayedBefore.
+    /// Count unplayed episodes since markedPlayedBefore, ignoring shelved ones.
     private func unplayedCount(_ podcast: Podcast) -> Int {
-        podcast.episodes.filter(EpisodeFilterPredicate.isUnplayed).count
+        podcast.episodes.filter { EpisodeFilterPredicate.isUnplayed($0, isHidden: isEpisodeHidden) }.count
+    }
+
+    /// Hidden-ness lives in `EpisodeActionSyncService`, not on the model.
+    private func isEpisodeHidden(_ ep: Episode) -> Bool {
+        isEpisodeGuidHidden(ep.guid)
+    }
+
+    /// GUID-keyed twin of `isEpisodeHidden`, for the shared filter rule.
+    private func isEpisodeGuidFavorite(_ guid: String) -> Bool {
+        podcastManager.episodeActionSync.isFavorite(guid: guid)
+    }
+
+    /// GUID-keyed twin of `isEpisodeHidden`, for the shared filter rule.
+    private func isEpisodeGuidHidden(_ guid: String) -> Bool {
+        podcastManager.episodeActionSync.isHidden(guid: guid)
     }
 }
 
 // MARK: - Subviews
 
 struct PodcastRow: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let podcast: Podcast
     let unplayedCount: Int
     
@@ -743,6 +1103,7 @@ struct PodcastRow: View {
                         .overlay {
                             Image(systemName: "waveform")
                                 .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                 }
                 .frame(width: 56, height: 56)
@@ -750,6 +1111,7 @@ struct PodcastRow: View {
                 
                 if podcast.requiresAuth {
                     Image(systemName: "lock.fill")
+                        .accessibilityHidden(true)
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(.white)
                         .padding(3)
@@ -768,16 +1130,18 @@ struct PodcastRow: View {
                         Text(String(localized: "badge.explicit.short",
                                     defaultValue: "E",
                                     comment: "One- or two-character badge marking explicit content, shown in a small red pill beside a title. Keep it as short as possible — the pill does not grow. English uses 'E'; use whatever short form your language's store convention uses."))
+                            .accessibilityHidden(true)
                             .font(.system(size: 8, weight: .black))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(Color.red.opacity(0.12))
-                            .foregroundStyle(.red)
+                            .foregroundStyle(ContrastPreference.chipText(.red, contrast: contrast))
                             .clipShape(RoundedRectangle(cornerRadius: 2))
                     }
                     
                     if podcast.isComplete {
                         Image(systemName: "checkmark.seal.fill")
+                            .accessibilityHidden(true)
                             .font(.caption2)
                             .foregroundStyle(.green)
                     }
@@ -786,6 +1150,7 @@ struct PodcastRow: View {
                         Circle()
                             .fill(Color.accentColor)
                             .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
                     }
                 }
                 
@@ -802,6 +1167,7 @@ struct PodcastRow: View {
                             .foregroundStyle(Color.accentColor)
                         Text(verbatim: "•")
                             .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
                     Text("\(podcast.episodes.filter { !$0.isStale }.count) total")
                         .foregroundStyle(.tertiary)
@@ -810,8 +1176,56 @@ struct PodcastRow: View {
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
+
+/// A show about to be unsubscribed whose downloads need a decision. The question stays open while a sync can run,
+/// and a sync that removes the show deletes its model, which a dialog holding the `Podcast` would then read when it
+/// draws. So the title and URL are read when the question is asked.
+private struct PendingUnsubscribe {
+    let url: String
+    let title: String
+
+    init(_ podcast: Podcast) {
+        url = podcast.url
+        title = podcast.title
+    }
+}
+
+#if os(macOS)
+/// The Mac keyboard and VoiceOver path for a Library podcast row. Delete asks to unsubscribe (the
+/// dialog confirms), ⌥↑ and ⌥↓ move the row when the list is in Custom order, and the same are named
+/// VoiceOver actions, the moves offered only when they can happen.
+private struct PodcastRowKeyboard: ViewModifier {
+    let moves: [RowMove.Direction]
+    let onUnsubscribe: () -> Void
+    let onMove: (RowMove.Direction) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onDeleteCommand(perform: onUnsubscribe)
+            // Arrow keys also carry .numericPad and .function, so never compare modifiers with ==. Mask to the four user modifiers.
+            .onKeyPress(.upArrow, phases: [.down, .repeat]) { press in
+                guard press.modifiers.intersection([.command, .control, .option, .shift]) == .option,
+                      moves.contains(.up) else { return .ignored }
+                onMove(.up)
+                return .handled
+            }
+            .onKeyPress(.downArrow, phases: [.down, .repeat]) { press in
+                guard press.modifiers.intersection([.command, .control, .option, .shift]) == .option,
+                      moves.contains(.down) else { return .ignored }
+                onMove(.down)
+                return .handled
+            }
+            .accessibilityActions {
+                Button("Unsubscribe", action: onUnsubscribe)
+                if moves.contains(.up) { Button("Move Up") { onMove(.up) } }
+                if moves.contains(.down) { Button("Move Down") { onMove(.down) } }
+            }
+    }
+}
+#endif
 
 // MARK: - Move to Group Sheet
 
@@ -826,14 +1240,13 @@ private struct MoveToGroupSheet: View {
             List {
                 // Ungrouped option
                 Button {
-                    podcast.groupId = nil
-                    try? podcastManager.saveContext()
+                    podcastManager.setGroupFromUser(nil, for: [podcast])
                     dismiss()
                 } label: {
                     HStack {
                         Label("Ungrouped", systemImage: "tray")
                         Spacer()
-                        if podcast.groupId == nil {
+                        if PodcastGroup.effectiveGroupId(podcast.groupId, knownGroupIds: Set(groups.map(\.id))) == nil {
                             Image(systemName: "checkmark")
                                 .foregroundStyle(Color.accentColor)
                         }
@@ -842,8 +1255,7 @@ private struct MoveToGroupSheet: View {
                 
                 ForEach(groups) { group in
                     Button {
-                        podcast.groupId = group.id
-                        try? podcastManager.saveContext()
+                        podcastManager.setGroupFromUser(group.id, for: [podcast])
                         dismiss()
                     } label: {
                         HStack {
@@ -861,7 +1273,7 @@ private struct MoveToGroupSheet: View {
             .inlineNavigationBarTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    AdaptiveToolbarButton("Cancel", systemImage: "xmark", semantic: .cancel) { dismiss() }
                 }
             }
         }
@@ -903,7 +1315,7 @@ private struct BulkMoveToGroupSheet: View {
             .inlineNavigationBarTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    AdaptiveToolbarButton("Cancel", systemImage: "xmark", semantic: .cancel) { dismiss() }
                 }
             }
         }
@@ -911,10 +1323,7 @@ private struct BulkMoveToGroupSheet: View {
     }
     
     private func movePodcasts(to group: PodcastGroup) {
-        for podcast in podcasts {
-            podcast.groupId = group.id
-        }
-        try? podcastManager.saveContext()
+        podcastManager.setGroupFromUser(group.id, for: podcasts)
         dismiss()
         onComplete()
     }

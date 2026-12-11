@@ -27,7 +27,7 @@ enum NowPlayingCardHelper {
         // Duration / progress portion
         if let durationSeconds, durationSeconds > 0 {
             if position > 0 && totalDuration > 0 {
-                let percent = Int((position / totalDuration) * 100)
+                let percent = Int(PlayerManager.playbackProgress(position: position, duration: totalDuration) * 100)
                 parts.append(DurationFormatting.percentListened(percent))
             } else {
                 parts.append(PlayerManager.formatTimestamp(TimeInterval(durationSeconds)))

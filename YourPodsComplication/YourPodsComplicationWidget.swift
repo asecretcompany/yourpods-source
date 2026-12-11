@@ -3,7 +3,6 @@ import SwiftUI
 
 // MARK: - Timeline Entry
 
-@available(iOSApplicationExtension 14.0, watchOS 9.0, *)
 struct ComplicationEntry: TimelineEntry {
     let date: Date
     let data: ComplicationData
@@ -11,7 +10,6 @@ struct ComplicationEntry: TimelineEntry {
 
 // MARK: - Timeline Provider
 
-@available(iOSApplicationExtension 14.0, watchOS 9.0, *)
 struct ComplicationTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> ComplicationEntry {
         ComplicationEntry(date: Date(), data: .empty)
@@ -37,7 +35,6 @@ struct ComplicationTimelineProvider: TimelineProvider {
 /// Helper: shows the complication icon.
 /// Uses the app icon image from the asset catalog ("ComplicationIcon") and
 /// falls back to an SF Symbol if the image fails to load.
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 struct YourPodsIconView: View {
     var size: CGFloat? = nil
     
@@ -51,7 +48,6 @@ struct YourPodsIconView: View {
 }
 
 /// Circular complication: YourPods icon with a play/pause badge.
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 struct CircularComplicationView: View {
     let data: ComplicationData
     
@@ -80,7 +76,6 @@ struct CircularComplicationView: View {
 /// Corner complication: curved episode title with a small icon.
 /// Note: accessoryCorner is only available on watchOS.
 #if os(watchOS)
-@available(watchOS 9.0, *)
 struct CornerComplicationView: View {
     let data: ComplicationData
     
@@ -101,7 +96,6 @@ struct CornerComplicationView: View {
 #endif
 
 /// Inline complication: single line of text.
-@available(iOSApplicationExtension 14.0, watchOS 9.0, *)
 struct InlineComplicationView: View {
     let data: ComplicationData
     
@@ -117,7 +111,6 @@ struct InlineComplicationView: View {
 }
 
 /// Rectangular complication: episode title, podcast name, and play state.
-@available(iOSApplicationExtension 14.0, watchOS 9.0, *)
 struct RectangularComplicationView: View {
     let data: ComplicationData
     
@@ -184,7 +177,6 @@ struct RectangularComplicationView: View {
 
 // MARK: - Widget Definition
 
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 struct YourPodsComplicationWidget: Widget {
     let kind: String = "YourPodsComplication"
     
@@ -214,7 +206,6 @@ struct YourPodsComplicationWidget: Widget {
 
 /// Reads `widgetFamily` from the environment and dispatches to the
 /// correct complication view.
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 struct ComplicationContentView: View {
     @Environment(\.widgetFamily) var family
     let data: ComplicationData
@@ -236,7 +227,6 @@ struct ComplicationContentView: View {
 // MARK: - Previews
 
 #if DEBUG
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 #Preview("Circular — Playing", as: .accessoryCircular) {
     YourPodsComplicationWidget()
 } timeline: {
@@ -251,7 +241,6 @@ struct ComplicationContentView: View {
     ))
 }
 
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 #Preview("Rectangular — Up Next", as: .accessoryRectangular) {
     YourPodsComplicationWidget()
 } timeline: {
@@ -266,7 +255,6 @@ struct ComplicationContentView: View {
     ))
 }
 
-@available(iOSApplicationExtension 16.0, watchOS 9.0, *)
 #Preview("Inline — Idle", as: .accessoryInline) {
     YourPodsComplicationWidget()
 } timeline: {

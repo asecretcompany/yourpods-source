@@ -1,0 +1,8 @@
+{
+  "fixture": "p3-query-strip.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/p3-query-strip.json at 130c6bbdda5f50af60bbca9158c536eddbdfc748, vendored with its descriptive text shortened for this repository (sha256 5b90634f551593aa627263df8a581ced607bfd2519d61f5bf6913ec337fe2676, 6406 bytes)",
+  "server_main_commit_checked": "130c6bbdda5f50af60bbca9158c536eddbdfc748",
+  "server_commit_that_last_changed_the_fixture": "130c6bbdda5f50af60bbca9158c536eddbdfc748",
+  "server_commit_that_added_the_fixture": "b3b299923fc4ef81c9ee846ffa8f748e541ade30",
+  "used_by": "TrackingURLStripperSharedFixtureTests: every case's input run through TrackingURLStripper.strip, the entry point playback and downloads use, and its url compared with the case's output"
+}

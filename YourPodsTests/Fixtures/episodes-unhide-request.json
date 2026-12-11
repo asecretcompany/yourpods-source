@@ -1,0 +1,16 @@
+{
+  "endpoint": "POST /api/yourpods/episodes/unhide",
+  "contract": "SYNC_CONTRACT.md §8 (camelCase, by reference)",
+  "note": "camelCase only, like /episodes/hide: the handler decodes with encoding/json and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test. The body is a single object or an array of {episodeUrl}: `canonical` is the array form, `canonicalSingle` the object form every shipped client sent before the array existed. Only episodeUrl is named; the show is not needed to clear the flag. The answer is {\"message\": \"unhidden\", \"count\": N}, and count is statements run, not rows changed, so it always equals the number of non-empty episodeUrl values sent.",
+  "canonical": [
+    {
+      "episodeUrl": "https://cdn.example.com/unhide-42.mp3"
+    },
+    {
+      "episodeUrl": "https://cdn.example.com/unhide-43.mp3"
+    }
+  ],
+  "canonicalSingle": {
+    "episodeUrl": "https://cdn.example.com/unhide-44.mp3"
+  }
+}

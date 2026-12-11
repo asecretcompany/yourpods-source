@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import os
 @testable import YourPods
 
 /// TDD tests for the Home Screen playback widget data pipeline.
@@ -22,6 +23,8 @@ final class PlaybackWidgetTests: XCTestCase {
     
     override func tearDown() {
         testDefaults.removePersistentDomain(forName: "PlaybackWidgetTests")
+        // The shared service remembers which artwork files it has confirmed; tests delete files behind its back.
+        LiveActivityService.shared.clearWidgetData()
         super.tearDown()
     }
     
@@ -138,7 +141,8 @@ final class PlaybackWidgetTests: XCTestCase {
         ImageCacheStore.shared.cache.setObject(image, forKey: url as NSString)
     }
 
-    func test_updateWidgetData_writesPerEpisodeArtworkPath_fromCache_REGRESSION() throws {
+    @MainActor
+    func test_updateWidgetData_writesPerEpisodeArtworkPath_fromCache_REGRESSION() async throws {
         guard widgetArtContainer() != nil else {
             throw XCTSkip("App Group container unavailable in this test host")
         }
@@ -163,8 +167,9 @@ final class PlaybackWidgetTests: XCTestCase {
             upNextItems: []
         )
 
-        // THEN: a per-episode artwork file is written synchronously (no network)
-        // and its path is stored — so the widget re-decodes a fresh, correct image.
+        // THEN: a per-episode artwork file is written (no network, and since xdiag-5 by a background task, so the
+        // test waits for it) and its path is stored — so the widget re-decodes a fresh, correct image.
+        await LiveActivityService.shared.waitForPendingResolutions()
         let stored = ComplicationDataStore.shared.read().artworkPath
         XCTAssertNotNil(stored, "Cached artwork should be resolved to a local path")
         XCTAssertTrue(stored?.hasSuffix("widget_art_ep-cache-1.jpg") == true,
@@ -176,7 +181,8 @@ final class PlaybackWidgetTests: XCTestCase {
         XCTAssertGreaterThan(size, 0, "Artwork file should be non-empty")
     }
 
-    func test_updateWidgetData_doesNotReuseStalePathOnEpisodeChange_EDGE() throws {
+    @MainActor
+    func test_updateWidgetData_doesNotReuseStalePathOnEpisodeChange_EDGE() async throws {
         guard widgetArtContainer() != nil else {
             throw XCTSkip("App Group container unavailable in this test host")
         }
@@ -190,6 +196,7 @@ final class PlaybackWidgetTests: XCTestCase {
             episodeTitle: "Ep1", podcastName: "Pod", artworkPath: nil, artworkUrl: url1,
             episodeId: "ep-stale-1", isPlaying: true, positionSeconds: 0, durationSeconds: 100,
             upNextItems: [])
+        await LiveActivityService.shared.waitForPendingResolutions()
         let firstPath = ComplicationDataStore.shared.read().artworkPath
         XCTAssertTrue(firstPath?.hasSuffix("widget_art_ep-stale-1.jpg") == true,
                       "Precondition: ep1 path should be set")
@@ -208,7 +215,8 @@ final class PlaybackWidgetTests: XCTestCase {
                           "Episode change must not keep reusing the previous episode's artwork path")
     }
 
-    func test_updateWidgetData_skipsArtworkReencode_whenEpisodeUnchanged() throws {
+    @MainActor
+    func test_updateWidgetData_skipsArtworkReencode_whenEpisodeUnchanged() async throws {
         guard widgetArtContainer() != nil else {
             throw XCTSkip("App Group container unavailable in this test host")
         }
@@ -224,12 +232,14 @@ final class PlaybackWidgetTests: XCTestCase {
                 upNextItems: [])
         }
         call()
+        await LiveActivityService.shared.waitForPendingResolutions()
         let path = try XCTUnwrap(ComplicationDataStore.shared.read().artworkPath)
         let firstModified = try XCTUnwrap(
             FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)
 
         // WHEN: the same episode is pushed again (e.g. the 5s progress tick)
         call()
+        await LiveActivityService.shared.waitForPendingResolutions()
 
         // THEN: the artwork file is NOT re-encoded/rewritten (mtime unchanged).
         let secondModified = try XCTUnwrap(
@@ -334,4 +344,293 @@ final class PlaybackWidgetTests: XCTestCase {
         XCTAssertFalse(store.write(makeData(timestamp: 2000)),
             "A push differing only by lastUpdated must report it did NOT write")
     }
+}
+
+// MARK: - Widget artwork resolves off the main actor (xdiag-5)
+
+/// `updateWidgetData` runs on the main actor, from `PlayerManager.pushWidgetUpdate`, on every state change and on the
+/// ~5 s progress tick. It used to resolve artwork there for the now-playing item and four up-next items: a disk-cache
+/// decode, a JPEG re-encode and an atomic write each, a `containerURL` lookup per item and a directory listing per
+/// call, and on a miss a download whose result was cached at cost 0. These tests drive a hermetic service (a temporary
+/// container and a private store) and pin that the push itself touches no file, that the work happens once per
+/// episode on a background task, and that what lands in the container is the received bytes, not a re-encode.
+@MainActor
+final class WidgetArtworkPipelineTests: XCTestCase {
+    private var container: URL!
+    private var suite: String!
+    private var store: ComplicationDataStore!
+    private var cacheKeys: [String] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        container = FileManager.default.temporaryDirectory.appendingPathComponent("widget-art-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        suite = "WidgetArtworkPipelineTests.\(UUID().uuidString)"
+        store = ComplicationDataStore(defaults: UserDefaults(suiteName: suite))
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: container)
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        for key in cacheKeys {
+            ImageCacheStore.shared.removeFromDisk(key: key)
+            ImageCacheStore.shared.cache.removeObject(forKey: key as NSString)
+        }
+        try await super.tearDown()
+    }
+
+    private func coverURL(_ label: String) -> String {
+        let url = "https://widget.example/\(label)-\(UUID().uuidString).png"
+        cacheKeys.append(url)
+        return url
+    }
+
+    private func service(download: @escaping @Sendable (URL) async -> Data? = { _ in nil }) -> LiveActivityService {
+        LiveActivityService(widgetContainerURL: container, widgetStore: store, download: download)
+    }
+
+    private func push(_ service: LiveActivityService, id: String, url: String, upNext: [(id: String, url: String)] = [],
+                      reload: Bool = true, position: Int = 0) {
+        service.updateWidgetData(
+            episodeTitle: "Now", podcastName: "Pod", artworkPath: nil, artworkUrl: url, episodeId: id,
+            isPlaying: true, positionSeconds: position, durationSeconds: 600,
+            upNextItems: upNext.map { (title: "Next \($0.id)", podcastTitle: "Pod", artworkPath: nil as String?,
+                                       artworkUrl: $0.url as String?, episodeId: $0.id as String?) },
+            reloadTimeline: reload)
+    }
+
+    private func files() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? []).sorted()
+    }
+
+    private func artFile(_ id: String) -> URL {
+        container.appendingPathComponent(LiveActivityService.widgetArtFilename(for: id))
+    }
+
+    func test_thePushTouchesNoFile_andTheArtworkArrivesFromTheCachedRawBytes() async throws {
+        let service = service()
+        let nowURL = coverURL("now"), nextURL = coverURL("next")
+        let nowBytes = TestImageFactory.makePNG(size: 64), nextBytes = TestImageFactory.makePNG(size: 96)
+        ImageCacheStore.shared.saveDataToDisk(nowBytes, key: nowURL)
+        ImageCacheStore.shared.saveDataToDisk(nextBytes, key: nextURL)
+
+        push(service, id: "ep-now", url: nowURL, upNext: [(id: "ep-next", url: nextURL)])
+
+        // Read before the first suspension, so the background resolution cannot have been republished yet.
+        XCTAssertNil(store.read().artworkPath, "the push itself resolves nothing: no decode, no encode, no write")
+        XCTAssertEqual(store.read().nowPlayingTitle, "Now", "the rest of the state is published at once")
+
+        await service.waitForPendingResolutions()
+
+        XCTAssertEqual(store.read().artworkPath, artFile("ep-now").path)
+        XCTAssertEqual(store.read().upNextItems.first?.artworkPath, artFile("ep-next").path)
+        XCTAssertEqual(try Data(contentsOf: artFile("ep-now")), nowBytes, "the cached bytes are copied as they are")
+        XCTAssertEqual(try Data(contentsOf: artFile("ep-next")), nextBytes)
+    }
+
+    func test_aCoverOnlyInMemory_isEncodedInTheBackground() async throws {
+        let service = service()
+        let url = coverURL("memory")
+        ImageCacheStore.shared.cache.setObject(UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }, forKey: url as NSString)
+
+        push(service, id: "ep-memory", url: url)
+        await service.waitForPendingResolutions()
+
+        XCTAssertEqual(store.read().artworkPath, artFile("ep-memory").path)
+        XCTAssertGreaterThan(try Data(contentsOf: artFile("ep-memory")).count, 0)
+    }
+
+    func test_aColdCover_isDownloadedOnceOffTheMainThread_andPersistedAsTheReceivedBytes() async throws {
+        let recorder = DownloadRecorder(response: TestImageFactory.makePNG(size: 3000))
+        let service = service(download: { url in await recorder.fetch(url) })
+        let url = coverURL("cold")
+
+        push(service, id: "ep-cold", url: url)
+        push(service, id: "ep-cold", url: url, reload: false, position: 5)   // the progress tick, before it resolved
+        await service.waitForPendingResolutions()
+
+        let calls = await recorder.calls
+        XCTAssertEqual(calls.count, 1, "two pushes for one episode share one download")
+        XCTAssertEqual(calls.first?.onMainThread, false)
+        XCTAssertEqual(try Data(contentsOf: artFile("ep-cold")), TestImageFactory.makePNG(size: 3000),
+                       "the widget file is the received bytes, not a JPEG re-encode")
+        XCTAssertEqual(ImageCacheStore.shared.loadDataFromDisk(key: url), TestImageFactory.makePNG(size: 3000),
+                       "and the shared disk cache is seeded with the raw bytes")
+        let cached = try XCTUnwrap(ImageCacheStore.shared.cache.object(forKey: url as NSString))
+        XCTAssertLessThanOrEqual(max(cached.size.width, cached.size.height), CGFloat(ImageCacheStore.maxPixelSize),
+                                 "the memory cache is seeded with the bounded decode, never the full bitmap")
+        XCTAssertEqual(store.read().artworkPath, artFile("ep-cold").path)
+    }
+
+    /// The push returns at once while a download is still parked: it publishes the title and position now and the
+    /// artwork when the bytes arrive, instead of holding the caller (the main actor) for the network.
+    func test_aSlowDownloadNeverHoldsThePush() async throws {
+        let gate = DownloadGate(response: TestImageFactory.makePNG(size: 64))
+        let service = service(download: { url in await gate.fetch(url) })
+        push(service, id: "ep-slow", url: coverURL("slow"), position: 77)
+        XCTAssertEqual(store.read().positionSeconds, 77, "the push completed without waiting for the cover")
+        XCTAssertNil(store.read().artworkPath)
+        await gate.waitUntilParked()
+        XCTAssertNil(store.read().artworkPath)
+        XCTAssertTrue(files().isEmpty, "nothing is written while the fetch is outstanding")
+
+        await gate.release()
+        await service.waitForPendingResolutions()
+        XCTAssertEqual(store.read().artworkPath, artFile("ep-slow").path)
+        XCTAssertEqual(store.read().positionSeconds, 77, "and the republish carries the latest state")
+    }
+
+    func test_aFailedFetchIsNotRetriedOnEveryTick_andNonImageBytesAreNeverWritten() async throws {
+        let failing = DownloadRecorder(response: nil)
+        let service = service(download: { url in await failing.fetch(url) })
+        let url = coverURL("fail")
+        for tick in 0..<3 {
+            push(service, id: "ep-fail", url: url, reload: false, position: tick)
+            await service.waitForPendingResolutions()
+        }
+        let failedCalls = await failing.calls.count
+        XCTAssertEqual(failedCalls, 1, "a miss is remembered for a while: no network request per 5 s tick")
+        XCTAssertNil(store.read().artworkPath)
+
+        let html = DownloadRecorder(response: Data("<html>404</html>".utf8))
+        let second = self.service(download: { url in await html.fetch(url) })
+        push(second, id: "ep-html", url: coverURL("html"))
+        await second.waitForPendingResolutions()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: artFile("ep-html").path), "bytes that do not decode are not written")
+    }
+
+    func test_aPlayStateChange_reloadsTheLockScreenWidgets_andAProgressTickDoesNot() {
+        let kinds = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let service = LiveActivityService(widgetContainerURL: container, widgetStore: store, download: { _ in nil },
+                                          reload: { kind in kinds.withLock { $0.append(kind) } })
+        func send(playing: Bool, position: Int, reload: Bool) {
+            service.updateWidgetData(episodeTitle: "Now", podcastName: "Pod", artworkPath: nil, artworkUrl: nil,
+                                     episodeId: "ep-lock", isPlaying: playing, positionSeconds: position,
+                                     durationSeconds: 600, upNextItems: [], reloadTimeline: reload)
+        }
+        send(playing: true, position: 10, reload: true)
+        kinds.withLock { $0.removeAll() }
+
+        send(playing: true, position: 15, reload: false)                     // the 5 s progress tick
+        XCTAssertEqual(kinds.withLock { $0 }, [], "a tick must not spend the Lock Screen widgets' reload budget")
+
+        send(playing: false, position: 15, reload: true)                     // a pause
+        XCTAssertTrue(kinds.withLock { $0 }.contains("YourPodsComplication"),
+                      "the Lock Screen widgets (kind YourPodsComplication) must hear a play-state change")
+    }
+
+    /// The ~5 s progress tick (a `reloadTimeline: false` push) is the only way a seek reaches the widget, since
+    /// `PlayerManager.seek` pushes nothing, and the widget's clock projects the stored position at 1x from its write
+    /// time. So a tick is skipped only while it agrees with that projection, and one that does not is written and
+    /// reloads the widget (audit 08.7 review).
+    func test_progressTicks_writeOnlyWhenTheWidgetsProjectionIsWrong_orEveryThirtySeconds() {
+        struct Tick { let after: TimeInterval; let position: Int }
+        let rows: [(name: String, ticks: [Tick], stored: Int, reloaded: Bool)] = [
+            ("steady 1x: ticks that match the projection are not written",
+             (1...5).map { Tick(after: Double($0 * 5), position: 100 + $0 * 5) }, 100, false),
+            ("steady 1x: a 30 s step is still written, so a cold widget read is never 30 s stale, without a reload",
+             (1...6).map { Tick(after: Double($0 * 5), position: 100 + $0 * 5) }, 130, false),
+            ("a skip back 30 s at T+25 (125 -> 95) is written and reloads the widget",
+             [Tick(after: 25, position: 95)], 95, true),
+            ("a small forward skip (115 at T+5) is written and reloads the widget",
+             [Tick(after: 5, position: 115)], 115, true),
+            ("1.5x: the projection drifts 2.5 s a tick and is corrected once it is 10 s out",
+             (1...4).map { Tick(after: Double($0 * 5), position: 100 + Int(Double($0) * 7.5)) }, 130, true),
+            ("1.5x: not before",
+             (1...3).map { Tick(after: Double($0 * 5), position: 100 + Int(Double($0) * 7.5)) }, 100, false),
+        ]
+        for row in rows {
+            let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            let clock = OSAllocatedUnfairLock(initialState: start)
+            let kinds = OSAllocatedUnfairLock<[String]>(initialState: [])
+            let rowSuite = "\(suite!).\(UUID().uuidString)"
+            defer { UserDefaults.standard.removePersistentDomain(forName: rowSuite) }
+            let rowStore = ComplicationDataStore(defaults: UserDefaults(suiteName: rowSuite))
+            let service = LiveActivityService(widgetContainerURL: container, widgetStore: rowStore, download: { _ in nil },
+                                              reload: { kind in kinds.withLock { $0.append(kind) } },
+                                              clock: { clock.withLock { $0 } })
+            func send(_ position: Int, reload: Bool) {
+                service.updateWidgetData(episodeTitle: "Now", podcastName: "Pod", artworkPath: nil, artworkUrl: nil,
+                                         episodeId: "ep-tick", isPlaying: true, positionSeconds: position,
+                                         durationSeconds: 3600, upNextItems: [], reloadTimeline: reload)
+            }
+            send(100, reload: true)                                   // a play, written at T
+            kinds.withLock { $0.removeAll() }
+            for tick in row.ticks {
+                clock.withLock { $0 = start.addingTimeInterval(tick.after) }
+                send(tick.position, reload: false)
+            }
+            XCTAssertEqual(rowStore.read().positionSeconds, row.stored, row.name)
+            XCTAssertEqual(kinds.withLock { $0 }.contains("YourPodsPlayback"), row.reloaded, row.name)
+        }
+    }
+
+    func test_cleanupRunsOnlyWhenTheSetOfVisibleEpisodesChanges() async throws {
+        let service = service()
+        let stale = container.appendingPathComponent("widget_art_stale.jpg")
+        try Data([1]).write(to: stale)
+        let url = coverURL("clean")
+        ImageCacheStore.shared.saveDataToDisk(TestImageFactory.makePNG(size: 16), key: url)
+
+        for tick in 0..<4 { push(service, id: "ep-a", url: url, reload: false, position: tick) }
+        await service.waitForPendingResolutions()
+        XCTAssertEqual(service.widgetCleanupRuns, 1, "four pushes of the same episodes list the directory once")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path), "and that pass removed the stale file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: artFile("ep-a").path))
+
+        push(service, id: "ep-b", url: url)
+        await service.waitForPendingResolutions()
+        XCTAssertEqual(service.widgetCleanupRuns, 2, "a different episode is a change")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: artFile("ep-a").path), "episode A is no longer visible")
+    }
+
+    func test_clearingTheWidgetEmptiesTheStoreAndTheContainer_andTheNextPushResolvesAgain() async throws {
+        let service = service()
+        let url = coverURL("clear")
+        ImageCacheStore.shared.saveDataToDisk(TestImageFactory.makePNG(size: 16), key: url)
+        push(service, id: "ep-clear", url: url)
+        await service.waitForPendingResolutions()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: artFile("ep-clear").path))
+
+        service.clearWidgetData()
+        await service.waitForPendingResolutions()
+        XCTAssertNil(store.read().nowPlayingTitle)
+        XCTAssertTrue(files().isEmpty)
+
+        push(service, id: "ep-clear", url: url)
+        await service.waitForPendingResolutions()
+        XCTAssertEqual(store.read().artworkPath, artFile("ep-clear").path, "nothing stale is remembered across a clear")
+    }
+}
+
+private actor DownloadRecorder {
+    struct Call { let url: URL; let onMainThread: Bool }
+    private(set) var calls: [Call] = []
+    private let response: Data?
+    init(response: Data?) { self.response = response }
+    func fetch(_ url: URL) -> Data? {
+        calls.append(Call(url: url, onMainThread: Thread.isMainThread))
+        return response
+    }
+}
+
+private actor DownloadGate {
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var parkedWaiters: [CheckedContinuation<Void, Never>] = []
+    private let response: Data
+    init(response: Data) { self.response = response }
+    func fetch(_ url: URL) async -> Data? {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            for waiter in parkedWaiters { waiter.resume() }
+            parkedWaiters = []
+        }
+    }
+    func waitUntilParked() async {
+        if continuation != nil { return }
+        await withCheckedContinuation { parkedWaiters.append($0) }
+    }
+    func release() { continuation?.resume(returning: response); continuation = nil }
 }

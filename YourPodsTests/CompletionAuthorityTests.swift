@@ -23,7 +23,7 @@ import SwiftData
 /// subsequent apply, long after the one-shot side-channel change has been consumed, so it
 /// wins by repetition. **The un-complete undoes itself.**
 ///
-/// Raised in review of the server half with the mechanism spelled out, and the reason the
+/// This is the mechanism, and the reason the
 /// sync contract's step (0) makes an explicit un-complete carry position 0 *and* the flag:
 /// "both fields, so the position≥threshold inference cannot re-complete it".
 @MainActor
@@ -35,8 +35,8 @@ final class CompletionAuthorityTests: XCTestCase {
 
     private let testProfileId = "test-completion-authority"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -48,12 +48,12 @@ final class CompletionAuthorityTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -64,20 +64,12 @@ final class CompletionAuthorityTests: XCTestCase {
             "lastEpisodeActionSync_\(testProfileId)",
             "episodeActionMap",
             "syncConflictCounts",
+            "serverProfiles",
         ]
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     // MARK: - Fixtures
-
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
 
     /// A real `YourPodsProClient` — the apply path decides by type, and no request is made.
     private func makeProClient() -> YourPodsProClient {
@@ -256,5 +248,76 @@ final class CompletionAuthorityTests: XCTestCase {
         context.rollback()
         let refetched = try? context.fetch(FetchDescriptor<Episode>())
         XCTAssertEqual(refetched?.first(where: { $0.guid == "ep-guid-1" })?.isPlayed, true)
+    }
+
+    // MARK: - A paused profile still has its type (lifecycle-4)
+
+    /// The Sync Unlock gate refuses to wire a client while the account is locked, and the app runs as Vault with the
+    /// profile still active. Completion authority is the PROFILE's: a paused Pro profile keeps its profile-scoped action
+    /// map, and the client-less position heuristic must not run over its Pro rows — it would re-mark
+    /// an episode the user un-completed on another device, whose `completed: false` is one-shot.
+    private final class RefusingAdmission: SyncAdmission {
+        func admits(_ client: any SyncClient) -> Bool { false }
+        func serverReportedAccountLocked() {}
+    }
+
+    private var gate: RefusingAdmission?
+
+    /// Saves one active profile of `type`, pauses it through the real gate path, applies a near-end position on the
+    /// chosen apply path, and returns whether the episode came out played.
+    private func playedAfterApplyingNearEndAction(onPausedProfileOf type: ProfileType, async useAsync: Bool,
+                                                  file: StaticString = #filePath, line: UInt = #line) async -> Bool {
+        let profile = ServerProfile(id: testProfileId, name: "Paused", baseUrl: "https://sync.example.com",
+                                    username: "user", profileType: type)
+        UserDefaults.standard.set(try! JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        manager.settingsManager = SettingsManager()
+        let podcast = insertPodcast(url: "https://example.com/feed-paused-\(type.rawValue)")
+        let episode = podcast.episodes.first!
+        episode.isPlayed = false
+        try! context.save()
+        gate = RefusingAdmission()
+        manager.syncAdmission = gate
+        manager.setSyncClient(makeProClient(), deviceId: "yourpods-iPhone-test")
+        XCTAssertTrue(manager.isSyncPaused, "precondition: the gate paused the profile", file: file, line: line)
+        XCTAssertNil(manager.currentSyncClient, "precondition: no client is wired", file: file, line: line)
+        seedActionMap([episode.guid: actionPastThreshold(for: episode, podcast: podcast)])
+
+        if useAsync {
+            _ = await manager.applyEpisodeActionsAsync(strategy: .serverWins)
+            context.rollback()
+        } else {
+            manager.applyEpisodeActions(strategy: .serverWins)
+        }
+        let refetched = try? context.fetch(FetchDescriptor<Episode>())
+        return refetched?.first(where: { $0.guid == "ep-guid-1" })?.isPlayed ?? false
+    }
+
+    func test_pausedProProfile_positionPastThreshold_doesNotMarkPlayed_onTheMainActorApply() async {
+        let played = await playedAfterApplyingNearEndAction(onPausedProfileOf: .yourpodsPro, async: false)
+        XCTAssertFalse(played, "a paused Pro profile has no client, but completion is still the server's to decide")
+    }
+
+    func test_pausedProProfile_positionPastThreshold_doesNotMarkPlayed_onTheSyncStoreApply() async {
+        let played = await playedAfterApplyingNearEndAction(onPausedProfileOf: .yourpodsPro, async: true)
+        XCTAssertFalse(played, "the startup apply runs the SyncStore path: it must not re-derive completion for Pro either")
+    }
+
+    /// The other side, and the positive control for the two above: a paused gPodder profile has no other completion
+    /// signal than the position, so the heuristic still runs for it on both paths.
+    func test_pausedGPodderProfile_positionPastThreshold_stillMarksPlayed() async {
+        for useAsync in [false, true] {
+            tearDownManagerForNextCase()
+            let played = await playedAfterApplyingNearEndAction(onPausedProfileOf: .gpodder, async: useAsync)
+            XCTAssertTrue(played, "gPodder completion is inferred from position (async apply: \(useAsync))")
+        }
+    }
+
+    /// A second case in one test method needs a clean store and manager, as `setUp` builds them.
+    private func tearDownManagerForNextCase() {
+        UserDefaults.standard.removeObject(forKey: "episodeActionMap")
+        context.rollback()
+        for podcast in (try? context.fetch(FetchDescriptor<Podcast>())) ?? [] { context.delete(podcast) }
+        try? context.save()
+        manager.loadSubscriptions()
     }
 }

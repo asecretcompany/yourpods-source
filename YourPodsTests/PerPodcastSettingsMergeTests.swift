@@ -18,8 +18,8 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
     private var downloadManager: DownloadManager!
     private let testProfileId = "test-profile-merge"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -43,13 +43,16 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
         let profiles = try! JSONEncoder().encode([proProfile])
         UserDefaults.standard.set(profiles, forKey: "serverProfiles")
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
-        settingsManager = SettingsManager()
+        // A device that has synced this account's per-podcast settings before, so each test's sync is push-then-pull. A first
+        // sync for the account pulls first; `PodcastSettingsDeltaCursorTests` covers that.
+        UserDefaults.standard.set(SettingsManager.testAccountKey("test"), forKey: "proPodcastSettingsBaseAccount_testmerge")
+        settingsManager = SettingsManager.withTestAccounts()
         downloadManager = DownloadManager()
         manager.downloadManager = downloadManager
         manager.settingsManager = settingsManager
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         downloadManager = nil
         settingsManager = nil
@@ -58,7 +61,7 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -68,6 +71,7 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "savedQueue",
@@ -75,7 +79,17 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
             "savedCurrentPosition",
             "serverProfiles",
             "proFirstSyncCompleted_testmerge",
+            "proSettingsBaseAccount_testmerge",
+            "proFirstReconcileOwedAfterSwitch_testmerge",
+            "proPodcastSettingsAccountChanged_testmerge",
+            "proSettingsCarriedFromAnotherAccount_testmerge",
+            "proFirstSyncGuardBeforeThisBuild_testmerge",
+            "proPodcastSettingsBaseAccount_testmerge",
+            "proPodcastSettingsFirstPullOwed_testmerge",
+            "proPodcastSettingsFirstPullAfterSwitch_testmerge",
+            "proPodcastSettingsCarriedFromAnotherAccount_testmerge",
             "lastPodcastSettingsSyncTimestamp_testmerge",
+            "proPodcastSettingsBase_testmerge",
         ]
         for key in keys {
             UserDefaults.standard.removeObject(forKey: key)
@@ -129,13 +143,18 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
 
         var server = PodcastSettings()
         server.skipOutroSeconds = 20
-        server.serverExtras = ["trimSilence": .bool(true), "volumeBoost": .double(1.5)]
+        // `trimSilence`/`volumeBoost` used to stand in for "unknown keys" here.
+        // They are modelled properties as of 26.9.0, so using them would
+        // make this test claim something untrue about them. Genuinely-unknown
+        // keys instead.
+        server.serverExtras = ["downloadNetwork": .string("wifi"),
+                               "someFuturePlatformKey": .double(1.5)]
 
         let merged = local.merging(serverSettings: server)
 
-        XCTAssertEqual(merged.serverExtras["trimSilence"], .bool(true),
+        XCTAssertEqual(merged.serverExtras["downloadNetwork"], .string("wifi"),
                        "Server extras must be preserved in merge")
-        XCTAssertEqual(merged.serverExtras["volumeBoost"], .double(1.5),
+        XCTAssertEqual(merged.serverExtras["someFuturePlatformKey"], .double(1.5),
                        "Server extras must be preserved in merge")
     }
 
@@ -154,6 +173,35 @@ final class PerPodcastSettingsMergeTests: XCTestCase {
                        "Double 15.0 must be coerced to Int 15 for skipIntroSec")
         XCTAssertEqual(settings.skipOutroSeconds, 20,
                        "Double 20.0 must be coerced to Int 20 for skipOutroSec")
+    }
+
+    /// `Int(_:)` of a Double outside Int's range (or NaN/inf) is an uncatchable trap; one such per-podcast `skipIntroSec` would crash
+    /// every Pro sync on every device. The decode must use the non-trapping conversion the global settings already use.
+    func test_fromServerPayload_neverConvertsADoubleWithTheTrappingInt() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("YourPods/YourPods/Models/PodcastSettings.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let start = try XCTUnwrap(source.range(of: "static func fromServerPayload("))
+        let end = try XCTUnwrap(source.range(of: "// MARK: - Field-Level Merge", range: start.upperBound..<source.endIndex))
+        XCTAssertFalse(source[start.upperBound..<end.lowerBound].contains("Int(v)"),
+                       "fromServerPayload converts a server Double with Int(_:), which traps out of range")
+    }
+
+    func test_fromServerPayload_skipSeconds_table() {
+        let rows: [(value: AnyCodableValue, expected: Int?)] = [
+            (.int(15), 15), (.double(15.0), 15),
+            (.double(15.6), 16),                       // rounds, exactly as the global skipIntroSec does (AnyCodableValue.asInt)
+            (.double(1e20), nil), (.double(-1e20), nil), (.double(.nan), nil), (.double(.infinity), nil),
+            (.string("15"), nil),
+            (.int(-5), 0), (.double(-15.6), 0),        // negative clamps to 0, as the web reads it ("no skip for this show")
+            (.double(15.5), 16),                       // .rounded() is to nearest, ties away from zero (not banker's)
+            (.int(5000), 5000), (.double(999.4), 999), // only a value with no Int representation is out of range
+        ]
+        for row in rows {
+            let settings = PodcastSettings.fromServerPayload(["skipIntroSec": row.value, "skipOutroSec": row.value])
+            XCTAssertEqual(settings.skipIntroSeconds, row.expected, "\(row.value)")
+            XCTAssertEqual(settings.skipOutroSeconds, row.expected, "\(row.value)")
+        }
     }
 
     /// Server sends playbackSpeed as .int(2) — must parse as playbackSpeed = 2.0.

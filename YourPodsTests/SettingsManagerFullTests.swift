@@ -14,7 +14,7 @@ final class SettingsManagerFullTests: XCTestCase {
         "playbackSpeed", "skipIntroSeconds", "skipOutroSeconds",
         "skipForwardSeconds", "skipBackwardSeconds",
         "nextTrackAction", "previousTrackAction",
-        "syncInterval", "syncConflictStrategy", "queueSyncStrategy",
+        "syncInterval", "syncConflictStrategy",
         "appearance", "showPercentListened", "tabBarDisplayMode",
         "defaultAutoQueueMode", "defaultArchiveOnComplete",
         "defaultAutoDownload", "defaultDownloadCleanupPolicy", "defaultRemoveAfterPlay",
@@ -118,18 +118,6 @@ final class SettingsManagerFullTests: XCTestCase {
         XCTAssertEqual(s2.syncConflictStrategy, .serverWins)
     }
     
-    func test_queueSyncStrategy_defaultsToAsk() {
-        let s = SettingsManager()
-        XCTAssertEqual(s.queueSyncStrategy, .ask)
-    }
-    
-    func test_queueSyncStrategy_persists() {
-        let s1 = SettingsManager()
-        s1.queueSyncStrategy = .serverWins
-        let s2 = SettingsManager()
-        XCTAssertEqual(s2.queueSyncStrategy, .serverWins)
-    }
-    
     // MARK: - Display Settings
     
     func test_appearance_defaultsToSystem() {
@@ -196,9 +184,17 @@ final class SettingsManagerFullTests: XCTestCase {
     
     // MARK: - Feed Cache
     
-    func test_feedCacheDurationHours_defaultsTo4() {
+    /// 24 hours: the lifetime the chapter and transcript caches kept before the setting reached them, so a listener who never moved
+    /// the slider keeps it.
+    func test_feedCacheDurationHours_defaultsTo24() {
         let s = SettingsManager()
-        XCTAssertEqual(s.feedCacheDurationHours, 4)
+        XCTAssertEqual(s.feedCacheDurationHours, 24)
+    }
+
+    /// The old default was 4. A value already stored, whether the listener chose it or not, stays as it is.
+    func test_feedCacheDurationHours_aValueStoredBeforeTheNewDefault_isKept() {
+        defaults.set(4, forKey: "feedCacheDurationHours")
+        XCTAssertEqual(SettingsManager().feedCacheDurationHours, 4)
     }
     
     func test_feedCacheDurationHours_persists() {

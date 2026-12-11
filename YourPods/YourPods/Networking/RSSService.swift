@@ -1,12 +1,17 @@
 import Foundation
 import os
+import CryptoKit
 
 private let rssLogger = Logger(subsystem: "com.yourpods", category: "RSSService")
 
 /// RSS feed parser and fetcher.
 /// Uses XMLParser to parse RSS feeds with support for iTunes and Podcasting 2.0 namespaces.
 /// Supports auth-required feeds via injected Basic auth headers.
-actor RSSService {
+///
+/// Not an actor: it holds only immutable Sendable state, and its instance members are `async`, so each
+/// `fetchFeed` (and its synchronous XML parse) runs on the global concurrent executor. As an actor it
+/// parsed every feed in a refresh one at a time.
+final class RSSService: Sendable {
     private let logger = Logger(subsystem: "com.yourpods", category: "RSSService")
     private let session: URLSession
     
@@ -14,15 +19,70 @@ actor RSSService {
         self.session = session
     }
     
-    /// Cached conditional request metadata per feed URL.
-    /// Stores ETag and Last-Modified values from successful responses
-    /// to enable 304 Not Modified on subsequent fetches.
-    private var conditionalCache: [String: ConditionalCacheEntry] = [:]
-
-    struct ConditionalCacheEntry {
+    /// Conditional-request metadata for one feed URL — what the server last told us
+    /// identifies the body this app actually read and stored.
+    ///
+    /// The map itself lives in `FeedValidatorStore`, not in any one `RSSService`;
+    /// see that type for why a per-instance copy was unsafe.
+    struct ConditionalCacheEntry: Codable {
         let etag: String?
         let lastModified: String?
+        /// When this pair was stored. Entries age out so a validator that somehow
+        /// became wrong cannot silence a feed forever.
+        var storedAt: Date = Date()
+        /// Which credential earned this validator — a digest prefix, never the header.
+        ///
+        /// The cache is keyed by URL alone, so without this a feed fetched with one
+        /// profile's credentials hands its ETag to a fetch made with another's. The
+        /// server answers 304 about a body this caller has never seen, `fetchFeed`
+        /// returns `nil`, the caller reads that as "unchanged", and the second
+        /// profile's copy of that podcast silently never fills. A mismatch is treated
+        /// as "no validator", which costs one unconditional fetch — the safe direction.
+        var authFingerprint: String?
+
+        init(etag: String?, lastModified: String?, storedAt: Date = Date(), authFingerprint: String? = nil) {
+            self.etag = etag
+            self.lastModified = lastModified
+            self.storedAt = storedAt
+            self.authFingerprint = authFingerprint
+        }
+
+        /// Written by hand rather than synthesized: a blob persisted by a build that
+        /// predates either added field must still decode, or an upgrade silently drops
+        /// every validator and the first refresh after it re-downloads the whole library.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            etag = try c.decodeIfPresent(String.self, forKey: .etag)
+            lastModified = try c.decodeIfPresent(String.self, forKey: .lastModified)
+            storedAt = try c.decodeIfPresent(Date.self, forKey: .storedAt) ?? Date()
+            authFingerprint = try c.decodeIfPresent(String.self, forKey: .authFingerprint)
+        }
     }
+
+    /// Non-reversible stand-in for the credential a fetch used, so the validator blob
+    /// can be scoped by credential without `UserDefaults` ever holding one.
+    static func authFingerprint(_ authHeader: String?) -> String? {
+        guard let authHeader, !authHeader.isEmpty else { return nil }
+        return String(SHA256.hash(data: Data(authHeader.utf8))
+            .map { String(format: "%02x", $0) }.joined().prefix(16))
+    }
+
+    /// Where the conditional-request validators persist between launches.
+    static let validatorDefaultsKey = "rssConditionalValidators"
+
+    /// Idle timeout for one feed request.
+    ///
+    /// `URLRequest(url:)` inherits `URLSession`'s 60-second default, which is long
+    /// enough that a handful of stalled hosts dominate an entire refresh — each one
+    /// holds a slot in the fetch window for a full minute. Going much *below* this is
+    /// the more damaging mistake: a slow-but-healthy feed cut off mid-body throws, and
+    /// the podcast simply stops updating with nothing to say so.
+    static let requestTimeout: TimeInterval = 30
+
+    /// Validators age out, so one that somehow became wrong cannot silence a feed
+    /// forever. Now that they survive a launch, the blast radius of a bad entry is no
+    /// longer bounded by the app session.
+    static let validatorMaxAge: TimeInterval = 30 * 24 * 60 * 60
 
     /// Parse raw RSS feed data without network fetch. Useful for testing.
     static func parseFeedData(_ data: Data) throws -> (podcast: ParsedPodcast, episodes: [ParsedEpisode]) {
@@ -41,14 +101,18 @@ actor RSSService {
             throw RSSError.invalidURL
         }
         
-        var request = URLRequest(url: url)
-        request.setValue("YourPods/1.0", forHTTPHeaderField: "User-Agent")
+        var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
+        request.applyYourPodsUserAgent()
         if let authHeader {
             request.setValue(authHeader, forHTTPHeaderField: "Authorization")
         }
 
-        // Conditional request headers — skip re-download if feed is unchanged
-        if let cached = conditionalCache[sanitizedUrl] {
+        // Conditional request headers — skip re-download if feed is unchanged.
+        // Scoped by credential: a validator earned under a different Authorization
+        // header describes a body this caller has never read.
+        let authFingerprint = Self.authFingerprint(authHeader)
+        if let cached = await FeedValidatorStore.shared.validator(for: sanitizedUrl,
+                                                                 authFingerprint: authFingerprint) {
             if let etag = cached.etag {
                 request.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
@@ -59,35 +123,185 @@ actor RSSService {
         
         // Use a delegate that handles auth challenges and re-attaches
         // the Authorization header on redirects (URLSession strips it by default)
-        let delegate = authHeader != nil ? FeedAuthDelegate(authHeader: authHeader!) : nil
+        let delegate = authHeader.map { FeedAuthDelegate(authHeader: $0) }
         let (data, response) = try await session.data(for: request, delegate: delegate)
-        
+
+        var freshEtag: String?
+        var freshLastModified: String?
+
         if let http = response as? HTTPURLResponse {
-            // 304 Not Modified — feed hasn't changed since last fetch
+            // 304 Not Modified — feed hasn't changed since last fetch. The stored
+            // validators produced this answer and must survive it; a 304 carries
+            // neither a body nor a replacement pair.
             if http.statusCode == 304 {
                 return nil
             }
 
             guard (200...299).contains(http.statusCode) else {
+                // Whatever this server is doing, the validators we hold no longer
+                // describe anything we can verify — don't let them gate the recovery
+                // fetch.
+                await FeedValidatorStore.shared.forget(sanitizedUrl)
                 if http.statusCode == 401 || http.statusCode == 403 {
                     throw RSSError.authRequired
                 }
                 throw RSSError.httpError(http.statusCode)
             }
 
-            // Cache conditional headers for next request
-            let etag = http.value(forHTTPHeaderField: "ETag")
-            let lastModified = http.value(forHTTPHeaderField: "Last-Modified")
-            if etag != nil || lastModified != nil {
-                conditionalCache[sanitizedUrl] = ConditionalCacheEntry(
-                    etag: etag,
-                    lastModified: lastModified
-                )
-            }
+            freshEtag = http.value(forHTTPHeaderField: "ETag")
+            freshLastModified = http.value(forHTTPHeaderField: "Last-Modified")
         }
         
         let parser = RSSXMLParser(data: data)
-        return try parser.parse()
+        let result: (podcast: ParsedPodcast, episodes: [ParsedEpisode])
+        do {
+            result = try parser.parse()
+        } catch {
+            // The validators are only earned by a body this app actually read.
+            //
+            // Storing them before the parse meant a feed that answered 200 and then
+            // failed to parse still had its ETag cached: every later fetch sent
+            // `If-None-Match`, took the 304 branch above, and returned `nil`. The feed
+            // stopped updating and nothing anywhere said so — and now that the cache
+            // outlives the process, it would have stopped updating permanently.
+            await FeedValidatorStore.shared.forget(sanitizedUrl)
+            throw error
+        }
+
+        if freshEtag != nil || freshLastModified != nil {
+            await FeedValidatorStore.shared.remember(
+                ConditionalCacheEntry(etag: freshEtag, lastModified: freshLastModified,
+                                      authFingerprint: authFingerprint),
+                for: sanitizedUrl
+            )
+        }
+
+        return result
+    }
+
+    // MARK: - Validator persistence
+
+    /// The cache used to live only in memory, so it was empty on every cold launch —
+    /// which is precisely the state a `BGAppRefreshTask` runs in. The one mechanism
+    /// that makes a refresh cheap therefore never applied where it mattered most:
+    /// every background refresh re-downloaded every feed body in full.
+    ///
+    /// The map lives in `FeedValidatorStore` rather than in this type, because there
+    /// is more than one `RSSService` alive at a time.
+
+    /// `async` is not decoration: the protocol requirement is `async`, and a
+    /// non-async method is a near-enough witness that the compiler accepts the
+    /// conformance while calls through `any FeedFetching` fall to the extension's
+    /// no-op instead. Exactly the failure `syncclient-witness-signatures-must-match`
+    /// records. `RefreshAllFeedsWindowTests` asserts the call arrives at the fake, so
+    /// a future drift back to the no-op shows up as a red test rather than as feeds
+    /// that quietly stop updating.
+    func invalidateValidators(for urls: [String]) async {
+        // The store is keyed by the sanitized URL, the same form `fetchFeed` writes
+        // under — callers hand back the URL they asked for.
+        let removed = await FeedValidatorStore.shared.invalidate(urls.map { URLSanitizer.sanitize($0) })
+        guard removed > 0 else { return }
+        logger.debug("Dropped conditional validators for \(removed) feed(s) whose content never reached the store")
+    }
+}
+
+// MARK: - Validator store
+
+/// The single authority for conditional-request validators.
+///
+/// `RSSService` is constructed in three places — the long-lived one `PodcastManager`
+/// holds, a fresh one per search preview in `PodcastSearchView`, and `DeepLinkRouter`'s
+/// — and each used to keep its own copy of the whole blob and write all of it back.
+/// Whichever instance persisted last silently replaced the others' entries.
+///
+/// The harmless direction is a *lost* validator: one wasted unconditional fetch. The
+/// dangerous direction is resurrection. `invalidateValidators` drops a validator
+/// precisely because the body it described never reached the store; if another
+/// instance's stale snapshot writes that entry back, the feed answers 304 from then
+/// on and those episodes are never persisted at all. Holding the map in one place
+/// removes the possibility instead of narrowing the window.
+actor FeedValidatorStore {
+    static let shared = FeedValidatorStore()
+
+    private let defaults: UserDefaults
+    /// `nil` until first use — the blob is read once per process, not once per fetch.
+    private var entries: [String: RSSService.ConditionalCacheEntry]?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private func loaded() -> [String: RSSService.ConditionalCacheEntry] {
+        if let entries { return entries }
+        guard let data = defaults.data(forKey: RSSService.validatorDefaultsKey),
+              let decoded = try? JSONDecoder()
+                  .decode([String: RSSService.ConditionalCacheEntry].self, from: data)
+        else {
+            entries = [:]
+            return [:]
+        }
+        let cutoff = Date().addingTimeInterval(-RSSService.validatorMaxAge)
+        let fresh = decoded.filter { $0.value.storedAt > cutoff }
+        entries = fresh
+        return fresh
+    }
+
+    func validator(for url: String, authFingerprint: String?) -> RSSService.ConditionalCacheEntry? {
+        guard let entry = loaded()[url] else { return nil }
+        guard entry.authFingerprint == authFingerprint else { return nil }
+        return entry
+    }
+
+    func remember(_ entry: RSSService.ConditionalCacheEntry, for url: String) {
+        var map = loaded()
+        // A server that does not honour conditional requests re-sends the same
+        // validators with every 200. Rewriting the whole blob each time would put back
+        // the cost this cache exists to remove.
+        if let existing = map[url],
+           existing.etag == entry.etag,
+           existing.lastModified == entry.lastModified,
+           existing.authFingerprint == entry.authFingerprint {
+            return
+        }
+        map[url] = entry
+        entries = map
+        persist(map)
+    }
+
+    func forget(_ url: String) {
+        var map = loaded()
+        guard map.removeValue(forKey: url) != nil else { return }
+        entries = map
+        persist(map)
+    }
+
+    /// - Returns: how many entries were actually dropped, so the caller can stay quiet
+    ///   when there was nothing to drop.
+    @discardableResult
+    func invalidate(_ urls: [String]) -> Int {
+        var map = loaded()
+        var removed = 0
+        for url in urls where map.removeValue(forKey: url) != nil { removed += 1 }
+        guard removed > 0 else { return 0 }
+        entries = map
+        persist(map)
+        return removed
+    }
+
+    /// Drop everything, in memory and on disk. Tests only: the shared instance outlives
+    /// an `XCTestCase`, so without this one test's validators decide what another test
+    /// sees on the wire.
+    func removeAll() {
+        // `nil`, not `[:]` — an empty map is a *loaded* map, and the next `loaded()`
+        // would hand it back instead of re-reading. A test that seeds the defaults key
+        // directly would then see none of it.
+        entries = nil
+        defaults.removeObject(forKey: RSSService.validatorDefaultsKey)
+    }
+
+    private func persist(_ map: [String: RSSService.ConditionalCacheEntry]) {
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        defaults.set(data, forKey: RSSService.validatorDefaultsKey)
     }
 }
 
@@ -96,7 +310,7 @@ actor RSSService {
 /// Handles HTTP authentication challenges and re-attaches the Authorization
 /// header on redirects—URLSession strips it by default, which breaks many
 /// password-protected feeds that redirect (e.g., HTTP→HTTPS).
-private final class FeedAuthDelegate: NSObject, URLSessionTaskDelegate {
+final class FeedAuthDelegate: NSObject, URLSessionTaskDelegate {
     private let authHeader: String
     
     init(authHeader: String) {
@@ -111,6 +325,17 @@ private final class FeedAuthDelegate: NSObject, URLSessionTaskDelegate {
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        // The header may only follow the redirect when the host is unchanged and
+        // the transport is not downgraded — see `RedirectAuthPolicy`. Without
+        // this, a redirect to a CDN or tracker (server-chosen, so
+        // attacker-influenceable) received the feed's credentials.
+        guard RedirectAuthPolicy.allowsAuthHeader(from: task.originalRequest?.url, to: request.url) else {
+            rssLogger.debug("Feed redirect crosses host or downgrades transport — dropping Authorization")
+            var stripped = request
+            stripped.setValue(nil, forHTTPHeaderField: "Authorization")
+            completionHandler(stripped)
+            return
+        }
         var redirectedRequest = request
         redirectedRequest.setValue(authHeader, forHTTPHeaderField: "Authorization")
         completionHandler(redirectedRequest)
@@ -126,6 +351,18 @@ private final class FeedAuthDelegate: NSObject, URLSessionTaskDelegate {
         // Only handle HTTP Basic/Digest — not server trust or other challenge types
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodHTTPBasic ||
               challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodHTTPDigest else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+
+        // ...and only from the host the user actually gave these credentials to.
+        // A redirect chain ending at a foreign host that returns 401 would
+        // otherwise be answered with the feed's username and password — the same
+        // leak as the header re-attach above, by a different route.
+        guard RedirectAuthPolicy.allowsCredentials(forChallengeHost: challenge.protectionSpace.host,
+                                                   challengeProtocol: challenge.protectionSpace.protocol,
+                                                   originalURL: task.originalRequest?.url) else {
+            rssLogger.debug("Auth challenge from a host outside the original feed host, or after an HTTPS→HTTP downgrade — declining")
             completionHandler(.performDefaultHandling, nil)
             return
         }
@@ -184,6 +421,8 @@ struct ParsedPodcast: Sendable {
     var liveItemStatus: String?
     var liveItemStart: Date?
     var liveItemContentLink: String?
+    /// `<podcast:person>` credits on the channel, outside any `<podcast:liveItem>`.
+    var persons: [FeedPerson] = []
 }
 
 /// A single Podlove Simple Chapter parsed from inline `<psc:chapter>` XML.
@@ -221,6 +460,9 @@ struct ParsedEpisode: Sendable {
     
     /// Position of this episode in the feed's document order (0-based).
     var feedItemIndex: Int?
+
+    /// `<podcast:person>` credits on this item.
+    var persons: [FeedPerson] = []
 }
 
 // MARK: - Feed Fetching Abstraction
@@ -235,9 +477,21 @@ protocol FeedFetching: Sendable {
         url feedUrl: String,
         authHeader: String?
     ) async throws -> (podcast: ParsedPodcast, episodes: [ParsedEpisode])?
+
+    /// Forget the conditional-request validators for these feeds, so the next fetch of
+    /// each is unconditional.
+    ///
+    /// Called for feed bodies that were fetched and parsed but never persisted — a
+    /// refresh cancelled by `BGAppRefreshTask` expiry, or a store that refused the
+    /// write. Without this they answer 304 next time, `fetchFeed` returns `nil`, the
+    /// caller reads that as "unchanged", and the episodes in them are lost for good.
+    func invalidateValidators(for urls: [String]) async
 }
 
 extension FeedFetching {
+    /// A fetcher that caches nothing has nothing to forget.
+    func invalidateValidators(for urls: [String]) async {}
+
     /// Convenience for call sites that don't pass auth (the protocol requirement
     /// has no default argument, unlike `RSSService.fetchFeed`).
     func fetchFeed(
@@ -249,7 +503,46 @@ extension FeedFetching {
 
 extension RSSService: FeedFetching {}
 
+extension RSSService: ImportFeedFetching {
+    /// One GET of a web page, for feed discovery during an import. The same user agent and timeout as
+    /// a feed fetch. No credentials: a page's feed link is a different address.
+    func fetchPage(url: String) async throws -> Data {
+        guard let pageURL = URL(string: URLSanitizer.sanitize(url)) else { throw RSSError.invalidURL }
+        var request = URLRequest(url: pageURL, timeoutInterval: Self.requestTimeout)
+        request.applyYourPodsUserAgent()
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw RSSError.httpError(http.statusCode)
+        }
+        return data
+    }
+}
+
 // MARK: - XML Parser
+
+/// The two titles a feed can give one item (or the channel), resolved by one rule
+/// regardless of document order.
+///
+/// A clean `<itunes:title>` wins: it is the short title meant to sit beside the "Ep N"
+/// badge (ATP's "That New Mouse Pad Feeling" vs `<title>` "710: That New Mouse Pad
+/// Feeling"). `<title>` takes over when the iTunes one is empty or still carries an
+/// escaped entity: libsyn double-escapes it ("&amp;amp;"), which decodes once to a
+/// literal "&amp;". This rule was chosen on 2026-09-30. The server and web read
+/// `<title>` only, so a show with a clean iTunes title reads differently there.
+private struct TitleCandidates {
+    var core: String?
+    var itunes: String?
+
+    var resolved: String {
+        if let itunes, !itunes.isEmpty,
+           itunes.range(of: #"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);"#,
+                        options: .regularExpression) == nil {
+            return itunes
+        }
+        if let core, !core.isEmpty { return core }
+        return itunes ?? ""
+    }
+}
 
 /// Custom XMLParser delegate that handles RSS 2.0, iTunes, and Podcasting 2.0 namespaces.
 private final class RSSXMLParser: NSObject, XMLParserDelegate {
@@ -263,10 +556,18 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
     private var isInChannel = false
     private var isInItem = false
     private var currentTranscriptType: String?  // track type for preference logic
+    /// `<title>` / `<itunes:title>` seen so far in the current item, and in the channel.
+    private var itemTitles = TitleCandidates()
+    private var channelTitles = TitleCandidates()
     private var isInLiveItem = false  // tracking podcast:liveItem context
-    private var isInCategory = false  // tracking itunes:category nesting
+    /// Inside the channel's core RSS `<image>` block, whose `<title>` and `<link>` describe the logo, not the show.
+    private var isInChannelImage = false
+    private var itunesCategoryDepth = 0
     private var isInPSCChapters = false  // tracking psc:chapters context
     private var currentInlineChapters: [InlineChapter] = []
+    /// Attributes of the `<podcast:person>` being read, kept only where its credit belongs to the show
+    /// or the item (never inside a `<podcast:liveItem>`). Nil outside such an element.
+    private var pendingPersonAttributes: [String: String]?
     
     /// Incrementing counter for feed document order (feedItemIndex).
     private var itemCounter = 0
@@ -317,7 +618,7 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
         // (like <itunes:title>) from polluting channel or episode state.
         // Example: Acast's <podaccess:item> wraps premium episodes and contains an
         // <itunes:title> that would otherwise overwrite the podcast channel title.
-        let isNamespaced = !(namespaceURI == nil || namespaceURI!.isEmpty)
+        let isNamespaced = !(namespaceURI?.isEmpty ?? true)
         let isNamespacedItemLike = isNamespaced && elementName == "item"
         if isNamespacedItemLike {
             skipDepth = 1
@@ -328,13 +629,14 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
         case "channel":
             isInChannel = true
             
-        case "item" where (namespaceURI == nil || namespaceURI!.isEmpty) && (qualifiedName == nil || qualifiedName == "item"):
+        case "item" where (namespaceURI?.isEmpty ?? true) && (qualifiedName == nil || qualifiedName == "item"):
             // Guard: Only treat core RSS 2.0 <item> as an episode entry point.
             // Namespaced elements like <podaccess:item> are already handled above
             // by the skipDepth mechanism before we even reach the switch.
             isInItem = true
             currentEpisode = ParsedEpisode()
-            
+            itemTitles = TitleCandidates()
+
         case "enclosure" where isInItem:
             // <enclosure url="..." type="audio/mpeg" />
             if let url = attributes["url"],
@@ -349,7 +651,11 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
                 currentEpisode?.imageUrl = href
             }
             
-        case "image" where !isInItem && isInChannel && (namespaceURI == itunesNS || qualifiedName == "itunes:image"):
+        case "image" where !isInItem && isInChannel && !isInLiveItem && isCoreRSS(namespaceURI, qualifiedName, "image"):
+            // Core RSS <image><url/><title/><link/></image>: its children are ignored until </image>.
+            isInChannelImage = true
+
+        case "image" where !isInItem && isInChannel && !isInLiveItem && (namespaceURI == itunesNS || qualifiedName == "itunes:image"):
             // Channel-level <itunes:image href="..." />
             if let href = attributes["href"] {
                 podcast.logoUrl = href
@@ -379,22 +685,22 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
             
         // MARK: iTunes 1.x tags
             
-        case "category" where !isInItem && isInChannel && (namespaceURI == itunesNS || qualifiedName == "itunes:category"):
-            // <itunes:category text="Technology">
-            //   <itunes:category text="Podcasting" />
-            // </itunes:category>
+        case "category" where !isInItem && isInChannel && !isInChannelImage && !isInLiveItem
+            && (namespaceURI == itunesNS || qualifiedName == "itunes:category"):
             if let text = attributes["text"] {
-                if !isInCategory {
-                    podcast.categories.append(text)
-                    isInCategory = true
+                if itunesCategoryDepth == 0 {
+                    // The view keys rows by name, so keep a repeated top-level category once.
+                    if !podcast.categories.contains(text) { podcast.categories.append(text) }
                 } else {
                     podcast.subcategory = text
                 }
             }
+            // Even a nameless parent keeps its children beneath the show's top-level categories.
+            itunesCategoryDepth += 1
             
         // MARK: Podcasting 2.0 channel-level tags
             
-        case "funding" where !isInItem && isInChannel && (namespaceURI == podcastNS || qualifiedName == "podcast:funding"):
+        case "funding" where !isInItem && isInChannel && !isInLiveItem && (namespaceURI == podcastNS || qualifiedName == "podcast:funding"):
             // <podcast:funding url="https://...">Support this show!</podcast:funding>
             if let url = attributes["url"] {
                 podcast.fundingUrl = url
@@ -404,7 +710,7 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
             // <podcast:guid>... text content ...</podcast:guid>
             break  // text content handled in didEndElement
             
-        case "value" where isInChannel && (namespaceURI == podcastNS || qualifiedName == "podcast:value"):
+        case "value" where isInChannel && !isInLiveItem && (namespaceURI == podcastNS || qualifiedName == "podcast:value"):
             // <podcast:value type="lightning" ...> — just flag presence
             podcast.supportsValue4Value = true
             
@@ -423,6 +729,12 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
                 podcast.liveItemContentLink = href
             }
             
+        case "person" where (namespaceURI == podcastNS || qualifiedName == "podcast:person")
+                && (isInItem || (isInChannel && !isInLiveItem)):
+            // <podcast:person role="guest" group="cast" img="..." href="...">Name</podcast:person>
+            // The name is text content, handled in didEndElement.
+            pendingPersonAttributes = attributes
+
         // MARK: Podcasting 2.0 item-level tags
             
         case "season" where isInItem && (namespaceURI == podcastNS || qualifiedName == "podcast:season"):
@@ -485,14 +797,23 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
         
         if isInItem {
             switch elementName {
-            case "title": currentEpisode?.title = text
+            // With namespace processing on, <itunes:title> and <media:title> also arrive as
+            // "title", and whichever came last used to win. See `TitleCandidates`.
+            case "title" where isCoreRSS(namespaceURI, qualifiedName, "title"):
+                itemTitles.core = text
+                currentEpisode?.title = itemTitles.resolved
+            case "title" where namespaceURI == itunesNS || qualifiedName == "itunes:title":
+                itemTitles.itunes = text
+                currentEpisode?.title = itemTitles.resolved
             case "description", "summary": 
                 if currentEpisode?.description == nil { currentEpisode?.description = text }
             case "encoded" where namespaceURI == "http://purl.org/rss/1.0/modules/content/" || qualifiedName == "content:encoded":
-                // <content:encoded> — prefer over <description> since it usually has richer content
-                currentEpisode?.description = text
+                // <content:encoded> — prefer over <description> since it usually has richer content,
+                // but an empty one must neither erase nor block the description.
+                if !text.isEmpty { currentEpisode?.description = text }
             case "guid": currentEpisode?.guid = text
-            case "link": currentEpisode?.link = text
+            // `<atom:link/>` also arrives as "link", with empty text.
+            case "link" where isCoreRSS(namespaceURI, qualifiedName, "link"): currentEpisode?.link = text
             case "pubDate":
                 currentEpisode?.pubDate = parseRSSDate(text)
             case "duration" where namespaceURI == itunesNS || qualifiedName == "itunes:duration":
@@ -514,6 +835,15 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
             case "episode" where namespaceURI == podcastNS || qualifiedName == "podcast:episode":
                 if let num = Double(text) { currentEpisode?.episodeNumber = num }
                 
+            case "person" where namespaceURI == podcastNS || qualifiedName == "podcast:person":
+                if let person = finishPerson(named: text) {
+                    if (currentEpisode?.persons.count ?? 0) < FeedPerson.maxPerOwner {
+                        currentEpisode?.persons.append(person)
+                    } else {
+                        rssLogger.debug("Dropped an episode's podcast:person beyond the \(FeedPerson.maxPerOwner) kept")
+                    }
+                }
+
             // Podlove Simple Chapters end
             case "chapters" where namespaceURI == pscNS || qualifiedName == "psc:chapters":
                 if !currentInlineChapters.isEmpty {
@@ -522,13 +852,14 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
                 isInPSCChapters = false
                 currentInlineChapters = []
                 
-            case "item" where (namespaceURI == nil || namespaceURI!.isEmpty) && (qualifiedName == nil || qualifiedName == "item"):
+            case "item" where (namespaceURI?.isEmpty ?? true) && (qualifiedName == nil || qualifiedName == "item"):
                 // Mirror of the start-element guard: only close item-parsing mode for
                 // core RSS 2.0 </item>. Namespaced closers like </podaccess:item> are ignored.
                 if var episode = currentEpisode {
-                    // Fallback: use audioUrl as guid if none provided
+                    // Fallback: use audioUrl as guid if none provided, else a synthetic id derived
+                    // from the item itself, so it is the same on every parse.
                     if episode.guid.isEmpty {
-                        episode.guid = episode.audioUrl ?? UUID().uuidString
+                        episode.guid = episode.audioUrl ?? Self.syntheticGuid(for: episode)
                     }
                     episode.feedItemIndex = itemCounter
                     itemCounter += 1
@@ -541,12 +872,28 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
                 isInItem = false
             default: break
             }
+        } else if isInChannel && isInChannelImage {
+            // The RSS image block's title and link are the logo's, never the show's.
+            if elementName == "image" && isCoreRSS(namespaceURI, qualifiedName, "image") {
+                isInChannelImage = false
+            }
+        } else if isInChannel && isInLiveItem {
+            // A <podcast:liveItem>'s own title, link, description, author… belong to the live item, never to the show.
+            // The only tag read in here is the one that ends it.
+            if elementName == "liveItem" && (namespaceURI == podcastNS || qualifiedName == "podcast:liveItem") {
+                isInLiveItem = false
+            }
         } else if isInChannel {
             switch elementName {
-            case "title": podcast.title = text
+            case "title" where isCoreRSS(namespaceURI, qualifiedName, "title"):
+                channelTitles.core = text
+                podcast.title = channelTitles.resolved
+            case "title" where namespaceURI == itunesNS || qualifiedName == "itunes:title":
+                channelTitles.itunes = text
+                podcast.title = channelTitles.resolved
             case "description":
                 if podcast.description == nil { podcast.description = text }
-            case "link": podcast.website = text
+            case "link" where isCoreRSS(namespaceURI, qualifiedName, "link"): podcast.website = text
             case "author" where namespaceURI == itunesNS:
                 podcast.author = text
             case "language": podcast.language = text
@@ -562,7 +909,7 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
             case "new-feed-url" where namespaceURI == itunesNS || qualifiedName == "itunes:new-feed-url":
                 podcast.newFeedUrl = text
             case "category" where namespaceURI == itunesNS || qualifiedName == "itunes:category":
-                isInCategory = false
+                itunesCategoryDepth = max(0, itunesCategoryDepth - 1)
                 
             // Podcasting 2.0 channel tags (text content)
             case "guid" where namespaceURI == podcastNS || qualifiedName == "podcast:guid":
@@ -571,9 +918,14 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
                 if !text.isEmpty { podcast.fundingLabel = text }
             case "publisher" where namespaceURI == podcastNS || qualifiedName == "podcast:publisher":
                 podcast.publisher = text
-            case "liveItem" where namespaceURI == podcastNS || qualifiedName == "podcast:liveItem":
-                isInLiveItem = false
-                
+            case "person" where namespaceURI == podcastNS || qualifiedName == "podcast:person":
+                if let person = finishPerson(named: text) {
+                    if podcast.persons.count < FeedPerson.maxPerOwner {
+                        podcast.persons.append(person)
+                    } else {
+                        rssLogger.debug("Dropped a show's podcast:person beyond the \(FeedPerson.maxPerOwner) kept")
+                    }
+                }
             case "channel":
                 isInChannel = false
             default: break
@@ -584,7 +936,33 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
     }
     
     // MARK: - Helpers
-    
+
+    /// A stable identity for an item with neither a `<guid>` nor an audio enclosure (a video episode, an
+    /// announcement). A random id here gave the item a new identity on every refresh, so `SyncStore` inserted
+    /// it again each time. Two items with the same title and date collapse to one; that is accepted.
+    private static func syntheticGuid(for episode: ParsedEpisode) -> String {
+        let date = episode.pubDate.map { String($0.timeIntervalSince1970) } ?? ""
+        let digest = SHA256.hash(data: Data((episode.title + "\u{1F}" + date).utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "yourpods-synthetic:" + hex.prefix(32)
+    }
+
+    /// Builds the credit from the attributes recorded at the start tag and the element's text, and clears them.
+    /// Nil when no attributes were recorded (a live item's person) or the name is blank.
+    private func finishPerson(named name: String) -> FeedPerson? {
+        defer { pendingPersonAttributes = nil }
+        guard let attributes = pendingPersonAttributes else { return nil }
+        return FeedPerson(name: name, role: attributes["role"], group: attributes["group"],
+                          img: attributes["img"], href: attributes["href"])
+    }
+
+    /// The un-namespaced RSS 2.0 element: no namespace URI and no prefix. An undeclared
+    /// prefix (`<itunes:title>` with no xmlns) also arrives with an empty URI, so the
+    /// qualified name is what tells it apart. Same shape as the `</item>` guard.
+    private func isCoreRSS(_ namespaceURI: String?, _ qualifiedName: String?, _ name: String) -> Bool {
+        (namespaceURI?.isEmpty ?? true) && (qualifiedName == nil || qualifiedName == name)
+    }
+
     /// Returns a priority value for transcript formats: SRT > VTT > JSON > plain/html > unknown
     private func transcriptPriority(_ type: String) -> Int {
         switch type {
@@ -629,10 +1007,25 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
         // HH:MM:SS or MM:SS
         let parts = text.split(separator: ":").compactMap { Int($0) }
         switch parts.count {
-        case 3: return parts[0] * 3600 + parts[1] * 60 + parts[2]
-        case 2: return parts[0] * 60 + parts[1]
+        case 2, 3: return clockSeconds(parts)
         default: return nil
         }
+    }
+
+    /// `[H, M, S]`, `[M, S]` or `[S]` as total seconds, or nil when the total doesn't fit
+    /// in an `Int`. Feed text is remote input: `9999999999999999:00:00` trapped here.
+    private func clockSeconds(_ parts: [Int]) -> Int? {
+        var total = 0
+        for part in parts {
+            let (scaled, scaleOverflow) = total.multipliedReportingOverflow(by: 60)
+            let (sum, sumOverflow) = scaled.addingReportingOverflow(part)
+            guard !scaleOverflow, !sumOverflow else {
+                rssLogger.debug("Clock time \(parts) overflows an Int — dropped")
+                return nil
+            }
+            total = sum
+        }
+        return total
     }
     
     /// Parse Podlove NPT (Normal Play Time) timestamps: "HH:MM:SS.mmm", "HH:MM:SS", "MM:SS"
@@ -657,9 +1050,7 @@ private final class RSSXMLParser: NSObject, XMLParserDelegate {
         
         let segments = timePart.split(separator: ":").compactMap { Int($0) }
         switch segments.count {
-        case 3: return Double(segments[0] * 3600 + segments[1] * 60 + segments[2]) + millis
-        case 2: return Double(segments[0] * 60 + segments[1]) + millis
-        case 1: return Double(segments[0]) + millis
+        case 1...3: return clockSeconds(segments).map { Double($0) + millis }
         default: return millis > 0 ? millis : nil
         }
     }
@@ -676,11 +1067,11 @@ enum RSSError: LocalizedError {
     
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "Invalid feed URL"
-        case .authRequired: return "Feed requires authentication"
-        case .httpError(let code): return "Feed request failed (\(code))"
-        case .parseFailed(let msg): return "Failed to parse feed: \(msg)"
-        case .emptyFeed: return "Feed returned no content"
+        case .invalidURL: return NetworkErrorCopy.feedInvalidURL
+        case .authRequired: return NetworkErrorCopy.feedAuthRequired
+        case .httpError(let code): return NetworkErrorCopy.feedRequestFailed(String(code))
+        case .parseFailed(let msg): return NetworkErrorCopy.feedParseFailed(msg)
+        case .emptyFeed: return NetworkErrorCopy.feedEmpty
         }
     }
 }

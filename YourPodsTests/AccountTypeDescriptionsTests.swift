@@ -19,7 +19,7 @@ final class AccountTypeDescriptionsTests: XCTestCase {
     /// Copy must never hardcode a price. App Store prices differ by storefront and
     /// currency, and they change; the only correct source is the localized price
     /// StoreKit hands back through `SubscriptionManager.localizedPrice`. A literal
-    /// "$30/year" in shipped copy is wrong for most of the world the moment it ships.
+    /// dollar price in shipped copy is wrong for most of the world the moment it ships.
     func testProCopyDoesNotHardcodeAPrice() {
         let copy = [
             AccountTypeDescriptions.yourPodsPro.subtitle.key,

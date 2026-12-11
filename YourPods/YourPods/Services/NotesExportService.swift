@@ -2,25 +2,27 @@ import Foundation
 import os
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// Export annotations as Markdown, Obsidian URI, or Nextcloud zip.
 ///
-/// Format matches the web's `exportUtils.ts` for cross-platform parity.
+/// Each episode is YAML front matter, then the episode's notes.
 struct NotesExportService {
     private static let logger = Logger(subsystem: "com.yourpods", category: "notes.export")
 
     // MARK: - Markdown Export
 
-    /// Generate a single Markdown string with YAML frontmatter, grouped by episode.
-    /// Format matches web's `exportUtils.ts`.
+    /// Generate a single Markdown string grouped by episode: each episode's per-episode Markdown (YAML front matter, then
+    /// the episode's notes), followed by a blank line.
     static func exportAsMarkdown(annotations: [Annotation]) -> String {
         guard !annotations.isEmpty else { return "" }
 
         // Group by episodeUrl, preserving order of first appearance
         var episodeOrder: [String] = []
         var grouped: [String: [Annotation]] = [:]
-        for annotation in annotations where !annotation.deleted {
+        for annotation in annotations where !annotation.isSoftDeleted {
             if grouped[annotation.episodeUrl] == nil {
                 episodeOrder.append(annotation.episodeUrl)
             }
@@ -31,49 +33,7 @@ struct NotesExportService {
         for episodeUrl in episodeOrder {
             guard let notes = grouped[episodeUrl] else { continue }
             let sorted = notes.sorted { $0.timestampSec < $1.timestampSec }
-            guard let first = sorted.first else { continue }
-
-            // YAML frontmatter
-            md += "---\n"
-            md += "podcast: \(first.podcastTitle ?? "Unknown Podcast")\n"
-            md += "episode: \(first.episodeTitle ?? "Unknown Episode")\n"
-            if let dur = first.durationSec {
-                md += "duration: \(formatTime(dur))\n"
-            }
-            md += "feed: \(first.podcastUrl)\n"
-            md += "audio: \(first.episodeUrl)\n"
-            let allTags = Set(sorted.flatMap(\.tags))
-            if !allTags.isEmpty {
-                md += "tags: \(allTags.sorted().joined(separator: ", "))\n"
-            }
-            md += "---\n\n"
-
-            md += "# \(first.episodeTitle ?? "Unknown Episode")\n"
-            md += "**\(first.podcastTitle ?? "Unknown Podcast")**\n\n"
-
-            for (i, note) in sorted.enumerated() {
-                md += "**[\(formatTime(note.timestampSec))]**"
-                if let chapter = note.chapterTitle {
-                    md += " · \(chapter)"
-                }
-                md += "\n\n"
-
-                if let transcript = note.transcriptText {
-                    md += "> \"\(transcript)\"\n\n"
-                }
-
-                md += "\(note.noteText)\n\n"
-
-                if !note.tags.isEmpty {
-                    md += note.tags.map { "#\($0)" }.joined(separator: " ") + "\n\n"
-                }
-
-                if i < sorted.count - 1 {
-                    md += "---\n\n"
-                }
-            }
-
-            md += "\n"
+            md += exportMarkdownForSingleEpisode(notes: sorted) + "\n"
         }
 
         return md
@@ -114,20 +74,21 @@ struct NotesExportService {
         return components.url
     }
 
-    /// Check if Obsidian is installed on the device.
-    static func canOpenObsidian() -> Bool {
+    /// Whether Obsidian is installed: it handles `obsidian://` URLs.
+    @MainActor static func canOpenObsidian() -> Bool {
         #if os(iOS)
         guard let url = URL(string: "obsidian://") else { return false }
         return UIApplication.shared.canOpenURL(url)
         #else
-        return false
+        guard let url = URL(string: "obsidian://") else { return false }
+        return NSWorkspace.shared.urlForApplication(toOpen: url) != nil
         #endif
     }
 
     /// Generate a Markdown file with no YAML frontmatter for Nextcloud export.
     /// One section per episode, matching web's Nextcloud export format.
     static func exportAsNextcloudMarkdown(annotations: [Annotation]) -> Data? {
-        let liveAnnotations = annotations.filter { !$0.deleted }
+        let liveAnnotations = annotations.filter { !$0.isSoftDeleted }
         guard !liveAnnotations.isEmpty else { return nil }
 
         let grouped = Dictionary(grouping: liveAnnotations) { $0.episodeUrl }
@@ -160,7 +121,7 @@ struct NotesExportService {
     /// Returns nil if notes or vaultName are empty.
     static func obsidianPerEpisodeURI(notes: [Annotation], vaultName: String) -> URL? {
         guard !vaultName.isEmpty else { return nil }
-        let liveNotes = notes.filter { !$0.deleted }
+        let liveNotes = notes.filter { !$0.isSoftDeleted }
         guard let first = liveNotes.first else { return nil }
 
         let sorted = liveNotes.sorted { $0.timestampSec < $1.timestampSec }
@@ -191,7 +152,7 @@ struct NotesExportService {
     /// Returns nil if notes or vaultName are empty.
     static func obsidianDailyNoteURI(notes: [Annotation], vaultName: String) -> URL? {
         guard !vaultName.isEmpty else { return nil }
-        let liveNotes = notes.filter { !$0.deleted }
+        let liveNotes = notes.filter { !$0.isSoftDeleted }
         guard !liveNotes.isEmpty else { return nil }
 
         let sorted = liveNotes.sorted { $0.timestampSec < $1.timestampSec }
@@ -221,7 +182,7 @@ struct NotesExportService {
     /// Returns one `ExportedNoteFile` per unique episode URL.
     /// Excludes deleted annotations.
     static func exportPerEpisodeFiles(annotations: [Annotation]) -> [ExportedNoteFile] {
-        let liveAnnotations = annotations.filter { !$0.deleted }
+        let liveAnnotations = annotations.filter { !$0.isSoftDeleted }
         guard !liveAnnotations.isEmpty else { return [] }
 
         // Group by episode URL, preserving first-seen order
@@ -256,17 +217,20 @@ struct NotesExportService {
     private static func exportMarkdownForSingleEpisode(notes: [Annotation]) -> String {
         guard let first = notes.first else { return "" }
 
+        // Every value is a quoted YAML string: a title with ": " or a leading `#`, `[` or `{`, or an unquoted `1:00:00`
+        // (a YAML 1.1 sexagesimal integer), would otherwise break or change the front matter.
+        let yaml = EpisodeNoteText.yamlString
         var md = "---\n"
-        md += "podcast: \(first.podcastTitle ?? "Unknown Podcast")\n"
-        md += "episode: \(first.episodeTitle ?? "Unknown Episode")\n"
+        md += "podcast: \(yaml(first.podcastTitle ?? "Unknown Podcast"))\n"
+        md += "episode: \(yaml(first.episodeTitle ?? "Unknown Episode"))\n"
         if let dur = first.durationSec {
-            md += "duration: \(formatTime(dur))\n"
+            md += "duration: \(yaml(formatTime(dur)))\n"
         }
-        md += "feed: \(first.podcastUrl)\n"
-        md += "audio: \(first.episodeUrl)\n"
+        md += "feed: \(yaml(first.podcastUrl))\n"
+        md += "audio: \(yaml(first.episodeUrl))\n"
         let allTags = Set(notes.flatMap(\.tags))
         if !allTags.isEmpty {
-            md += "tags: \(allTags.sorted().joined(separator: ", "))\n"
+            md += "tags: [\(allTags.sorted().map(yaml).joined(separator: ", "))]\n"
         }
         md += "---\n\n"
 

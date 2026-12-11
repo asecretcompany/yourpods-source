@@ -32,8 +32,8 @@ final class SideChannelMatchingTests: XCTestCase {
     private let urlOnlyGuid = "url-only-ep-guid"
     private let urlOnlyUrl = "https://cdn.example.com/url-only-ep.mp3"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -58,12 +58,12 @@ final class SideChannelMatchingTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         service = nil
         podcast = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func episode(guid: String) -> Episode? {
@@ -94,10 +94,18 @@ final class SideChannelMatchingTests: XCTestCase {
     }
 
     func test_hidden_matchesByAudioUrl_whenTheServerHasNoGuid() {
-        service.applyHiddenChanges([HiddenStateChange(guid: urlOnlyUrl, hidden: true)])
+        service.applyHiddenChanges([HiddenStateChange(guid: urlOnlyUrl, hidden: true)], origin: .serverDelta)
 
-        XCTAssertEqual(episode(guid: urlOnlyGuid)?.isPlayed, true,
-                       "hiding marks played locally, so a missed match leaves the episode visible")
+        // Asserted through hidden-ness, not through `isPlayed`. Hiding used to
+        // mark the episode played, which made the played flag a usable proxy for
+        // "the key matched" — it no longer is, and hidden-ness is the state this
+        // call actually owns. The key is normalized to the episode's own guid,
+        // so every reader (and the un-hide path) can find it.
+        XCTAssertTrue(service.isHidden(guid: urlOnlyGuid),
+                      "a NULL-guid hide is keyed by episodeUrl; matching it against local "
+                      + "GUIDs alone would drop it silently while the server counts it delivered")
+        XCTAssertEqual(episode(guid: urlOnlyGuid)?.isPlayed, false,
+                       "and it must not forge a play on the way through")
     }
 
     // MARK: - Case-insensitive GUIDs
@@ -136,5 +144,85 @@ final class SideChannelMatchingTests: XCTestCase {
 
         XCTAssertEqual(episode(guid: guidEpisodeGuid)?.isPlayed, false,
                        "the other episode was completed by a URL that is not its own")
+    }
+
+    // MARK: - A whole window at once
+
+    /// Scenario: one pulled window mixes every key shape. Each key resolves on its own rung of the ladder, from the
+    /// batched fetches, and a key that names nothing still changes nothing.
+    func test_completed_oneWindowOfMixedKeys_resolvesEachOnItsOwnRung() {
+        let other = Episode(guid: "plain-guid", title: "Episode", audioUrl: "https://cdn.example.com/plain.mp3",
+                            pubDate: Date(), durationSeconds: 1800, podcast: podcast)
+        let untouched = Episode(guid: "untouched-guid", title: "Episode", audioUrl: "https://cdn.example.com/untouched.mp3",
+                                pubDate: Date(), durationSeconds: 1800, podcast: podcast)
+        context.insert(other)
+        context.insert(untouched)
+        try! context.save()
+
+        service.applyCompletedChanges([
+            CompletedStateChange(guid: "plain-guid"),                    // exact GUID
+            CompletedStateChange(guid: guidEpisodeGuid.lowercased()),    // case-folded GUID
+            CompletedStateChange(guid: urlOnlyUrl),                      // audio URL
+            CompletedStateChange(guid: "https://cdn.example.com/nothing.mp3"),
+        ])
+
+        XCTAssertEqual(other.isPlayed, true, "exact GUID")
+        XCTAssertEqual(episode(guid: guidEpisodeGuid)?.isPlayed, true, "case-folded GUID")
+        XCTAssertEqual(episode(guid: urlOnlyGuid)?.isPlayed, true, "audio URL")
+        XCTAssertEqual(untouched.isPlayed, false, "a key that names nothing changes nothing")
+    }
+
+    /// The audio-URL rung of the batch is ONE set-membership fetch the store accepts. `nil` would mean the predicate
+    /// threw and every URL-keyed row silently fell back to a fetch per key.
+    func test_batchedAudioUrlFetch_isAcceptedByTheStore_andScopedToSubscriptions() throws {
+        let stranger = Podcast(url: "https://feeds.example.com/unsubscribed.xml", title: "Unsubscribed")
+        context.insert(stranger)
+        context.insert(Episode(guid: "stranger-guid", title: "Episode", audioUrl: "https://cdn.example.com/stranger.mp3",
+                               pubDate: Date(), durationSeconds: 1800, podcast: stranger))
+        try context.save()
+
+        let found = try XCTUnwrap(service.subscribedEpisodes(forAudioUrls: [
+            urlOnlyUrl, "https://cdn.example.com/stranger.mp3", "https://cdn.example.com/nothing.mp3",
+        ]), "the store rejected the set-membership predicate")
+
+        XCTAssertEqual(found.mapValues(\.guid), [urlOnlyUrl: urlOnlyGuid],
+                       "only an episode reached through `subscriptions` counts")
+    }
+
+    // MARK: - A GUID two subscribed shows share
+
+    /// Scenario: shows A and B, subscribed in that order, both carry an episode with GUID "1" (feeds number their items;
+    /// an ad-free feed repeats the free feed's GUIDs). A side-channel row keyed "1" belongs to the show that had it
+    /// first: with last-wins, subscribing to B would move A's history onto B.
+    func test_sharedGuid_appliesToTheFirstSubscribedShow_onEveryChannel() {
+        let showA = Podcast(url: "https://feeds.example.com/a.xml", title: "A")
+        let showB = Podcast(url: "https://feeds.example.com/b.xml", title: "B")
+        context.insert(showA)
+        context.insert(showB)
+        let inA = Episode(guid: "1", title: "A1", audioUrl: "https://cdn.example.com/a1.mp3",
+                          pubDate: Date(), durationSeconds: 1800, podcast: showA)
+        let inB = Episode(guid: "1", title: "B1", audioUrl: "https://cdn.example.com/b1.mp3",
+                          pubDate: Date(), durationSeconds: 1800, podcast: showB)
+        context.insert(inA)
+        context.insert(inB)
+        try! context.save()
+        let shared = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [showA, showB] },
+            syncClientProvider: { nil },
+            profileIdProvider: { "test-side-channel-shared" },
+            deviceIdProvider: { "yourpods-iPhone-side" }
+        )
+
+        XCTAssertEqual(shared.episodesForSideChannelKeys(["1"])["1"]?.title, "A1", "a window's keys: first subscribed wins")
+        shared.applyCompletedChanges([CompletedStateChange(guid: "1")])
+
+        XCTAssertEqual(inA.isPlayed, true, "the row lands on the show subscribed first")
+        XCTAssertEqual(inB.isPlayed, false, "and never on the show subscribed after it")
+
+        inB.isPlayed = true
+        shared.applyUncompletedChanges([UncompletedStateChange(guid: "1")])
+        XCTAssertEqual(inA.isPlayed, false, "un-completed: the first subscribed")
+        XCTAssertEqual(inB.isPlayed, true, "un-completed: the later show is untouched")
     }
 }

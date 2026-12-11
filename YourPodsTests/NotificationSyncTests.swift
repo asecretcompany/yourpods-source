@@ -66,7 +66,7 @@ final class NotificationSyncTests: XCTestCase {
             updatedAt: nil
         )
 
-        settings.applyFromProfile(serverSettings, profileName: testProfile)
+        settings.applyFromProfileConfirmingPush(serverSettings, profileName: testProfile)
 
         XCTAssertTrue(settings.newEpisodeNotificationsEnabled,
                       "applyFromProfile must set newEpisodeNotificationsEnabled from server payload")
@@ -80,7 +80,7 @@ final class NotificationSyncTests: XCTestCase {
         settings.newEpisodeNotificationsEnabled = true
 
         // First sync seeds the base from the server (server says ON).
-        settings.applyFromProfile(ProProfileSettings(
+        settings.applyFromProfileConfirmingPush(ProProfileSettings(
             profileName: testProfile,
             payload: ["newEpisodeNotificationsEnabled": .bool(true)],
             updatedAt: nil
@@ -88,7 +88,7 @@ final class NotificationSyncTests: XCTestCase {
         XCTAssertTrue(settings.newEpisodeNotificationsEnabled)
 
         // Web turns it OFF; local was not touched since the seed → adopt the server change.
-        settings.applyFromProfile(ProProfileSettings(
+        settings.applyFromProfileConfirmingPush(ProProfileSettings(
             profileName: testProfile,
             payload: ["newEpisodeNotificationsEnabled": .bool(false)],
             updatedAt: nil
@@ -106,7 +106,7 @@ final class NotificationSyncTests: XCTestCase {
         settings.newEpisodeNotificationsEnabled = true
 
         // First sync seeds base (server ON).
-        settings.applyFromProfile(ProProfileSettings(
+        settings.applyFromProfileConfirmingPush(ProProfileSettings(
             profileName: testProfile,
             payload: ["newEpisodeNotificationsEnabled": .bool(true)],
             updatedAt: nil
@@ -114,7 +114,7 @@ final class NotificationSyncTests: XCTestCase {
 
         // User turns it OFF locally; server still reports the old ON value.
         settings.newEpisodeNotificationsEnabled = false
-        let push = settings.applyFromProfile(ProProfileSettings(
+        let push = settings.applyFromProfileConfirmingPush(ProProfileSettings(
             profileName: testProfile,
             payload: ["newEpisodeNotificationsEnabled": .bool(true)],
             updatedAt: nil

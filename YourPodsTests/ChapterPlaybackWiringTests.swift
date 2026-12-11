@@ -198,7 +198,7 @@ final class ChapterPlaybackWiringTests: XCTestCase {
         XCTAssertNil(manager.currentArtworkChapterIndex)
     }
 
-    // MARK: - onChapterChanged is a plain consumer slot (round 3 fix: attach must not occupy it)
+    // MARK: - onChapterChanged is a plain consumer slot (attach must not occupy it)
     //
     // History: `attach(to:)` used to install the internal artwork wiring by
     // wrapping `onChapterChanged` itself ("existing handler runs first,
@@ -363,9 +363,14 @@ final class ChapterPlaybackWiringTests: XCTestCase {
     /// Confirmed by making that exact edit and observing the failure.
     func test_onPositionChanged_drivesUpdatePosition() async {
         let manager = AudioManager()
+        // A real tick only ever comes for the current item, and `attach(to:)`'s cold-launch seed (`whenQueueReady`) reloads
+        // whatever `currentItem` is once the async queue restoration lands, which can be in the middle of the `load` below.
+        // With no current item that reload is `load(for: nil)`, which clears the chapters this test just loaded.
+        let item = makeItem()
+        manager.currentItem = item
         let sut = coordinator(threeChapters())
         sut.attach(to: manager)
-        await sut.load(for: makeItem())
+        await sut.load(for: item)
 
         manager.onPositionChanged?(90)   // simulates a real periodic-observer tick
 

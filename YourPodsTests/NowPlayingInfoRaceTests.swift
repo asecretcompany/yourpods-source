@@ -13,14 +13,14 @@ import MediaPlayer
 @MainActor
 final class NowPlayingInfoRaceTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String) -> QueueItem {
@@ -84,6 +84,8 @@ final class NowPlayingInfoRaceTests: XCTestCase {
 
         // ...and the periodic progress observer advances the elapsed time AFTER
         // the metadata update but BEFORE the async artwork load completes.
+        // The observer moves the engine's position as well: an artwork write carries the position as it is now.
+        manager.testableSetPlaybackState(position: 120, duration: 3600)
         var live = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         live[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 120.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = live

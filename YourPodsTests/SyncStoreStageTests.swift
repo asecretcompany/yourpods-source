@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import os
 @testable import YourPods
 
 /// Tests for `SyncStore` Stages 1–3: episode action apply, feed result apply,
@@ -8,7 +9,10 @@ import SwiftData
 /// These tests verify the actual background-actor paths that production uses,
 /// including cross-context visibility (main sees background writes after reconcile).
 ///
-/// NOT `@MainActor` — exercises the actor in its natural isolation.
+/// The test class is `@MainActor` (Swift 6 mode): the main context and the models read from it
+/// never leave the main actor. `SyncStore` is an actor, so every `await store.…` call still
+/// runs on the actor's own executor, exactly as before.
+@MainActor
 final class SyncStoreStageTests: XCTestCase {
 
     private var container: ModelContainer!
@@ -53,23 +57,19 @@ final class SyncStoreStageTests: XCTestCase {
     }
 
     private func mainContextEpisodes(forPodcastUrl url: String) async -> [Episode] {
-        await MainActor.run {
-            // Fetch Episodes DIRECTLY — don't traverse the Podcast.episodes
-            // relationship, which may be stale in in-memory stores after
-            // cross-context saves (relationship cache isn't invalidated).
-            let descriptor = FetchDescriptor<Episode>(
-                predicate: #Predicate { $0.podcast?.url == url },
-                sortBy: [SortDescriptor(\.guid)]
-            )
-            return (try? container.mainContext.fetch(descriptor)) ?? []
-        }
+        // Fetch Episodes DIRECTLY — don't traverse the Podcast.episodes
+        // relationship, which may be stale in in-memory stores after
+        // cross-context saves (relationship cache isn't invalidated).
+        let descriptor = FetchDescriptor<Episode>(
+            predicate: #Predicate { $0.podcast?.url == url },
+            sortBy: [SortDescriptor(\.guid)]
+        )
+        return (try? container.mainContext.fetch(descriptor)) ?? []
     }
 
     private func mainContextPodcasts() async -> [Podcast] {
-        await MainActor.run {
-            let descriptor = FetchDescriptor<Podcast>()
-            return try! container.mainContext.fetch(descriptor)
-        }
+        let descriptor = FetchDescriptor<Podcast>()
+        return try! container.mainContext.fetch(descriptor)
     }
 
     // MARK: - Stage 1: Episode Action Apply
@@ -165,6 +165,54 @@ final class SyncStoreStageTests: XCTestCase {
         for ep in refreshed {
             XCTAssertEqual(ep.listenedSeconds, 300,
                            "deviceWins should keep local position when > 0")
+        }
+    }
+
+    /// Same-device suppression, on the actor production actually applies through.
+    ///
+    /// `EpisodeActionSyncService` has a twin of this branch; this one is the background
+    /// path (`applyEpisodeActionsCore` delegates here whenever a `SyncStore` is wired,
+    /// which it always is in the app), and it had no coverage of its own — disabling it
+    /// left the entire Full plan green.
+    ///
+    /// Both rows use the same positions and the same threshold-crossing gap. The only
+    /// difference is whether the action's stamp is the identity the store is told is ours,
+    /// so the foreign row is what proves the window can still see a conflict at all.
+    func test_applyEpisodeActions_sameDeviceStamp_suppressesConflictAndAdoptsMax() async {
+        let thisInstall = "yourpods-iPhone-testinst"
+
+        for (index, row) in [
+            (stamp: thisInstall, expectedConflicts: 0, expectedPosition: 680, label: "this install"),
+            (stamp: "other-ipad", expectedConflicts: 3, expectedPosition: 200, label: "another device"),
+        ].enumerated() {
+            let url = await seedPodcast(url: "https://example.com/feed-same-device-\(index)",
+                                        listenedSeconds: 200)
+            let store = SyncStore(container: container)
+
+            let episodes = await mainContextEpisodes(forPodcastUrl: url)
+            var actionMap: [String: EpisodeAction] = [:]
+            for ep in episodes {
+                actionMap[ep.guid] = EpisodeAction(
+                    podcast: url, episode: ep.audioUrl ?? "",
+                    guid: ep.guid, action: "play",
+                    timestamp: Int(Date().timeIntervalSince1970),
+                    position: 680, started: 0, total: 3600, device: row.stamp
+                )
+            }
+
+            let outcome = await store.applyEpisodeActions(
+                actionMap: actionMap, strategy: .ask, deviceId: thisInstall
+            )
+
+            XCTAssertEqual(outcome.conflicts.count, row.expectedConflicts,
+                           "\(row.label): expected \(row.expectedConflicts) conflict(s) over a 480s gap")
+
+            await MainActor.run { container.mainContext.refreshAllFromStore() }
+            for ep in await mainContextEpisodes(forPodcastUrl: url) {
+                XCTAssertEqual(ep.listenedSeconds, row.expectedPosition,
+                               "\(row.label): \(ep.guid) should be at \(row.expectedPosition)s — " +
+                               "suppression adopts max(200, 680); an unresolved conflict changes nothing")
+            }
         }
     }
 
@@ -296,6 +344,70 @@ final class SyncStoreStageTests: XCTestCase {
                       "Episode at 97% should be marked played")
     }
 
+    /// Scenario: a gPodder cross-device finish reaches `isPlayed` through the real
+    /// background apply, and the two rows that must NOT complete stay unplayed in the
+    /// same pass.
+    ///
+    /// gPodder carries no explicit completed flag, so "another client finished this"
+    /// arrives only as `position == that client's own total`. When the local feed
+    /// duration overstates the real audio (2700s claimed vs 2550s of audio) the
+    /// max-based threshold (2565s) can never be cleared and the episode stays unplayed.
+    ///
+    /// What this test covers: the completion decision as it reaches persisted state.
+    /// What it does NOT cover: the pull-merge staleness/echo rules that decide whether a
+    /// row is seated in the action map at all (`EpisodeActionSinceTokenTests`), and the
+    /// `action:"new"` branch, which returns before this decision is reached.
+    ///
+    /// ep-1 is the positive control: it proves this observation window sees a completion
+    /// when one happens, so "ep-2/ep-3 not played" is a real absence and not a blind
+    /// harness.
+    func test_applyEpisodeActions_marksPlayedAtReportedTotalEnd_butNotOnStaleOrOvershotTotals() async {
+        let url = await seedPodcast(url: "https://example.com/feed-crossdevice",
+                                    episodeCount: 3, durationSeconds: 2700)
+        let store = SyncStore(container: container)
+
+        let episodes = await mainContextEpisodes(forPodcastUrl: url)
+        XCTAssertEqual(episodes.count, 3, "Precondition: three seeded episodes")
+        let finished = episodes[0]      // ep-1: genuine cross-device finish
+        let staleTotal = episodes[1]    // ep-2: position at the end of an incredible total
+        let overshot = episodes[2]      // ep-3: position past the reported total
+
+        func action(_ ep: Episode, position: Int, total: Int) -> EpisodeAction {
+            EpisodeAction(
+                podcast: url, episode: ep.audioUrl ?? "",
+                guid: ep.guid, action: "play",
+                timestamp: Int(Date().timeIntervalSince1970),
+                position: position, started: 0, total: total, device: "other-device"
+            )
+        }
+
+        let actionMap: [String: EpisodeAction] = [
+            // Real audio is 2550s; the feed claims 2700s. This is a finish.
+            finished.guid: action(finished, position: 2550, total: 2550),
+            // 1750s is 64% of the known duration — not this episode's length, so its
+            // "end" carries no completion signal (frozen/stale QueueItem duration).
+            staleTotal.guid: action(staleTotal, position: 1750, total: 1750),
+            // Position beyond the reported total: the total is demonstrably wrong.
+            overshot.guid: action(overshot, position: 2000, total: 1900)
+        ]
+
+        let outcome = await store.applyEpisodeActions(
+            actionMap: actionMap, strategy: .serverWins, deviceId: "this-device"
+        )
+
+        XCTAssertEqual(outcome.newlyPlayedGuids, [finished.guid],
+                       "Only the episode finished at its reported total's end may be newly played")
+
+        await MainActor.run { container.mainContext.refreshAllFromStore() }
+        let refreshed = await mainContextEpisodes(forPodcastUrl: url)
+        XCTAssertTrue(refreshed[0].isPlayed,
+                      "position == the reported total must persist isPlayed even when the feed overstates duration")
+        XCTAssertFalse(refreshed[1].isPlayed,
+                       "A total 64% of the known duration is not this episode's end — must stay unplayed")
+        XCTAssertFalse(refreshed[2].isPlayed,
+                       "A position past the reported total is not a finish — must stay unplayed")
+    }
+
     /// Ask strategy with large diff from different device should produce conflict.
     func test_applyEpisodeActions_ask_producesConflict() async {
         let url = await seedPodcast(url: "https://example.com/feed-ask",
@@ -325,17 +437,21 @@ final class SyncStoreStageTests: XCTestCase {
         XCTAssertEqual(outcome.conflicts[0].serverPosition, 1500)
     }
 
-    /// Cancellation before start should return empty.
+    /// A cancelled apply writes nothing. The action matches a seeded episode, so without
+    /// the cancellation gates this would update 1 row. The task spins (yielding, no sleep)
+    /// until its cancellation is visible, so the apply always starts already cancelled.
     func test_applyEpisodeActions_respectsCancellation() async {
         let url = await seedPodcast(url: "https://example.com/feed-cancel")
         let store = SyncStore(container: container)
+        let guid = "ep-1-\(url)"
 
         let task = Task {
+            while !Task.isCancelled { await Task.yield() }
             return await store.applyEpisodeActions(
-                actionMap: ["dummy": EpisodeAction(
-                    podcast: url, episode: "", guid: "dummy",
-                    action: "play", timestamp: 0, position: 999,
-                    started: nil, total: nil, device: nil
+                actionMap: [guid: EpisodeAction(
+                    podcast: url, episode: "https://example.com/\(url)/ep1.mp3", guid: guid,
+                    action: "play", timestamp: Int(Date().timeIntervalSince1970), position: 999,
+                    started: 0, total: 3600, device: "test"
                 )],
                 strategy: .serverWins, deviceId: "test"
             )
@@ -343,8 +459,7 @@ final class SyncStoreStageTests: XCTestCase {
         task.cancel()
         let outcome = await task.value
 
-        XCTAssertEqual(outcome.updatedCount, 0,
-                       "Cancelled task should produce empty outcome")
+        XCTAssertEqual(outcome.updatedCount, 0, "Cancelled task should produce empty outcome")
     }
 
     /// Store health check failure should return empty.
@@ -388,7 +503,7 @@ final class SyncStoreStageTests: XCTestCase {
             ]
         )
 
-        let outcome = await store.applyFeedResults([feedResult])
+        let outcome = await store.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         XCTAssertEqual(outcome.newEpisodeGuids.count, 2,
                        "Should report 2 new episode GUIDs")
@@ -420,7 +535,7 @@ final class SyncStoreStageTests: XCTestCase {
             episodes: [ParsedEpisode(guid: "ep-1-\(url)", title: "Existing")]
         )
 
-        _ = await store.applyFeedResults([feedResult])
+        _ = await store.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         await MainActor.run { container.mainContext.refreshAllFromStore() }
         let podcasts = await mainContextPodcasts()
@@ -444,7 +559,7 @@ final class SyncStoreStageTests: XCTestCase {
             episodes: [ParsedEpisode(guid: "ep-1-\(url)", title: "Episode 1")]
         )
 
-        _ = await store.applyFeedResults([feedResult])
+        _ = await store.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         await MainActor.run { container.mainContext.refreshAllFromStore() }
         let episodes = await mainContextEpisodes(forPodcastUrl: url)
@@ -472,7 +587,7 @@ final class SyncStoreStageTests: XCTestCase {
             episodes: [ParsedEpisode(guid: "ep-1-\(url)", title: "Episode 1")]
         )
 
-        let outcome = await store.applyFeedResults([feedResult])
+        let outcome = await store.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         XCTAssertEqual(outcome.urlMigrations.count, 1)
         XCTAssertEqual(outcome.urlMigrations[0].oldUrl, "https://example.com/old-feed")
@@ -509,7 +624,7 @@ final class SyncStoreStageTests: XCTestCase {
                                      audioUrl: "https://example.com/stale.mp3")]
         )
 
-        _ = await store.applyFeedResults([feedResult])
+        _ = await store.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
 
         await MainActor.run { container.mainContext.refreshAllFromStore() }
         let episodes = await mainContextEpisodes(forPodcastUrl: url)
@@ -527,7 +642,7 @@ final class SyncStoreStageTests: XCTestCase {
                 FeedFetchResult(url: url, authHeader: nil,
                                parsed: ParsedPodcast(title: "X"),
                                episodes: [ParsedEpisode(guid: "new", title: "New")])
-            ])
+            ], discoveryOwner: "test-feed-discoveries")
         }
         task.cancel()
         let outcome = await task.value
@@ -607,9 +722,7 @@ final class SyncStoreStageTests: XCTestCase {
         XCTAssertNil(deleted, "Deleted podcast should not be visible")
 
         // Episodes should also be gone (cascade)
-        let allEpisodes = await MainActor.run {
-            try! container.mainContext.fetch(FetchDescriptor<Episode>())
-        }
+        let allEpisodes = try! container.mainContext.fetch(FetchDescriptor<Episode>())
         let orphans = allEpisodes.filter { $0.podcastUrl == url }
         XCTAssertTrue(orphans.isEmpty,
                       "Cascade delete should remove all episodes")
@@ -650,6 +763,44 @@ final class SyncStoreStageTests: XCTestCase {
         for (i, url) in inserted.enumerated() {
             let pod = podcasts.first(where: { $0.url == url })
             XCTAssertEqual(pod?.sortOrder, i + 1)
+        }
+    }
+
+    // MARK: - Audit 05.12: rows deleted while the apply was suspended
+
+    /// The apply fetches every podcast once, then suspends per podcast (the provider hop, the yield). `SyncStore` is an
+    /// actor, so a server-removal `deletePodcasts` can run in that gap; the rows it deleted must not be applied or counted.
+    func test_applyEpisodeActions_skipsAPodcastDeletedDuringTheProviderHop() async throws {
+        // Both seeding orders: the apply walks the podcasts in fetch order, which the store does not promise.
+        for goneSeededFirst in [true, false] {
+            container = try ModelContainer(for: Podcast.self, Episode.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let keep = "https://example.com/keep", gone = "https://example.com/gone"
+            for url in goneSeededFirst ? [gone, keep] : [keep, gone] {
+                _ = await seedPodcast(url: url, episodeCount: 2)
+            }
+            let store = SyncStore(container: container)
+            var map: [String: EpisodeAction] = [:]
+            for url in [keep, gone] {
+                for ep in await mainContextEpisodes(forPodcastUrl: url) {
+                    map[ep.guid] = EpisodeAction(podcast: url, episode: ep.audioUrl ?? "", guid: ep.guid, action: "play",
+                        timestamp: Int(Date().timeIntervalSince1970), position: 500, started: 0, total: 3600, device: "other")
+                }
+            }
+            let first = OSAllocatedUnfairLock(initialState: true)      // a @Sendable provider cannot mutate a captured var
+            let outcome = await store.applyEpisodeActions(actionMap: map, strategy: .serverWins, deviceId: "test",
+                currentlyPlayingGuidProvider: { @MainActor in
+                    let isFirst = first.withLock { value in defer { value = false }; return value }
+                    if isFirst {
+                        let deleted = await store.deletePodcasts(urls: [gone])
+                        XCTAssertTrue(deleted, "precondition: the delete ran and saved")
+                    }
+                    return nil
+                })
+
+            XCTAssertFalse(first.withLock { $0 }, "precondition: the provider hop ran")
+            XCTAssertEqual(outcome.updatedCount, 2,
+                           "only the surviving podcast's two episodes may be applied (gone seeded first: \(goneSeededFirst))")
         }
     }
 }

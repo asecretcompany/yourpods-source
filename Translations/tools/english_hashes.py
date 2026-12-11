@@ -18,7 +18,6 @@ Running it to silence a failure without re-reading the translations is the one
 way to make this file worse than useless.
 """
 import argparse
-import glob
 import hashlib
 import json
 import os
@@ -68,7 +67,7 @@ def translated_languages(entry):
 def current():
     """catalog -> {key: {'english': digest, 'languages': [...]}} for translated keys."""
     out = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "**", "*.xcstrings"), recursive=True)):
+    for path in xcstrings.catalog_paths(ROOT):
         relative = os.path.relpath(path, ROOT)
         catalog = xcstrings.load(path)
         rows = {}

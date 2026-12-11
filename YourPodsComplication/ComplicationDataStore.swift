@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Lightweight model for an Up Next queue item in the widget.
 struct WidgetUpNextItem: Codable, Equatable {
@@ -121,11 +122,69 @@ struct ComplicationData: Codable {
     }
 }
 
+/// The listener's skip-forward / skip-back intervals, as the Home Screen widget and the Live Activity
+/// show and apply them.
+///
+/// Stored apart from ``ComplicationData``: that struct is rebuilt and rewritten from the app on every
+/// playback push, so a copy of the intervals inside it would be reset to the defaults by the next tick.
+/// The app writes these only when the listener changes them (and once at launch).
+struct WidgetSkipIntervals: Equatable {
+    var forward: Int
+    var backward: Int
+
+    /// What the app uses until the listener changes it, and what a widget shows before the app has
+    /// ever written (an older app build, a fresh install).
+    static let `default` = WidgetSkipIntervals(forward: 30, backward: 15)
+
+    enum Direction { case forward, backward }
+
+    /// SF Symbols draws the circular skip arrow with these numbers only; any other interval gets the
+    /// plain arrow, never a glyph that claims a different number.
+    private static let numberedSymbols: Set<Int> = [5, 10, 15, 30, 45, 60, 75, 90]
+
+    func seconds(_ direction: Direction) -> Int { direction == .forward ? forward : backward }
+
+    func symbolName(_ direction: Direction) -> String {
+        let base = direction == .forward ? "goforward" : "gobackward"
+        let seconds = seconds(direction)
+        return Self.numberedSymbols.contains(seconds) ? "\(base).\(seconds)" : base
+    }
+}
+
+extension ComplicationDataStore {
+    private static let skipForwardKey = "widget_skip_forward_seconds"
+    private static let skipBackwardKey = "widget_skip_backward_seconds"
+
+    /// The intervals the app last wrote, or the defaults for a missing, non-positive or absurd value.
+    func readSkipIntervals() -> WidgetSkipIntervals {
+        func value(_ key: String, fallback: Int) -> Int {
+            guard let stored = defaults?.object(forKey: key) as? Int, (1...600).contains(stored) else { return fallback }
+            return stored
+        }
+        return WidgetSkipIntervals(
+            forward: value(Self.skipForwardKey, fallback: WidgetSkipIntervals.default.forward),
+            backward: value(Self.skipBackwardKey, fallback: WidgetSkipIntervals.default.backward))
+    }
+
+    /// Persists the intervals. Returns `true` if anything was written: an unchanged pair is not
+    /// written again, since every app-group write is a suspension-straddle risk (0xDEAD10CC).
+    @discardableResult
+    func writeSkipIntervals(_ intervals: WidgetSkipIntervals) -> Bool {
+        guard readSkipIntervals() != intervals || defaults?.object(forKey: Self.skipForwardKey) == nil else { return false }
+        defaults?.set(intervals.forward, forKey: Self.skipForwardKey)
+        defaults?.set(intervals.backward, forKey: Self.skipBackwardKey)
+        return true
+    }
+}
+
 /// Reads and writes ``ComplicationData`` to shared `UserDefaults`.
 ///
 /// The App Group identifier must match the one configured in both
 /// targets' entitlements and the Apple Developer portal.
-final class ComplicationDataStore {
+// Concurrency-safety: `defaults` is UserDefaults (documented thread-safe) and never reassigned;
+// `lastWritten`, the only mutable state, lives behind `lastWrittenLock`. The watch app, the iOS
+// app's Live Activity service and the widget intents call `write` from their own threads.
+final class ComplicationDataStore: @unchecked Sendable {
     static let shared = ComplicationDataStore()
 
     /// Must match the App Group configured in the target entitlements.
@@ -145,7 +204,9 @@ final class ComplicationDataStore {
     /// writes that differ only by `lastUpdated`. Every write to the app-group
     /// store is a suspension-straddle risk (0xDEAD10CC); the widget pipeline
     /// re-pushes identical state in bursts, so this collapses a burst to one write.
-    private var lastWritten: ComplicationData?
+    /// The lock also makes check-then-write atomic, so two racing identical writes
+    /// can't both persist.
+    private let lastWrittenLock = OSAllocatedUnfairLock<ComplicationData?>(initialState: nil)
 
     private init() {
         defaults = UserDefaults(suiteName: Self.appGroupId)
@@ -168,11 +229,15 @@ final class ComplicationDataStore {
     /// to count only real app-group writes (e.g. `WriteInstrumentation`).
     @discardableResult
     func write(_ data: ComplicationData) -> Bool {
-        if let lastWritten, lastWritten.isMateriallyEqual(to: data) { return false }
-        guard let encoded = try? JSONEncoder().encode(data) else { return false }
-        defaults?.set(encoded, forKey: key)
-        lastWritten = data
-        return true
+        // withLockUnchecked: the body touches `defaults` (UserDefaults isn't Sendable,
+        // but is thread-safe — see the type's Concurrency-safety note).
+        lastWrittenLock.withLockUnchecked { lastWritten in
+            if let lastWritten, lastWritten.isMateriallyEqual(to: data) { return false }
+            guard let encoded = try? JSONEncoder().encode(data) else { return false }
+            defaults?.set(encoded, forKey: key)
+            lastWritten = data
+            return true
+        }
     }
 
     /// Read the current complication state, or `.empty` if none.

@@ -22,8 +22,8 @@ final class SyncInvariantTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-sync-invariants"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -32,12 +32,12 @@ final class SyncInvariantTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -48,6 +48,7 @@ final class SyncInvariantTests: XCTestCase {
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "episodeActionMap",
             "serverProfiles",
         ]

@@ -4,8 +4,8 @@ import SwiftData
 
 /// Tests for centralized conflict delivery + persistence.
 ///
-/// Root cause R3: conflicts are lost if the user dismisses the app or
-/// the sync sheet doesn't appear. R7-default: non-.ask strategies
+/// Root cause: conflicts were lost if the user dismissed the app or
+/// the sync sheet didn't appear. By default, non-.ask strategies
 /// must suppress conflict UI.
 @MainActor
 final class ConflictDeliveryTests: XCTestCase {
@@ -20,8 +20,8 @@ final class ConflictDeliveryTests: XCTestCase {
     private let testProfileId = "test-conflict-delivery"
     private var conflictFileURL: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -43,7 +43,7 @@ final class ConflictDeliveryTests: XCTestCase {
             .appendingPathComponent("test-conflicts-\(UUID().uuidString).json")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         try? FileManager.default.removeItem(at: conflictFileURL)
         downloadManager = nil
@@ -53,7 +53,7 @@ final class ConflictDeliveryTests: XCTestCase {
         podcastManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -67,7 +67,8 @@ final class ConflictDeliveryTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeConflict(guid: String, localPos: Int = 100, serverPos: Int = 500,
-                               serverTimestamp: Int = 1000, count: Int = 1) -> SyncConflict {
+                               serverTimestamp: Int = 1000, count: Int = 1,
+                               serverOriginated: Bool = false) -> SyncConflict {
         SyncConflict(
             episodeGuid: guid,
             episodeTitle: "Episode \(guid)",
@@ -79,7 +80,8 @@ final class ConflictDeliveryTests: XCTestCase {
             serverPosition: serverPos,
             serverTimestamp: serverTimestamp,
             totalDuration: 3600,
-            occurrenceCount: count
+            occurrenceCount: count,
+            isServerOriginated: serverOriginated
         )
     }
 
@@ -111,6 +113,33 @@ final class ConflictDeliveryTests: XCTestCase {
                        "Same guid must be deduped")
         XCTAssertEqual(playerManager.pendingConflicts.first?.serverTimestamp, 2000,
                        "Must keep the newer server timestamp")
+    }
+
+    // MARK: - 3.1b A row the server holds outranks one this device raised
+
+    /// A row from `GET /sync-conflicts` replaces a row this device raised for the same episode, however the timestamps
+    /// compare. Only the server's row resolves by naming a side, with the server's revalidation behind it, and a
+    /// row this device raised is timestamped with its arrival, so "newer" says nothing about which is right.
+    func test_deliverConflicts_aServerRowReplacesALocallyRaisedRowForTheSameEpisode_whateverItsTimestamp() {
+        playerManager.pendingConflicts = [makeConflict(guid: "ep-1", serverTimestamp: 2000)]
+
+        playerManager.deliverConflicts(
+            [makeConflict(guid: "ep-1", serverTimestamp: 1000, serverOriginated: true)], strategy: .ask)
+
+        XCTAssertEqual(playerManager.pendingConflicts.count, 1, "Same guid must be deduped")
+        XCTAssertEqual(playerManager.pendingConflicts.first?.isServerOriginated, true,
+                       "the row the server holds must take over: the locally raised one can only resolve by position")
+    }
+
+    /// The reverse: a later prompt this device raises for the same episode must not displace the server's pending row.
+    func test_deliverConflicts_aLocallyRaisedRowNeverReplacesAPendingServerRow() {
+        playerManager.pendingConflicts = [makeConflict(guid: "ep-1", serverTimestamp: 1000, serverOriginated: true)]
+
+        playerManager.deliverConflicts([makeConflict(guid: "ep-1", serverTimestamp: 2000)], strategy: .ask)
+
+        XCTAssertEqual(playerManager.pendingConflicts.count, 1, "Same guid must be deduped")
+        XCTAssertEqual(playerManager.pendingConflicts.first?.isServerOriginated, true,
+                       "a newer locally raised row displaced the row the server holds")
     }
 
     /// deliverConflicts must be a no-op when strategy is .serverWins.

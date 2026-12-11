@@ -6,18 +6,18 @@ import XCTest
 @MainActor
 final class CompletionEdgeCaseTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", durationSeconds: Int = 3600) -> QueueItem {
@@ -65,11 +65,12 @@ final class CompletionEdgeCaseTests: XCTestCase {
         XCTAssertFalse(manager.isPlaying, "Player should not be playing")
     }
 
-    func test_INTEGRATION_doubleCompletion_secondIsIgnored() {
+    func test_INTEGRATION_doubleCompletion_secondIsIgnored() async throws {
         // SCENARIO: AVPlayer sends two didPlayToEndTime notifications rapidly
         // (real behavior observed in production). Second must be ignored.
 
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let episodeA = makeItem(id: "ep-a", title: "Episode A")
         let episodeB = makeItem(id: "ep-b", title: "Episode B")
         let episodeC = makeItem(id: "ep-c", title: "Episode C")

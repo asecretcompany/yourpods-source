@@ -302,6 +302,7 @@ final class AVAssetSyncAccessGuardTests: XCTestCase {
         return [
             (repoRoot.appendingPathComponent("YourPods/YourPods"), 50),
             (repoRoot.appendingPathComponent("YourPodsTests"), 100),
+            (repoRoot.appendingPathComponent("YourPodsMenuBarKit"), 20),
         ]
     }
 
@@ -361,13 +362,13 @@ final class AVAssetSyncAccessGuardTests: XCTestCase {
                     reason: "optional-chained access (EmbeddedChapterExtractor.makeAsset(for:) returns AVURLAsset?) must still be caught"),
         ScannerCase(line: "let d = asset!.duration",
                     expectViolation: true,
-                    reason: "Important 1 (review): force-unwrapped access is the same plausibility class as ?. and the same root cause — makeAsset(for:) returning AVURLAsset? — and must still be caught"),
+                    reason: "Force-unwrapped access is the same plausibility class as ?. and the same root cause — makeAsset(for:) returning AVURLAsset? — and must still be caught"),
         ScannerCase(line: "let d = makeAsset(for: episode)?.duration",
                     expectViolation: true,
-                    reason: "Important 2a (review): chained directly off an optional-returning factory call, never binding to a value named asset/Asset at all, must still be caught"),
+                    reason: "Chained directly off an optional-returning factory call, never binding to a value named asset/Asset at all, must still be caught"),
         ScannerCase(line: "let d = AVURLAsset(url: someURL).duration",
                     expectViolation: true,
-                    reason: "Important 2b (review): chained directly off a type initializer call — AudioManager.swift:710-711 constructs AVURLAsset inline exactly like this — must still be caught"),
+                    reason: "Chained directly off a type initializer call — AudioManager.swift:710-711 constructs AVURLAsset inline exactly like this — must still be caught"),
         ScannerCase(line: #"XCTAssertEqual(asset?.url, local, "downloaded episodes must parse from disk, not the network")"#,
                     expectViolation: false,
                     reason: "asset.url is a stored property (no XPC) — real line, EmbeddedChapterExtractorTests.swift:53"),
@@ -382,13 +383,13 @@ final class AVAssetSyncAccessGuardTests: XCTestCase {
                     reason: "a banned name mentioned only in a trailing line comment must not be flagged"),
         ScannerCase(line: "let g = asset.chapterMetadataGroups(withTitleLocale: locale, containingItemsWithCommonKeys: keys)",
                     expectViolation: true,
-                    reason: "Important 3a (review): the synchronous sibling of loadChapterMetadataGroups(...), the API EmbeddedChapterExtractor+Builders.swift actually calls, is the single most likely accessor a future edit swaps to"),
+                    reason: "The synchronous sibling of loadChapterMetadataGroups(...), the API EmbeddedChapterExtractor+Builders.swift actually calls, is the single most likely accessor a future edit swaps to"),
         ScannerCase(line: "let items = asset.metadata(forFormat: .id3Metadata)",
                     expectViolation: true,
-                    reason: "Important 3b (review): named explicitly for readability even though already subsumed by the .metadata entry — every line matching \"asset.metadata(forFormat\" already contains \"asset.metadata\""),
+                    reason: "Named explicitly for readability even though already subsumed by the .metadata entry — every line matching \"asset.metadata(forFormat\" already contains \"asset.metadata\""),
         ScannerCase(line: "let d = (try? await asset.load(.duration)) ?? asset.duration",
                     expectViolation: true,
-                    reason: "Important 4 (review): a graceful-fallback shape (this repo's \"log and continue\" convention) — a genuine sync access sharing a line with a correct async load must still be caught, not waved through by a line-wide load( exemption"),
+                    reason: "A graceful-fallback shape (this repo's \"log and continue\" convention) — a genuine sync access sharing a line with a correct async load must still be caught, not waved through by a line-wide load( exemption"),
     ]
 
     func test_scannerCases() {
@@ -398,7 +399,7 @@ final class AVAssetSyncAccessGuardTests: XCTestCase {
         }
     }
 
-    /// Important 5 (review): the file-level pre-filter required the file's
+    /// The file-level pre-filter required the file's
     /// text to literally name `AVAsset`/`AVURLAsset`, but type inference can
     /// hide that entirely — `guard let asset =
     /// EmbeddedChapterExtractor.makeAsset(for: episode) else { return }`

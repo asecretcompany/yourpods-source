@@ -1,0 +1,13 @@
+{
+  "endpoint": "POST /api/yourpods/sync-conflicts/resolve",
+  "contract": "SYNC_CONTRACT.md §1.6",
+  "note": "The `resolution` shape, sent by iOS 26.9.0 for a conflict the server recorded. It names a side instead of a number: the server revalidates the stored conflict row, answers 409 conflict_stale if the row no longer describes current state (or 404 if there is no row), and compare-and-sets the chosen side's position against what it validated. \"device\" is accepted as a third spelling of \"local\"; nothing sends it. A conflict detected only on the device (no stored row) is resolved with the explicit-`position` shape in sync-conflicts-resolve-request.json instead. The guard seeds a stored row whose local side differs from the playback row, so \"local\" cannot pass vacuously.",
+  "canonical": {
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "resolution": "local"
+  },
+  "legacySnake": {
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "resolution": "local"
+  }
+}

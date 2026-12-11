@@ -15,6 +15,10 @@ final class SettingsSyncResilienceTests: XCTestCase {
         for key in allKeys {
             if key.hasPrefix("proFirstSyncCompleted_") ||
                key.hasPrefix("proSettingsBase_") ||
+               key.hasPrefix("proSettingsBaseAccount_") || key.hasPrefix("proFirstReconcileOwedAfterSwitch_") || key.hasPrefix("proFirstSyncGuardBeforeThisBuild_") ||
+               key.hasPrefix("proPodcastSettingsBaseAccount_") || key.hasPrefix("proPodcastSettingsFirstPullOwed_") || key.hasPrefix("proPodcastSettingsFirstPullAfterSwitch_") ||
+               key.hasPrefix("proSettingsCarriedFromAnotherAccount_") || key.hasPrefix("proPodcastSettingsCarriedFromAnotherAccount_") ||
+               key.hasPrefix("proPodcastSettingsAccountChanged_") ||
                key.hasPrefix("subscriptionUrls_") ||
                key.hasPrefix("lastSubscriptionSync_") ||
                key.hasPrefix("lastEpisodeActionSync_") ||
@@ -88,7 +92,7 @@ final class SettingsSyncResilienceTests: XCTestCase {
 
         // Must not trap. Pre-fix, this line crashes the test process with
         // "Double value cannot be converted to Int because the result would be greater than Int.max".
-        settings.applyFromProfile(serverSettings, profileName: testProfile)
+        settings.applyFromProfileConfirmingPush(serverSettings, profileName: testProfile)
 
         XCTAssertEqual(settings.skipForwardSeconds, 30,
                        "An out-of-range server skip value must be ignored, leaving the local value intact")

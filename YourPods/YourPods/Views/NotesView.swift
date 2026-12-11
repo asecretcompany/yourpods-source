@@ -1,4 +1,5 @@
 import SwiftUI
+import OSLog
 
 /// Full notes browser. Navigable from Library's toolbar.
 ///
@@ -6,13 +7,22 @@ import SwiftUI
 /// Supports tag filtering, swipe-to-delete, export (Markdown, Obsidian),
 /// and tap-to-edit.
 struct NotesView: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(PodcastManager.self) private var podcastManager
     @Environment(SettingsManager.self) private var settings
+    /// Read only to hand on to the note editor, whose episode link opens the episode page
+    /// in its own macOS sheet window.
+    @Environment(PlayerManager.self) private var playerManager
+    @Environment(DownloadManager.self) private var downloadManager
+    @Environment(NavigationState.self) private var navigationState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
+    #if os(iOS)
+    @State private var shareAnchor = SharePresentationAnchor()
+    #endif
     @State private var selectedTag: String? = nil
     @State private var editingAnnotation: Annotation? = nil
-    @State private var showExportSheet = false
     @State private var exportURL: URL? = nil
     @State private var isSyncingNextcloud = false
     @State private var nextcloudSyncMessage: String? = nil
@@ -21,43 +31,24 @@ struct NotesView: View {
         podcastManager.annotationService
     }
 
+    /// The notes in view, read when an export is chosen. The screen itself reads once per render. Sync to Nextcloud
+    /// never uses it: a tag filter must not decide what a sync overwrites on the server.
     private var annotations: [Annotation] {
         annotationService.getAllAnnotations(filterTag: selectedTag)
     }
 
-    /// Group annotations by episodeUrl, ordered by most-recent annotation first.
-    private var groupedByEpisode: [(episodeUrl: String, episodeTitle: String, podcastTitle: String, artUrl: String?, annotations: [Annotation])] {
-        let grouped = Dictionary(grouping: annotations) { $0.episodeUrl }
-        return grouped.map { (url, notes) in
-            let sorted = notes.sorted { $0.timestampSec < $1.timestampSec }
-            let first = sorted.first
-            return (
-                episodeUrl: url,
-                episodeTitle: first?.episodeTitle ?? url,
-                podcastTitle: first?.podcastTitle ?? "",
-                artUrl: first?.artUrl,
-                annotations: sorted
-            )
-        }
-        .sorted { lhs, rhs in
-            let lhsDate = lhs.annotations.map(\.updatedAt).max() ?? .distantPast
-            let rhsDate = rhs.annotations.map(\.updatedAt).max() ?? .distantPast
-            return lhsDate > rhsDate
-        }
-    }
-
-    private var allTags: [String] {
-        annotationService.getAllTags()
-    }
-
     var body: some View {
+        // One read of the notes per render (views-other-12): tags, filter, groups and the toolbar all come from it.
+        let snapshot = NotesViewSnapshot.make(selectedTag: selectedTag) { annotationService.getAllAnnotations() }
+        // The episodes whose notes this account's server refused for its episode limit. They stay on this device.
+        let limitParkedEpisodes = annotationService.limitParking.parkedEpisodeUrls(profileId: podcastManager.activeProfileId ?? "global")
         VStack(spacing: 0) {
             // Tag filter bar
-            if !allTags.isEmpty {
+            if !snapshot.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         tagPill(label: "All", tag: nil)
-                        ForEach(allTags, id: \.self) { tag in
+                        ForEach(snapshot.tags, id: \.self) { tag in
                             tagPill(label: "#\(tag)", tag: tag)
                         }
                     }
@@ -66,7 +57,7 @@ struct NotesView: View {
                 }
             }
 
-            if annotations.isEmpty {
+            if snapshot.annotations.isEmpty {
                 ContentUnavailableView(
                     selectedTag != nil ? "No Notes with #\(selectedTag!)" : "No Notes Yet",
                     systemImage: "note.text",
@@ -76,15 +67,14 @@ struct NotesView: View {
                 )
             } else {
                 List {
-                    ForEach(groupedByEpisode, id: \.episodeUrl) { group in
+                    ForEach(snapshot.groups, id: \.episodeUrl) { group in
                         Section {
                             ForEach(group.annotations, id: \.annotationId) { annotation in
-                                noteRow(annotation)
+                                noteRow(annotation, isLimitParked: limitParkedEpisodes.contains(annotation.episodeUrl))
                             }
                             .onDelete { indexSet in
                                 for idx in indexSet {
-                                    let annotation = group.annotations[idx]
-                                    annotationService.deleteAnnotation(id: annotation.annotationId)
+                                    deleteNote(group.annotations[idx])
                                 }
                             }
                         } header: {
@@ -111,10 +101,17 @@ struct NotesView: View {
                             }
                         }
                     }
+                    if !limitParkedEpisodes.isEmpty {
+                        limitNotice
+                    }
                 }
                 .listStyle(.plain)
+                .miniPlayerScrollInset()
             }
         }
+        #if os(iOS)
+        .background(SharePresentationAnchorView(anchor: shareAnchor).allowsHitTesting(false))
+        #endif
         .navigationTitle("Notes")
         #if os(iOS)
         .inlineNavigationBarTitle()
@@ -127,7 +124,7 @@ struct NotesView: View {
                     } label: {
                         Label("Export Markdown", systemImage: "doc.text")
                     }
-                    .disabled(annotations.isEmpty)
+                    .disabled(snapshot.annotations.isEmpty)
 
                     if NotesExportService.canOpenObsidian() || settings.obsidianExportMode == .shareSheet {
                         Button {
@@ -142,7 +139,7 @@ struct NotesView: View {
                                 Label("Export .md Files", systemImage: "doc.on.doc")
                             }
                         }
-                        .disabled(annotations.isEmpty)
+                        .disabled(snapshot.annotations.isEmpty)
                     }
 
                     if isNextcloudProfile {
@@ -156,7 +153,7 @@ struct NotesView: View {
                                 systemImage: "cloud.fill"
                             )
                         }
-                        .disabled(annotations.isEmpty || isSyncingNextcloud)
+                        .disabled(snapshot.annotations.isEmpty || isSyncingNextcloud)
                     }
                 } label: {
                     if isSyncingNextcloud {
@@ -165,7 +162,11 @@ struct NotesView: View {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
-                .disabled(annotations.isEmpty && !isSyncingNextcloud)
+                .accessibilityLabel(String(localized: "a11y.notes.export",
+                                           defaultValue: "Export Notes",
+                                           comment: "VoiceOver name for the Notes toolbar menu holding Export Markdown, Export to Obsidian and Sync to Nextcloud."))
+                .macTooltip(String(localized: "a11y.notes.export", defaultValue: "Export Notes"))
+                .disabled(snapshot.annotations.isEmpty && !isSyncingNextcloud)
             }
         }
         .overlay(alignment: .bottom) {
@@ -176,7 +177,7 @@ struct NotesView: View {
                     .padding(.vertical, 10)
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .motionTransition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityLabel(message)
                     .accessibilityAddTraits(.isStaticText)
                     .onAppear {
@@ -205,19 +206,51 @@ struct NotesView: View {
                 existingAnnotation: annotation
             )
             .environment(podcastManager)
+            .environment(playerManager)
+            .environment(downloadManager)
+            .environment(settings)
+            .environment(navigationState)
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showExportSheet) {
-            if let url = exportURL {
-                ShareSheet(url: url)
+        .fileExport(url: $exportURL)
+    }
+
+    // MARK: - Notes limit notice
+
+    /// Says that some notes are not syncing because the account has reached its limit of episodes with synced notes. The
+    /// notes stay on this device; deleting every note on an episode makes room for another.
+    private var limitNotice: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Label {
+                    Text(String(localized: "notes.limit.title",
+                                defaultValue: "Some notes aren’t syncing",
+                                comment: "Heading of the notice at the end of the Notes list. Shown when the sync account has reached its limit of episodes with synced notes, so some notes are kept only on this device. The paragraph under it is notes.limit.body."))
+                } icon: {
+                    Image(systemName: "exclamationmark.icloud")
+                        .accessibilityHidden(true)
+                }
+                .font(.footnote.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                Text(String(localized: "notes.limit.body",
+                            defaultValue: "Your account has reached its limit of episodes with synced notes, so notes on some episodes are saved only on this device. Deleting all the notes on an episode makes room for another.",
+                            comment: "Paragraph under the 'Some notes aren’t syncing' heading in Notes. An 'episode with synced notes' is an episode that has at least one note on the sync server; the account can hold notes on only so many (100). Deleting every note on one episode frees its place for another episode. Plain, calm tone; no technical terms."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Nothing to undo: a skipped write still marks the note deleted in this context, so the row
+    /// stays hidden and the pending change commits on the next successful save. The service logs the skip.
+    private func deleteNote(_ annotation: Annotation) {
+        _ = annotationService.deleteAnnotation(id: annotation.annotationId)
     }
 
     // MARK: - Note Row
 
     @ViewBuilder
-    private func noteRow(_ annotation: Annotation) -> some View {
+    private func noteRow(_ annotation: Annotation, isLimitParked: Bool) -> some View {
         Button {
             editingAnnotation = annotation
         } label: {
@@ -242,6 +275,12 @@ struct NotesView: View {
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
 
+                        if differentiateWithoutColor, !colorName(of: annotation).isEmpty {
+                            Text(colorName(of: annotation))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
                         if !annotation.tags.isEmpty {
                             Text(annotation.tags.map { "#\($0)" }.joined(separator: " "))
                                 .font(.caption2)
@@ -250,10 +289,7 @@ struct NotesView: View {
                         }
 
                         if annotation.isDirty {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .accessibilityLabel("Not synced")
+                            unsyncedIcon(isLimitParked: isLimitParked)
                         }
                     }
                 }
@@ -261,6 +297,58 @@ struct NotesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Note at \(formatTime(annotation.timestampSec)): \(annotation.noteText)")
+        .accessibilityValue(NotesRowAccessibility.value(colorName: spokenColorName(of: annotation), isDirty: annotation.isDirty, isLimitParked: isLimitParked))
+        .contextMenu {
+            Button { share(annotation) } label: { Label("Share Note", systemImage: "square.and.arrow.up") }
+            #if os(macOS)
+            // Swipe-to-delete is the only other way, and a Mac has no swipe on a list row: right-click,
+            // or touch and hold on a touch display, opens this.
+            Button(role: .destructive) {
+                deleteNote(annotation)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            #endif
+        }
+        .accessibilityAction(named: Text("Share Note")) { share(annotation) }
+        #if os(macOS)
+        .accessibilityAction(named: "Delete") {
+            deleteNote(annotation)
+        }
+        #endif
+    }
+
+    /// Opens the share sheet for a note: its text and quote, with a link that opens the episode at the note's moment. The
+    /// request is built here, on the main actor, because it reads the note.
+    private func share(_ annotation: Annotation) {
+        let request = NoteShareRequest(annotation: annotation)
+        Task { @MainActor in
+            let outcome = await ShareLinkBuilder.shared.makeNoteItems(for: request)
+            #if os(iOS)
+            SharePresenter.present(outcome, from: shareAnchor)
+            #else
+            SharePresenter.present(outcome)
+            #endif
+        }
+    }
+
+    /// The icon on a note that has not reached the server. A note the server refused for the account's episode limit is
+    /// not waiting for the next sync: it stays on this device until a delete makes room, and its icon says so. The icon is
+    /// hidden from VoiceOver because the row's `Button` carries its own label, which replaces what its children say: the row's
+    /// accessibility value (`NotesRowAccessibility`) says the same thing aloud.
+    @ViewBuilder
+    private func unsyncedIcon(isLimitParked: Bool) -> some View {
+        if isLimitParked {
+            Image(systemName: "exclamationmark.icloud")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
     }
 
     // MARK: - Tag Pill
@@ -280,7 +368,7 @@ struct NotesView: View {
                         ? Color.accentColor.opacity(0.15)
                         : Color.gray.opacity(0.1)
                 )
-                .foregroundColor(selectedTag == tag ? .accentColor : .primary)
+                .foregroundColor(selectedTag == tag ? ContrastPreference.chipText(.accentColor, contrast: contrast) : .primary)
                 .clipShape(Capsule())
         }
         .accessibilityLabel(tag == nil ? "All notes" : "Filter by tag \(label)")
@@ -296,7 +384,6 @@ struct NotesView: View {
         do {
             try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
             exportURL = fileURL
-            showExportSheet = true
         } catch {
             // Silently fail
         }
@@ -305,44 +392,25 @@ struct NotesView: View {
     private func openInObsidian() {
         let vaultName = settings.obsidianVaultName.isEmpty ? "YourPods" : settings.obsidianVaultName
 
-        switch settings.obsidianExportMode {
-        case .perEpisode:
-            // Open one note per episode (uses first episode in current view)
-            if let url = NotesExportService.obsidianPerEpisodeURI(
-                notes: annotations,
-                vaultName: vaultName
-            ) {
-                #if os(iOS)
-                UIApplication.shared.open(url)
-                #endif
-            }
+        switch NotesObsidianExport.action(for: annotations, mode: settings.obsidianExportMode, vaultName: vaultName) {
+        case .open(let url):
+            #if os(iOS)
+            UIApplication.shared.open(url)
+            #else
+            NSWorkspace.shared.open(url)
+            #endif
 
-        case .dailyNote:
-            if let url = NotesExportService.obsidianDailyNoteURI(
-                notes: annotations,
-                vaultName: vaultName
-            ) {
-                #if os(iOS)
-                UIApplication.shared.open(url)
-                #endif
-            }
-
-        case .shareSheet:
-            let files = NotesExportService.exportPerEpisodeFiles(annotations: annotations)
-            guard !files.isEmpty else { return }
-            let tempDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("YourPodsNotes", isDirectory: true)
-            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-            // Write first file and present share sheet
-            let first = files[0]
-            let fileURL = tempDir.appendingPathComponent(first.filename)
+        case .shareFiles(let files):
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("YourPodsNotes", isDirectory: true)
             do {
-                try first.content.write(to: fileURL, atomically: true, encoding: .utf8)
-                exportURL = fileURL
-                showExportSheet = true
+                exportURL = try NotesFileBundle.shareableURL(for: files, in: directory)
             } catch {
-                // Silently fail
+                Logger(subsystem: "com.yourpods", category: "notes")
+                    .error("Notes export could not be prepared: \(error.localizedDescription, privacy: .public)")
             }
+
+        case .nothing:
+            break
         }
     }
 
@@ -364,42 +432,54 @@ struct NotesView: View {
         }
 
         isSyncingNextcloud = true
+        // Every note, whatever tag pill is selected: each service rebuilds an episode's whole remote copy from what it is
+        // given, so the filtered list would drop every untagged note from the server.
+        let everyNote = annotationService.getAllAnnotations()
 
         switch settings.nextcloudNotesMode {
         case .webdav:
             let folder = settings.nextcloudNotesFolder
+            // `ledgerProfileId` defaults to nil, and nil means "no ledger": upload
+            // everything, record nothing. Without it this button re-uploaded every note
+            // the user has ever written and left the digest map untouched, so the next
+            // background cycle had no record either and uploaded them all over again.
             let result = await NextcloudNotesService.syncToNextcloud(
-                annotations: annotations,
+                annotations: everyNote,
                 baseUrl: baseUrl,
                 username: username,
                 password: password,
-                folder: folder
+                folder: folder,
+                ledgerProfileId: profile.id
             )
             isSyncingNextcloud = false
 
+            // Skipped notes are in sync, not un-synced — counting only `uploaded` would
+            // report "✅ Synced 0 episodes" on the common case where nothing changed.
+            let synced = result.uploaded + result.skipped
             withAnimation {
                 if result.failed == 0 {
                     nextcloudSyncMessage = String(localized: "notes.sync.nextcloud.success",
-                                                  defaultValue: "✅ Synced \(result.uploaded) episodes to Nextcloud",
+                                                  defaultValue: "✅ Synced \(synced) episodes to Nextcloud",
                                                   comment: "Confirmation after exporting notes to Nextcloud. Plural variations live in the catalog.")
                 } else {
                     nextcloudSyncMessage = String(localized: "notes.sync.partialFailure",
-                                                  defaultValue: "⚠️ \(result.uploaded) synced, \(result.failed) failed",
+                                                  defaultValue: "⚠️ \(synced) synced, \(result.failed) failed",
                                                   comment: "Result when some note exports failed. First argument is the success count, second the failure count.")
                 }
             }
 
         case .notesApi:
             let result = await NextcloudNotesAPIService.syncToNextcloud(
-                annotations: annotations,
+                annotations: everyNote,
                 baseUrl: baseUrl,
                 username: username,
-                password: password
+                password: password,
+                ledgerProfileId: profile.id
             )
             isSyncingNextcloud = false
 
             withAnimation {
-                let total = result.created + result.updated
+                let total = result.created + result.updated + result.skipped
                 if result.failed == 0 {
                     nextcloudSyncMessage = String(localized: "notes.sync.notesApi.success",
                                                   defaultValue: "✅ Synced \(total) episodes to Nextcloud Notes",
@@ -414,6 +494,17 @@ struct NotesView: View {
     }
 
     // MARK: - Helpers
+
+    /// The spoken name of a note's colour, or "" for a note with none.
+    private func colorName(of annotation: Annotation) -> String {
+        annotation.color.map { AddEditNoteSheet.colorLabel(for: $0) } ?? ""
+    }
+
+    /// The note's colour as VoiceOver says it after the row's label: its name, which is also drawn as text for people who
+    /// differentiate without colour.
+    private func spokenColorName(of annotation: Annotation) -> String {
+        return colorName(of: annotation)
+    }
 
     private func colorForName(_ name: String) -> Color {
         switch name {
@@ -431,8 +522,139 @@ struct NotesView: View {
     }
 }
 
+// MARK: - One read of the notes per render
+
+/// Everything the Notes screen shows, from one read of the notes.
+///
+/// The body used to ask the service for the notes about eight times per render (the tag bar twice, the empty
+/// check, the groups, four toolbar items), each a sorted fetch that materialised every note on the main
+/// context. The tags come from the whole set and the visible notes are that set filtered, so one read serves all.
+struct NotesViewSnapshot {
+    typealias Group = (episodeUrl: String, episodeTitle: String, podcastTitle: String, artUrl: String?, annotations: [Annotation])
+    /// The notes in view: every note, or those carrying the selected tag.
+    let annotations: [Annotation]
+    let tags: [String]
+    /// By episode, the one edited most recently first; each episode's notes in playback order.
+    let groups: [Group]
+
+    static func make(selectedTag: String?, fetchAll: () -> [Annotation]) -> NotesViewSnapshot {
+        let all = fetchAll()
+        let visible = selectedTag.map { tag in all.filter { $0.tags.contains(tag) } } ?? all
+        let grouped = Dictionary(grouping: visible) { $0.episodeUrl }
+        let groups = grouped.map { url, notes -> (group: Group, latest: Date) in
+            let sorted = notes.sorted { $0.timestampSec < $1.timestampSec }
+            let first = sorted.first
+            let group: Group = (episodeUrl: url, episodeTitle: first?.episodeTitle ?? url, podcastTitle: first?.podcastTitle ?? "",
+                                artUrl: first?.artUrl, annotations: sorted)
+            return (group, notes.map(\.updatedAt).max() ?? .distantPast)
+        }
+        .sorted { $0.latest > $1.latest }
+        .map(\.group)
+        return NotesViewSnapshot(annotations: visible, tags: Set(all.flatMap(\.tags)).sorted(), groups: groups)
+    }
+}
+
+// MARK: - What VoiceOver reads after a note row's label
+
+/// The accessibility value of a note row: its colour, then whether the note has reached the server.
+///
+/// The row is a `Button` with its own accessibility label, and a label set on a button replaces what its children say, so an
+/// icon inside it is never spoken. The sync state is the button's value instead. A note on an episode the server refused for
+/// the account's episode limit says so, since "not synced" would suggest the next sync will take it.
+enum NotesRowAccessibility {
+    /// - Parameters:
+    ///   - colorName: the note's colour as spoken, or "" for none.
+    ///   - isDirty: the note has a change the server does not have.
+    ///   - isLimitParked: the note's episode is parked for the episode limit. Read only for a note that is dirty.
+    static func value(colorName: String, isDirty: Bool, isLimitParked: Bool) -> String {
+        var spoken: [String] = []
+        if !colorName.isEmpty { spoken.append(colorName) }
+        if isDirty {
+            spoken.append(isLimitParked
+                ? String(localized: "a11y.notes.limitParked",
+                         defaultValue: "Not synced: notes limit reached",
+                         comment: "VoiceOver label for the small cloud icon on a note row, meaning that note was not uploaded because the account has reached its limit of episodes with synced notes, so it exists only on this device. Heard, not read.")
+                : String(localized: "Not synced",
+                         comment: "VoiceOver value of a note row with local changes not yet uploaded to the sync server. Heard, not read."))
+        }
+        return spoken.joined(separator: ", ")
+    }
+}
+
 // MARK: - Annotation Identifiable Conformance (for sheet(item:))
 
 extension Annotation: Identifiable {
     public var id: String { annotationId }
+}
+
+// MARK: - What the export menu does with the notes in view
+
+/// What the Obsidian / file items of the export menu do with the notes in view.
+enum NotesExportAction {
+    case open(URL)
+    case shareFiles([NotesExportService.ExportedNoteFile])
+    case nothing
+}
+
+enum NotesObsidianExport {
+    /// `obsidian://new` and the daily-note append each carry ONE episode's note, and the per-episode URI sets
+    /// `overwrite=true`. Handed the notes of several episodes, the builders took the path from the newest note and
+    /// the heading from the earliest and listed everyone's notes under it, over the listener's correct earlier
+    /// export. So with more than one episode in view every mode exports one file per episode instead.
+    static func action(for annotations: [Annotation], mode: ObsidianExportMode, vaultName: String) -> NotesExportAction {
+        let live = annotations.filter { !$0.isSoftDeleted }
+        guard !live.isEmpty else { return .nothing }
+        let singleEpisode = Set(live.map(\.episodeUrl)).count == 1
+        switch mode {
+        case .perEpisode where singleEpisode:
+            return NotesExportService.obsidianPerEpisodeURI(notes: live, vaultName: vaultName).map(NotesExportAction.open) ?? .nothing
+        case .dailyNote where singleEpisode:
+            return NotesExportService.obsidianDailyNoteURI(notes: live, vaultName: vaultName).map(NotesExportAction.open) ?? .nothing
+        case .perEpisode, .dailyNote, .shareSheet:
+            let files = NotesExportService.exportPerEpisodeFiles(annotations: live)
+            return files.isEmpty ? .nothing : .shareFiles(files)
+        }
+    }
+}
+
+enum NotesFileBundle {
+    /// One URL for the share sheet or the save panel: the file itself for one episode, an archive of every file for
+    /// several. "Export .md Files" wrote and shared only the first episode's file, so a backup of ten episodes held one.
+    /// Two episodes with the same title keep separate files (`Name.md`, `Name 2.md`).
+    static func shareableURL(for files: [NotesExportService.ExportedNoteFile], in directory: URL) throws -> URL? {
+        guard !files.isEmpty else { return nil }
+        let fileManager = FileManager.default
+        let session = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = session.appendingPathComponent("YourPods Notes", isDirectory: true)
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        var taken: Set<String> = []
+        var written: [URL] = []
+        for file in files {
+            let url = folder.appendingPathComponent(uniqueName(file.filename, taken: &taken))
+            try file.content.write(to: url, atomically: true, encoding: .utf8)
+            written.append(url)
+        }
+        if written.count == 1 { return written[0] }
+        let archive = session.appendingPathComponent("YourPods Notes.zip")
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordinationError) { zipped in
+            do { try fileManager.copyItem(at: zipped, to: archive) } catch { copyError = error }
+        }
+        if let error = coordinationError ?? copyError { throw error }
+        return archive
+    }
+
+    private static func uniqueName(_ name: String, taken: inout Set<String>) -> String {
+        var candidate = name
+        var number = 2
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        while taken.contains(candidate.lowercased()) {
+            candidate = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
+            number += 1
+        }
+        taken.insert(candidate.lowercased())
+        return candidate
+    }
 }

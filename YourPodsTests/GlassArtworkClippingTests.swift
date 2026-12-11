@@ -35,8 +35,11 @@ final class GlassArtworkClippingTests: XCTestCase {
     /// The NowPlayingCard artwork uses `.aspectRatio(contentMode: .fill)`.
     /// That image MUST be followed by `.clipped()` (before or after `.clipShape`)
     /// so the oversized pixels don't leak through Liquid Glass.
+    ///
+    /// A refactor moved `NowPlayingCard` out of `HomeView.swift` and into its own
+    /// file — pure extraction, verbatim body — so the scan follows it there.
     func test_nowPlayingCard_artworkIsClipped() throws {
-        let src = try source("YourPods/YourPods/Views/HomeView.swift")
+        let src = try source("YourPods/YourPods/Views/Home/NowPlayingSection.swift")
         let hits = windows(around: "contentMode: .fill", in: src, radius: 6)
 
         // There should be at least one hit inside the NowPlayingCard struct.
@@ -55,12 +58,20 @@ final class GlassArtworkClippingTests: XCTestCase {
     // MARK: - RecentEpisodeCard artwork
 
     /// The RecentEpisodeCard artwork also uses `.fill` — same clipping requirement.
+    ///
+    /// A refactor moved `RecentEpisodeCard` out of `HomeView.swift` and into its
+    /// own file, and — in the same change — parameterized its frame by
+    /// `RecentArtworkSize` (wiring `SettingsManager.recentArtworkSize`
+    /// through to the grid for the first time), so the fixed "110" literal
+    /// this test used to key on is gone from the card's body entirely (it now
+    /// lives only in `RecentGridLayout.cardWidth`). The marker below keys on
+    /// the `width, height: width` frame call that replaced it instead.
     func test_recentEpisodeCard_artworkIsClipped() throws {
-        let src = try source("YourPods/YourPods/Views/HomeView.swift")
+        let src = try source("YourPods/YourPods/Views/Home/RecentlyUpdatedSection.swift")
         let hits = windows(around: "contentMode: .fill", in: src, radius: 12)
 
-        // RecentEpisodeCard uses a fixed 110×110 frame.
-        let recentHits = hits.filter { $0.1.contains("110") && !$0.1.contains("artworkSize") }
+        // RecentEpisodeCard's image frame is `.frame(width: width, height: width)`.
+        let recentHits = hits.filter { $0.1.contains("width, height: width") }
         XCTAssertFalse(recentHits.isEmpty,
             "Expected to find .fill artwork in RecentEpisodeCard — did the layout change?")
 

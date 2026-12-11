@@ -1,0 +1,8 @@
+{
+  "fixture": "list-order-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-order-request.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 aac8763e9b34bc306a097a0a75da23eead4a6b8deb1fd3fa0f7c47222d851690, 1403 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "server_commit_that_added_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "used_by": "SavedListFixtureWireTests (test_order_sendsCanonical, test_errorMapping_table): the real orderList(listId:itemIds:baseVersion:) body equals canonical, sent to the fixture's endpoint and never legacySnake, and reordered's version is returned; baseVersionRequired maps to .invalid"
+}

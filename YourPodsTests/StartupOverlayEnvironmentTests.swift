@@ -114,16 +114,24 @@ final class StartupOverlayEnvironmentTests: XCTestCase {
             "startupLoadingOverlay should exist in YourPodsApp"
         )
         
-        // Find the overlay definition and verify it uses yourPodsGlass
+        // Find the overlay definition and verify it uses yourPodsGlass.
+        //
+        // Hard-unwrapped. The `source.contains("startupLoadingOverlay")` check
+        // above is satisfied by the *call site*, so renaming or reformatting the
+        // declaration would leave this search finding nothing and the
+        // `.yourPodsGlass` assertion unreached — a source scanner that scans
+        // nothing and reports success.
         let lines = source.components(separatedBy: "\n")
-        if let overlayDefIndex = lines.firstIndex(where: { $0.contains("startupLoadingOverlay: some View") }) {
-            let overlaySection = lines[overlayDefIndex...].prefix(20).joined(separator: "\n")
-            XCTAssertTrue(
-                overlaySection.contains(".yourPodsGlass"),
-                "startupLoadingOverlay should use .yourPodsGlass() — if removed, " +
-                "the environment injection relocation may no longer be needed but should be kept for safety"
-            )
-        }
+        let overlayDefIndex = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("startupLoadingOverlay: some View") }),
+            "the startupLoadingOverlay declaration must be locatable, or this test asserts nothing about it"
+        )
+        let overlaySection = lines[overlayDefIndex...].prefix(20).joined(separator: "\n")
+        XCTAssertTrue(
+            overlaySection.contains(".yourPodsGlass"),
+            "startupLoadingOverlay should use .yourPodsGlass() — if removed, " +
+            "the environment injection relocation may no longer be needed but should be kept for safety"
+        )
     }
 
     /// The glass appearance must be seeded into the environment at the app root so

@@ -1,0 +1,8 @@
+{
+  "fixture": "subscriptions-remove-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/subscriptions-remove-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 c4ff8d5dd6c1ebc46720db239df565133283addc39a0c5cfeac497dd992ed6b8, 986 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_subscriptionsRemoveRequest_matchesLegacySnake_theTwinTheHandlerReads: the real removeSubscription body (through pushSubscriptions) equals legacySnake and is not canonical"
+}

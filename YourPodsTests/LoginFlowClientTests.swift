@@ -25,7 +25,7 @@ final class LoginFlowClientTests: XCTestCase {
 
         let request = recorder.allRequests[0]
         XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "YourPods/1.0 (iOS)")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), HTTPUserAgent.thirdParty)
         XCTAssertEqual(request.value(forHTTPHeaderField: "OCS-APIREQUEST"), "true")
     }
 
@@ -139,6 +139,55 @@ final class LoginFlowClientTests: XCTestCase {
         XCTAssertEqual(body, "token=test-token")
     }
 
+    /// A login or poll URL that is not http(s) is refused (a `javascript:` or `file:` login URL must never reach
+    /// the web authentication session).
+    func test_initiate_rejectsNonWebLoginOrPollURLs_table() async {
+        let rows = [("javascript:alert(1)", "https://cloud.example.com/login/v2/poll"),
+                    ("https://cloud.example.com/login/v2/flow/x", "file:///etc/hosts")]
+        for (login, endpoint) in rows {
+            let recorder = LoginFlowRecorder()
+            LoginFlowMockProtocol.initiateBodyOverride = #"{"poll":{"token":"t","endpoint":"\#(endpoint)"},"login":"\#(login)"}"#
+            defer { recorder.tearDown() }
+            do {
+                _ = try await LoginFlowClient(session: recorder.session).initiate(serverURL: "https://cloud.example.com")
+                XCTFail("accepted login \(login), poll \(endpoint)")
+            } catch LoginFlowError.invalidResponse {
+            } catch { XCTFail("\(login): \(error)") }
+        }
+    }
+
+    /// One dropped connection inside the 20-minute poll keeps polling instead of ending the sign-in.
+    func test_poll_survivesOneDroppedConnection() async {
+        let recorder = LoginFlowRecorder(pollMode: .networkErrorOnceThenSuccess)
+        addTeardownBlock { recorder.tearDown() }
+        let client = LoginFlowClient(session: recorder.session, pollDelay: .milliseconds(1))
+        let session = LoginFlowClient.LoginFlowSession(pollToken: "t",
+            pollEndpoint: URL(string: "https://cloud.example.com/login/v2/poll")!,
+            loginURL: URL(string: "https://cloud.example.com/login")!)
+        do {
+            let result = try await client.poll(session: session)
+            XCTAssertEqual(result.appPassword, "Abc12-Def34-Ghi56-Jkl78")
+        } catch { XCTFail("one dropped connection ended a 20-minute sign-in: \(error)") }
+        XCTAssertEqual(recorder.requestedURLs.filter { $0.contains("/login/v2/poll") }.count, 2)
+    }
+
+    /// A permanent failure (here an untrusted certificate) ends the poll at once instead of retrying for 20 minutes.
+    func test_poll_failsAtOnce_onAnUntrustedCertificate() async {
+        let recorder = LoginFlowRecorder(pollMode: .untrustedCertificateOnceThenSuccess)
+        addTeardownBlock { recorder.tearDown() }
+        let client = LoginFlowClient(session: recorder.session, pollDelay: .milliseconds(1))
+        let session = LoginFlowClient.LoginFlowSession(pollToken: "t",
+            pollEndpoint: URL(string: "https://cloud.example.com/login/v2/poll")!,
+            loginURL: URL(string: "https://cloud.example.com/login")!)
+        do {
+            _ = try await client.poll(session: session)
+            XCTFail("an untrusted certificate was retried until the poll succeeded")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .serverCertificateUntrusted)
+        } catch { XCTFail("unexpected \(error)") }
+        XCTAssertEqual(recorder.requestedURLs.filter { $0.contains("/login/v2/poll") }.count, 1)
+    }
+
     /// Poll should respect Task cancellation.
     func test_poll_respectsCancellation() async throws {
         let recorder = LoginFlowRecorder(pollMode: .alwaysNotReady)
@@ -233,6 +282,10 @@ final class LoginFlowRecorder: @unchecked Sendable {
         case immediateSuccess
         case immediateSuccessWithTrailingSlash
         case alwaysNotReady
+        /// The first poll fails with a dropped connection; later polls answer like `.immediateSuccess`.
+        case networkErrorOnceThenSuccess
+        /// The first poll fails with an untrusted server certificate; later polls answer like `.immediateSuccess`.
+        case untrustedCertificateOnceThenSuccess
     }
 
     private(set) var requestedURLs: [String] = []
@@ -243,6 +296,17 @@ final class LoginFlowRecorder: @unchecked Sendable {
     init(initiateStatusCode: Int = 200, pollMode: PollMode = .immediateSuccess) {
         LoginFlowMockProtocol.initiateStatusCode = initiateStatusCode
         LoginFlowMockProtocol.pollMode = pollMode
+        LoginFlowMockProtocol.initiateBodyOverride = nil
+        switch pollMode {
+        case .networkErrorOnceThenSuccess:
+            LoginFlowMockProtocol.pollFailuresRemaining = 1
+            LoginFlowMockProtocol.pollFailureCode = .networkConnectionLost
+        case .untrustedCertificateOnceThenSuccess:
+            LoginFlowMockProtocol.pollFailuresRemaining = 1
+            LoginFlowMockProtocol.pollFailureCode = .serverCertificateUntrusted
+        default:
+            LoginFlowMockProtocol.pollFailuresRemaining = 0
+        }
         LoginFlowMockProtocol.recorder = nil
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LoginFlowMockProtocol.self]
@@ -269,6 +333,9 @@ final class LoginFlowMockProtocol: URLProtocol {
     nonisolated(unsafe) static var recorder: LoginFlowRecorder?
     nonisolated(unsafe) static var initiateStatusCode: Int = 200
     nonisolated(unsafe) static var pollMode: LoginFlowRecorder.PollMode = .immediateSuccess
+    nonisolated(unsafe) static var initiateBodyOverride: String?
+    nonisolated(unsafe) static var pollFailuresRemaining = 0
+    nonisolated(unsafe) static var pollFailureCode: URLError.Code = .networkConnectionLost
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -295,6 +362,12 @@ final class LoginFlowMockProtocol: URLProtocol {
         }
 
         Self.recorder?.record(url: urlString, request: request, body: bodyString)
+
+        if urlString.contains("/login/v2/poll"), Self.pollFailuresRemaining > 0 {
+            Self.pollFailuresRemaining -= 1
+            client?.urlProtocol(self, didFailWithError: URLError(Self.pollFailureCode))
+            return
+        }
 
         let (data, statusCode) = Self.mockResponse(for: urlString)
 
@@ -324,13 +397,13 @@ final class LoginFlowMockProtocol: URLProtocol {
                 "login": "https://cloud.example.com/index.php/login/v2/grant?token=mock-token-123"
             }
             """
-            return (Data(json.utf8), initiateStatusCode)
+            return (Data((initiateBodyOverride ?? json).utf8), initiateStatusCode)
         }
 
         // Poll endpoint
         if url.contains("/login/v2/poll") {
             switch pollMode {
-            case .immediateSuccess:
+            case .immediateSuccess, .networkErrorOnceThenSuccess, .untrustedCertificateOnceThenSuccess:
                 let json = """
                 {
                     "server": "https://cloud.example.com",

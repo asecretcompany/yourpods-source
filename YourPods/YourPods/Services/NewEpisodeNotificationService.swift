@@ -3,6 +3,8 @@ import os
 import UserNotifications
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 /// Posts local notifications when new podcast episodes are discovered during background sync.
@@ -15,6 +17,9 @@ import UIKit
 /// - Default OFF: users must opt in (privacy-first).
 ///
 /// Usage: Called from `PodcastManager.processNewEpisodes()` after all data operations.
+// Concurrency-safety: the only mutable properties (`notificationCenter`, `applicationStateProvider`)
+// are test seams that production never reassigns after their initializers; tests set them before use.
+// That is convention, not enforcement. All other state is `let`.
 final class NewEpisodeNotificationService: @unchecked Sendable {
     static let shared = NewEpisodeNotificationService()
     
@@ -28,7 +33,12 @@ final class NewEpisodeNotificationService: @unchecked Sendable {
     /// in that case, the episode is 4 hours old and the user would never be notified.
     /// Default: 30 minutes (1800 seconds).
     static let foregroundStaleThreshold: TimeInterval = 30 * 60
-    
+    /// The Mac's state rule: in front is `.active`. A test host is always in the
+    /// background, as the iOS branch below has it.
+    static func applicationState(isActive: Bool, isTestHost: Bool) -> ApplicationState {
+        isActive && !isTestHost ? .active : .background
+    }
+
     /// Injected for testing. Defaults to the real notification center.
     var notificationCenter: NotificationCenterProtocol = UNUserNotificationCenterWrapper()
     
@@ -43,10 +53,55 @@ final class NewEpisodeNotificationService: @unchecked Sendable {
             UIApplication.shared.applicationState == .active ? .active : .background
         }
         #else
-        return .background
+        let isTestHost = NSClassFromString("XCTestCase") != nil
+        if isTestHost { return .background }
+        let isActive = await MainActor.run { NSApp.isActive }
+        return NewEpisodeNotificationService.applicationState(isActive: isActive, isTestHost: isTestHost)
         #endif
     }
-    
+
+    /// Recover positive system evidence before evaluating policy for a new send.
+    func deliver(_ envelope: FrozenEpisodeNotification,
+                 isCurrent: @MainActor @Sendable () async -> Bool,
+                 mayAdd: @MainActor @Sendable () async -> Bool = { true }) async -> NotificationDeliveryResult {
+        let members = Set(envelope.memberEventIDs)
+        let retryable = NotificationDeliveryResult(retryableEventIDs: members)
+        guard !Task.isCancelled, await isCurrent(), !Task.isCancelled else { return retryable }
+        let hasEvidence = await hasSystemEvidence(for: envelope)
+        guard !Task.isCancelled, await isCurrent(), !Task.isCancelled else { return retryable }
+        if hasEvidence { return NotificationDeliveryResult(acceptedEventIDs: members) }
+
+        let authorized = await notificationCenter.isAuthorized()
+        guard !Task.isCancelled, await isCurrent(), !Task.isCancelled else { return retryable }
+        guard authorized else { return NotificationDeliveryResult(suppressedEventIDs: members) }
+        guard await mayAdd(), !Task.isCancelled else { return retryable }
+
+        let content = UNMutableNotificationContent()
+        content.title = envelope.title
+        content.body = envelope.body
+        content.threadIdentifier = envelope.podcastURL
+        content.categoryIdentifier = envelope.categoryIdentifier
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: envelope.systemIdentifier, content: content, trigger: nil)
+        do {
+            try await notificationCenter.add(request)
+            // Cancellation after an irreversible system add leaves the frozen request for recovery.
+            guard !Task.isCancelled, await isCurrent(), !Task.isCancelled else { return retryable }
+            return NotificationDeliveryResult(acceptedEventIDs: members)
+        } catch {
+            logger.error("Notification: failed to add frozen request: \(error.localizedDescription)")
+            return retryable
+        }
+    }
+
+    /// Absence is ambiguous: an accepted request may already have been dismissed.
+    func hasSystemEvidence(for envelope: FrozenEpisodeNotification) async -> Bool {
+        let pending = await notificationCenter.pendingNotificationRequests()
+        if pending.contains(where: { $0.identifier == envelope.systemIdentifier }) { return true }
+        guard !Task.isCancelled else { return false }
+        return await notificationCenter.deliveredNotificationIdentifiers().contains(envelope.systemIdentifier)
+    }
+
     /// Request notification permission from the user.
     /// Returns `true` if permission was granted.
     func requestPermissionIfNeeded() async -> Bool {
@@ -91,6 +146,7 @@ final class NewEpisodeNotificationService: @unchecked Sendable {
     /// for data operations.
     ///
     /// - Parameter episodes: New episodes discovered during the current sync cycle.
+    @MainActor
     func postNewEpisodeNotifications(_ episodes: [Episode]) async {
         // Guard: nothing to notify about
         guard !episodes.isEmpty else {
@@ -153,7 +209,7 @@ final class NewEpisodeNotificationService: @unchecked Sendable {
         }
         
         for (podcastUrl, podcastEpisodes) in grouped {
-            let podcastTitle = podcastEpisodes.first?.podcast?.title ?? "Podcast"
+            let podcastTitle = podcastEpisodes.first?.podcast?.title ?? NewEpisodeNotificationCopy.podcastFallback
             
             let content = UNMutableNotificationContent()
             content.title = podcastTitle
@@ -164,7 +220,7 @@ final class NewEpisodeNotificationService: @unchecked Sendable {
             if podcastEpisodes.count == 1, let episode = podcastEpisodes.first {
                 content.body = episode.title
             } else {
-                content.body = "\(podcastEpisodes.count) new episodes"
+                content.body = NewEpisodeNotificationCopy.count(podcastEpisodes.count)
             }
             
             let requestId = "new-episode-\(podcastUrl)-\(Date().timeIntervalSince1970)"
@@ -198,6 +254,18 @@ protocol NotificationCenterProtocol: Sendable {
     func pendingNotificationRequests() async -> [UNNotificationRequest]
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
     func isAuthorized() async -> Bool
+    func deliveredNotificationIdentifiers() async -> Set<String>
+}
+
+extension NotificationCenterProtocol {
+    /// Existing mocks can opt into simulating delivered-system evidence.
+    func deliveredNotificationIdentifiers() async -> Set<String> { [] }
+}
+
+struct NotificationDeliveryResult: Sendable, Equatable {
+    var acceptedEventIDs: Set<UUID> = []
+    var suppressedEventIDs: Set<UUID> = []
+    var retryableEventIDs: Set<UUID> = []
 }
 
 /// Production wrapper around `UNUserNotificationCenter`.
@@ -217,5 +285,10 @@ final class UNUserNotificationCenterWrapper: NotificationCenterProtocol {
     func isAuthorized() async -> Bool {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+    }
+
+    func deliveredNotificationIdentifiers() async -> Set<String> {
+        let notifications = await UNUserNotificationCenter.current().deliveredNotifications()
+        return Set(notifications.map(\.request.identifier))
     }
 }

@@ -1,0 +1,17 @@
+{
+  "endpoint": "POST /api/yourpods/groups/assignments/sync?profileName=yourpodspro",
+  "contract": "SYNC_CONTRACT.md §4.1",
+  "note": "camelCase only: the handler decodes with encoding/json alone and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test. A full replace of the partition's podcast-to-group mapping, sent after groups-sync-request.json. Each podcastUrl at most once (a podcast is in at most one group; a repeated podcastUrl fails the whole replace with a 5xx), spelled exactly as the subscription's feed URL; groupId names a group of the same partition. An ungrouped podcast is absent (a null groupId is dropped before insert). baseVersion is the assignmentsVersion of the last GET /groups/assignments or successful push. canonical is a client's first push after pulling an empty partition; canonicalUngroupLast is the push after a person ungroups the account's last grouped podcast, the only kind of call site that may carry allowEmpty.",
+  "canonical": {
+    "assignments": [
+      { "podcastUrl": "https://feeds.example.com/daily-news.xml", "groupId": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f" },
+      { "podcastUrl": "https://feeds.example.com/laughs.xml", "groupId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d" }
+    ],
+    "baseVersion": 0
+  },
+  "canonicalUngroupLast": {
+    "assignments": [],
+    "baseVersion": 1,
+    "allowEmpty": true
+  }
+}

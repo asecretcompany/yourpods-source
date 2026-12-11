@@ -78,6 +78,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -96,6 +97,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -122,6 +124,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: allEpisodes,
             limit: 10,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -147,6 +150,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: [ep1, ep2],
             limit: 1,
+            isHidden: { _ in false },
             now: now
         )
         XCTAssertEqual(result.episodes.count, 1)
@@ -167,6 +171,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: [ep1, ep2, ep3],
             limit: 2,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -187,6 +192,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -195,13 +201,14 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
 
     func test_filter_returnsOverflowCount() {
         let now = Date()
-        let episodes = makeEpisodesForPodcast(
-            prefix: "ep", podcastUrl: "feed-a", count: 30, now: now
-        )
+        let episodes = (0..<30).map { index in
+            makeEpisode(guid: "ep-\(index)", podcastUrl: "feed-\(index)", pubDate: now)
+        }
 
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -218,10 +225,82 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
         XCTAssertEqual(result.overflowCount, 0, "No overflow when all episodes fit")
+    }
+
+    func test_filter_balancesDailyAndWeeklyShows_andCountsOnlyReachableRows() {
+        let now = Date()
+        let episodes = makeEpisodesForPodcast(prefix: "daily", podcastUrl: "daily-feed", count: 3, now: now)
+            + makeEpisodesForPodcast(prefix: "weekly", podcastUrl: "weekly-feed", count: 1, startDaysAgo: 7, now: now)
+
+        let cases: [(total: Int, surface: RecentlyUpdatedFilter.Surface, guids: [String], overflow: Int)] = [
+            (2, .home, ["daily-0", "weekly-0"], 1),
+            (27, .home, ["daily-0", "daily-1", "weekly-0"], 0),
+            (2, .all, ["daily-0", "daily-1", "weekly-0"], 0)
+        ]
+        for row in cases {
+            let selection = RecentlyUpdatedFilter.filter(
+                episodes: episodes, preferences: .init(total: row.total), surface: row.surface,
+                isHidden: { _ in false }, now: now
+            )
+            XCTAssertEqual(selection.episodes.map(\.guid), row.guids)
+            XCTAssertEqual(selection.overflowCount, row.overflow)
+        }
+    }
+
+    func test_filter_usesExplicitFeedLimit_andKeepsOtherShowsOnTheDefault() {
+        let now = Date()
+        let episodes = makeEpisodesForPodcast(prefix: "daily", podcastUrl: "daily-feed", count: 3, now: now)
+            + makeEpisodesForPodcast(prefix: "weekly", podcastUrl: "weekly-feed", count: 3, startDaysAgo: 7, now: now)
+
+        let selection = RecentlyUpdatedFilter.filter(
+            episodes: episodes, preferences: .init(perPodcast: 1, feedOverrides: ["daily-feed": 3]),
+            surface: .home, isHidden: { _ in false }, now: now
+        )
+
+        XCTAssertEqual(selection.episodes.map(\.guid), ["daily-0", "daily-1", "daily-2", "weekly-0"])
+    }
+
+    func test_compactSurfacesUseTheSmallerOfTheirCapacityAndThePhoneTotal() {
+        let now = Date()
+        let episodes = (0..<24).map { index in
+            makeEpisode(guid: "ep-\(index)", podcastUrl: "feed-\(index)", pubDate: now)
+        }
+
+        for (surface, total, count) in [
+            (RecentlyUpdatedFilter.Surface.carPlay, 9, 9), (.watch, 9, 9),
+            (.carPlay, 27, 20), (.watch, 27, 10)
+        ] {
+            let selection = RecentlyUpdatedFilter.filter(episodes: episodes, preferences: .init(total: total),
+                                                        surface: surface, isHidden: { _ in false }, now: now)
+            XCTAssertEqual(selection.episodes.count, count)
+        }
+    }
+
+    func test_filter_honorsEachAliasFeedLimit_andKeepsOneRepresentativePerPodcastGUID() {
+        let now = Date()
+        let newestFeed = makeEpisodesForPodcast(prefix: "newer-feed", podcastUrl: "new", podcastGuid: "shared",
+                                               count: 2, startDaysAgo: 0, now: now)
+        newestFeed[1].pubDate = now.addingTimeInterval(-5 * 86_400)
+        let limitedFeed = makeEpisodesForPodcast(prefix: "limited-feed", podcastUrl: "limited", podcastGuid: "shared",
+                                                count: 2, startDaysAgo: 2, now: now)
+        let weeklyFeed = makeEpisodesForPodcast(prefix: "weekly", podcastUrl: "weekly", count: 1, startDaysAgo: 7, now: now)
+        let episodes = newestFeed + limitedFeed + weeklyFeed
+        var preferences = RecentlyUpdatedFilter.Preferences(total: 2, feedOverrides: ["new": 3, "limited": 1])
+
+        let home = RecentlyUpdatedFilter.filter(episodes: episodes, preferences: preferences, surface: .home,
+                                                isHidden: { _ in false }, now: now)
+        XCTAssertEqual(home.episodes.map(\.guid), ["newer-feed-0", "weekly-0"])
+        XCTAssertEqual(home.overflowCount, 2)
+
+        preferences.total = 27
+        let expanded = RecentlyUpdatedFilter.filter(episodes: episodes, preferences: preferences, surface: .all,
+                                                    isHidden: { _ in false }, now: now)
+        XCTAssertEqual(expanded.episodes.map(\.guid), ["newer-feed-0", "limited-feed-0", "newer-feed-1", "weekly-0"])
     }
 
     // MARK: - Exclusions
@@ -245,6 +324,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: allEps,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -269,6 +349,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 27,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -292,6 +373,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 10,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -314,7 +396,9 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
 
         let result = RecentlyUpdatedFilter.filter(
             episodes: podA + podB,
-            limit: 5,
+            preferences: .init(total: 5, feedOverrides: ["feed-a": 4]),
+            surface: .home,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -337,6 +421,7 @@ final class RecentlyUpdatedFilterV2Tests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: [orphaned1, orphaned2, pod1, pod2],
             limit: 2,
+            isHidden: { _ in false },
             now: now
         )
         

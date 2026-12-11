@@ -1,5 +1,8 @@
 import XCTest
 import SwiftData
+#if os(iOS)
+import BackgroundTasks
+#endif
 @testable import YourPods
 
 // MARK: - Background Refresh Scheduling Tests
@@ -27,8 +30,8 @@ final class BackgroundRefreshSchedulingTests: XCTestCase {
     private var bgService: BackgroundRefreshService!
     private var testDefaults: UserDefaults!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -47,7 +50,7 @@ final class BackgroundRefreshSchedulingTests: XCTestCase {
         bgService.downloadManager = DownloadManager()
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         testDefaults.removePersistentDomain(forName: "BackgroundRefreshSchedulingTests")
         bgService.settingsManager = nil
         bgService.podcastManager = nil
@@ -58,7 +61,7 @@ final class BackgroundRefreshSchedulingTests: XCTestCase {
         podcastManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - computeRefreshInterval() tests
@@ -215,4 +218,29 @@ final class BackgroundRefreshSchedulingTests: XCTestCase {
         XCTAssertNotNil(bgService.lastForegroundSyncDate,
                         "performForegroundSync must always run regardless of backgroundRefreshEnabled — it's the foreground path")
     }
+
+    // MARK: - Cancelling the pending request when off
+
+    #if os(iOS)
+    private final class RecordingTaskScheduler: BackgroundTaskScheduling {
+        var submitted: [String] = []
+        var cancelled: [String] = []
+        func submit(_ taskRequest: BGTaskRequest) throws { submitted.append(taskRequest.identifier) }
+        func cancel(taskRequestWithIdentifier identifier: String) { cancelled.append(identifier) }
+    }
+
+    func test_scheduleRefresh_submitsWhenOn_andCancelsThePendingRequestWhenOff() {
+        let saved = bgService.taskScheduler
+        defer { bgService.taskScheduler = saved }
+        for (enabled, submits, cancels) in [(true, 1, 0), (false, 0, 1)] {
+            let scheduler = RecordingTaskScheduler()
+            bgService.taskScheduler = scheduler
+            settingsManager.backgroundRefreshEnabled = enabled
+            bgService.scheduleRefresh()
+            XCTAssertEqual(scheduler.submitted.count, submits, "enabled=\(enabled)")
+            XCTAssertEqual(scheduler.cancelled, Array(repeating: BackgroundRefreshService.refreshTaskId, count: cancels),
+                           "enabled=\(enabled)")
+        }
+    }
+    #endif
 }

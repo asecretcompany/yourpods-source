@@ -19,10 +19,68 @@ extension PlaybackSource: Equatable {
     }
 }
 
+/// Episode artwork that works down a list of URLs, best first: when one won't
+/// load it tries the next, and shows the placeholder only once none has.
+/// Decorative — the episode title always sits next to it — so VoiceOver skips it.
+///
+/// Loads through `WatchArtworkLoader`, not `AsyncImage`: `AsyncImage` decodes
+/// at full resolution, and a 3000px podcast logo in a 36pt slot is the
+/// widget-OOM crash class the watch shares. The decode is bounded to the
+/// slot's pixel size.
+struct WatchArtworkImage: View {
+    let urls: [URL]
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let placeholderSymbol: String
+    let placeholderFont: Font
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: UIImage?
+    /// The list `image` was loaded for, so a row that merely reappears keeps
+    /// its artwork while a new episode never shows the old one's under it.
+    @State private var loadedFor: [URL]?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .cornerRadius(cornerRadius)
+            } else {
+                placeholder
+            }
+        }
+        .task(id: urls) {
+            if loadedFor != urls { image = nil }
+            let pixels = Int((size * displayScale).rounded(.up))
+            let loaded = await WatchArtworkLoader.firstImage(from: urls, maxPixelSize: pixels)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            loadedFor = urls
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(Color.gray.opacity(0.3))
+            Image(systemName: placeholderSymbol)
+                .font(placeholderFont)
+                .foregroundColor(.gray)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 struct PlayerView: View {
     let episode: WatchEpisode
     @EnvironmentObject var sessionManager: WatchSessionManager
     @EnvironmentObject var audioManager: WatchAudioManager
+    // Observed so the download control redraws as failures and phone transfers change.
+    @ObservedObject private var downloadManager = WatchDownloadManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var chaptersExpanded = false
     @State private var showingSleepTimerOptions = false
@@ -36,28 +94,8 @@ struct PlayerView: View {
         ScrollView {
             VStack(spacing: 8) {
                 // Cover Art
-                AsyncImage(url: URL(string: episode.artUri ?? "")) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 100, height: 100)
-                            .cornerRadius(12)
-                    case .failure(_), .empty:
-                        // Fallback placeholder
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.gray.opacity(0.3))
-                            Image(systemName: "music.note")
-                                .font(.largeTitle)
-                                .foregroundColor(.gray)
-                        }
-                        .frame(width: 100, height: 100)
-                    @unknown default:
-                        EmptyView()
-                    }
-                }
+                WatchArtworkImage(urls: episode.artworkURLs(), size: 100, cornerRadius: 12,
+                                  placeholderSymbol: "music.note", placeholderFont: .largeTitle)
                 .padding(.top, 8)
                 
                 // Episode Info
@@ -202,7 +240,7 @@ struct PlayerView: View {
                             .accessibilityLabel("Chapter: \(chapter.title)")
                             // Spoken, not read off the clock: VoiceOver renders
                             // "12:34" as digits and a colon.
-                            .accessibilityValue(EpisodeAccessibility.spokenDuration(Int(chapter.startTime)))
+                            .accessibilityValue(EpisodeAccessibility.spokenDuration(chapter.wholeStartSeconds ?? 0))
                             .accessibilityHint("Double tap to jump to this chapter")
                         }
                     }
@@ -214,7 +252,9 @@ struct PlayerView: View {
                 // MARK: - Episode Actions
                 VStack(spacing: 8) {
                     // Download / Delete Download
-                    if episode.localPath != nil {
+                    let downloadState = sessionManager.downloadRowState(for: episode)
+                    switch downloadState {
+                    case .downloaded:
                         Button(action: {
                             sessionManager.deleteLocalFile(for: episode)
                         }) {
@@ -223,9 +263,9 @@ struct PlayerView: View {
                         }
                         .buttonStyle(.bordered)
                         .tint(.red)
-                    } else if sessionManager.isDownloading(episodeId: episode.id) {
+                    case .downloading(let progress):
                         VStack(spacing: 4) {
-                            ProgressView(value: sessionManager.downloadProgress(episodeId: episode.id))
+                            ProgressView(value: progress)
                                 .progressViewStyle(LinearProgressViewStyle())
                             Button(action: {
                                 sessionManager.cancelOnWatchDownload(episodeId: episode.id)
@@ -235,15 +275,21 @@ struct PlayerView: View {
                             }
                             .buttonStyle(.bordered)
                         }
-                    } else if episode.streamUrl != nil {
-                        Button(action: {
-                            sessionManager.downloadOnWatch(episode: episode)
-                        }) {
-                            Label("Download to Watch", systemImage: "arrow.down.circle")
-                                .frame(maxWidth: .infinity)
+                    case .fromPhone, .needsPhone, .failed:
+                        WatchDownloadStateControl(state: downloadState,
+                                                  retry: { sessionManager.downloadOnWatch(episode: episode) },
+                                                  cancel: { sessionManager.cancelOnWatchDownload(episodeId: episode.id) })
+                    case .notDownloaded:
+                        if episode.streamUrl != nil {
+                            Button(action: {
+                                sessionManager.downloadOnWatch(episode: episode)
+                            }) {
+                                Label("Download to Watch", systemImage: "arrow.down.circle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.blue)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.blue)
                     }
                     
                     // Remove from Queue
@@ -324,9 +370,13 @@ struct PlayerView: View {
     
     private func statusTextForIdle() -> String {
         switch determinePlaybackSource() {
-        case .local: return "Tap play to start"
-        case .streaming: return "Tap play to stream"
-        case .none: return "No audio source"
+        case .local:
+            return String(localized: "watch.status.tapToStart", defaultValue: "Tap play to start",
+                          comment: "Apple Watch player hint for a downloaded episode that is not playing yet. 'play' is the play button. Very short: watch screen.")
+        case .streaming:
+            return String(localized: "watch.status.tapToStream", defaultValue: "Tap play to stream",
+                          comment: "Apple Watch player hint for an episode that will play over the network. 'play' is the play button. Very short: watch screen.")
+        case .none: return WatchStatusText.noAudioSource
         }
     }
     
@@ -362,7 +412,7 @@ struct PlayerView: View {
         }
     }
     
-    /// The fourteenth private clock formatter, missed by W2's sweep of the
+    /// The fourteenth private clock formatter, missed by the earlier sweep of the
     /// other thirteen because it is spelled with an interpolation rather than
     /// a single `String(format:)`.
     ///

@@ -12,8 +12,10 @@ final class ShareAppCheckProviderFactory: NSObject, AppCheckProviderFactory {
         #elseif os(macOS)
         return DeviceCheckProvider(app: app)
         #else
-        if #available(iOS 14.0, *) { return AppAttestProvider(app: app) }
-        return DeviceCheckProvider(app: app)
+        // App Attest unconditionally on device: the iOS floor is 18, so the old
+        // `#available(iOS 14.0, *)` guard and its DeviceCheck fallback were
+        // unreachable. macOS still takes DeviceCheck, above.
+        return AppAttestProvider(app: app)
         #endif
     }
 }

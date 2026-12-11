@@ -1,0 +1,6 @@
+{
+  "fixture": "whats-new-contract.json",
+  "source": "yourpods-site origin/main contract/fixtures/whats-new.json at 97651ddac8c4939df570a77a6578c4515610122c and vendored byte for byte (sha256 dc10d1e89273b5cddd24d84e0ec06957bd463163917a7cfd7e9d701f6ee70848, 2016 bytes)",
+  "site_commit": "97651ddac8c4939df570a77a6578c4515610122c",
+  "used_by": "AnnouncementContractFixtureTests (SHA-256 pin and in-bundle check) and the What's New decoder and highlight rules tests"
+}

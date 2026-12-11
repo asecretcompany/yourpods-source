@@ -1,0 +1,66 @@
+{
+  "message": "synced",
+  "count": 3,
+  "queue": [
+    {
+      "id": "5c1e8a3f-9b27-4d60-a8c4-17e2f6b0d953",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+      "episodeUrl": "https://cdn.example.com/412.mp3",
+      "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion",
+      "podcastTitle": "The Long Road",
+      "artUrl": "https://cdn.example.com/long-road.jpg",
+      "sortOrder": 0,
+      "updatedAt": "2026-10-18T16:20:00.482913Z"
+    },
+    {
+      "id": "a24d7f10-6e3b-4c85-9f12-8b0c5d3e7a61",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+      "episodeUrl": "https://cdn.example.com/412.mp3",
+      "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion",
+      "podcastTitle": "The Long Road",
+      "artUrl": "https://cdn.example.com/long-road.jpg",
+      "sortOrder": 1,
+      "updatedAt": "2026-10-18T16:20:00.482913Z",
+      "clip": {
+        "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57",
+        "title": "Lasers in, fusion out",
+        "startSec": 300,
+        "endSec": 360
+      }
+    },
+    {
+      "id": "e83b0c47-1d95-4a2e-b6f8-3c7a9e5d2b04",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+      "episodeUrl": "https://cdn.example.com/412.mp3",
+      "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion",
+      "podcastTitle": "The Long Road",
+      "artUrl": "https://cdn.example.com/long-road.jpg",
+      "sortOrder": 2,
+      "updatedAt": "2026-10-18T16:20:00.482913Z",
+      "clip": {
+        "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31",
+        "title": "The suite that never ran",
+        "startSec": 100,
+        "endSec": 2000,
+        "parts": [
+          { "startSec": 100, "endSec": 400 },
+          { "startSec": 1700, "endSec": 2000 }
+        ]
+      }
+    }
+  ],
+  "droppedItems": [
+    {
+      "episodeUrl": "https://cdn.example.com/411.mp3",
+      "title": "411: No stated length",
+      "guid": "",
+      "reason": "clip_not_found",
+      "clipId": "ultra-moment:f0b8a3d6-1c27-4e95-9a4b-6d3e8c1f5a72"
+    }
+  ],
+  "version": 8,
+  "timestamp": "2026-10-18T16:20:05.318204117Z"
+}

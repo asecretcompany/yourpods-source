@@ -19,8 +19,8 @@ final class GuardedSaveExtensionTests: XCTestCase {
     private var context: ModelContext!
     private var tempDir: URL!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("GuardedSaveTests_\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -30,11 +30,11 @@ final class GuardedSaveExtensionTests: XCTestCase {
         context = container.mainContext
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: tempDir)
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - guardedSave() Behavior

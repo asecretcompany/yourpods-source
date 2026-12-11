@@ -3,7 +3,6 @@ import Foundation
 
 // MARK: - App Shortcuts Provider
 
-@available(iOS 16.0, *)
 struct YourPodsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

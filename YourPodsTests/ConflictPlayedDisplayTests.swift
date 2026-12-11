@@ -2,7 +2,7 @@ import XCTest
 @testable import YourPods
 
 /// The conflict sheet must say **Played**, not `1:00:00`, when the server holds the
-/// episode as finished — per the sync contract, `serverCompleted` on `GET /sync-conflicts`.
+/// episode as finished — `serverCompleted` on `GET /sync-conflicts`.
 ///
 /// Observed against the sync server:
 ///
@@ -91,7 +91,7 @@ final class ConflictPlayedDisplayTests: XCTestCase {
 
     /// "Played at 59:59" is a contradiction the sheet must not print. The flag wins over
     /// the number whatever the number is — including a completion the server recorded
-    /// with a position short of the duration, which the sync contract's explicit-transition
+    /// with a position short of the duration, which the server's explicit-transition
     /// rule allows.
     func test_serverSide_completedWithAPositionShortOfDuration_stillReadsAsPlayed() {
         XCTAssertEqual(conflict(serverPosition: 2167, serverCompleted: true).serverSideDisplay,
@@ -153,6 +153,7 @@ final class ConflictPlayedDisplayTests: XCTestCase {
     func test_mergedServerPositionConflicts_carriesServerCompleted() {
         let server = ProServerConflict(
             episodeUrl: "https://cdn.example.com/ep1.mp3",
+            episodeGuid: nil,
             podcastUrl: "https://feeds.example.com/show.xml",
             localPosition: 828,
             serverPosition: 3600,
@@ -178,6 +179,7 @@ final class ConflictPlayedDisplayTests: XCTestCase {
     func test_mergedServerPositionConflicts_absentFlag_isNotPlayed() {
         let server = ProServerConflict(
             episodeUrl: "https://cdn.example.com/ep1.mp3",
+            episodeGuid: nil,
             podcastUrl: nil,
             localPosition: 828,
             serverPosition: 2167,

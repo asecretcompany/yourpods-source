@@ -1,0 +1,95 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "YourPods News",
+  "home_page_url": "https://yourpods.app/news/",
+  "feed_url": "https://yourpods.app/news.json",
+  "language": "en",
+  "items": [
+    {
+      "id": "2026-12-05-fixture-targeted",
+      "url": "https://yourpods.app/news/#2026-12-05-fixture-targeted",
+      "title": "Fixture: targeted notice",
+      "content_text": "Shown on iPhone, iPad and Mac from version 26.11.0 up, until it expires in 2099.",
+      "date_published": "2026-12-05T00:00:00Z",
+      "date_modified": "2026-12-06T09:30:00Z",
+      "_yourpods": {
+        "expires": "2099-01-01T00:00:00Z",
+        "target": {
+          "platforms": ["ios", "mac"],
+          "minVersion": "26.11.0",
+          "maxVersion": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-fixture-web-only",
+      "url": "https://yourpods.app/news/#2026-12-05-fixture-web-only",
+      "title": "Fixture: web only",
+      "content_text": "Shown in the web player only, until it expires in 2099. The apps hide it.",
+      "date_published": "2026-12-05T00:00:00Z",
+      "_yourpods": {
+        "expires": "2099-01-01T00:00:00Z",
+        "target": {
+          "platforms": ["web"]
+        }
+      }
+    },
+    {
+      "id": "2026-12-05-fixture-web-and-versioned-apps",
+      "url": "https://yourpods.app/news/#2026-12-05-fixture-web-and-versioned-apps",
+      "title": "Fixture: web plus version-bounded apps",
+      "content_text": "Shown on the web player, which has no app version and ignores the bounds because web is listed, and on iPhone and iPad from 26.11.0 up.",
+      "date_published": "2026-12-05T00:00:00Z",
+      "_yourpods": {
+        "target": {
+          "platforms": ["ios", "web"],
+          "minVersion": "26.11.0"
+        }
+      }
+    },
+    {
+      "id": "2026-12-04-fixture-unknown-target-key",
+      "url": "https://yourpods.app/news/#2026-12-04-fixture-unknown-target-key",
+      "title": "Fixture: unknown target key",
+      "content_text": "A reader must hide this item: its target has a key the reader does not know.",
+      "date_published": "2026-12-04T00:00:00Z",
+      "_yourpods": {
+        "target": {
+          "platforms": ["ios", "mac", "web"],
+          "fixtureFutureKey": "anything"
+        }
+      }
+    },
+    {
+      "id": "2026-12-03-fixture-version-window",
+      "url": "https://yourpods.app/news/#2026-12-03-fixture-version-window",
+      "title": "Fixture: version window",
+      "content_text": "Shown on iPhone, iPad and Mac from 26.9.0 through 26.10.5 inclusive. 26.11.0 is above the window; a string comparison gets that wrong.",
+      "date_published": "2026-12-03T00:00:00Z",
+      "_yourpods": {
+        "target": {
+          "platforms": ["ios", "mac"],
+          "minVersion": "26.9.0",
+          "maxVersion": "26.10.5"
+        }
+      }
+    },
+    {
+      "id": "2026-01-02-fixture-expired",
+      "url": "https://yourpods.app/news/#2026-01-02-fixture-expired",
+      "title": "Fixture: expired notice",
+      "content_text": "A reader must not show this item: it expired on 10 January 2026.",
+      "date_published": "2026-01-02T00:00:00Z",
+      "_yourpods": {
+        "expires": "2026-01-10T00:00:00Z"
+      }
+    },
+    {
+      "id": "2026-01-01-fixture-plain",
+      "url": "https://yourpods.app/news/#2026-01-01-fixture-plain",
+      "title": "Fixture: plain item",
+      "content_text": "No _yourpods at all: for everyone, on every platform and version, and it never expires.",
+      "date_published": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

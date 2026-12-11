@@ -3,7 +3,7 @@ import os
 
 /// OPML import/export for podcast subscriptions.
 struct OPMLService {
-    private static let logger = Logger(subsystem: "com.yourpods", category: "OPML")
+    fileprivate static let logger = Logger(subsystem: "com.yourpods", category: "OPML")
     
     /// Export subscriptions to an OPML XML string (legacy flat format).
     static func export(podcasts: [Podcast]) -> String {
@@ -24,9 +24,9 @@ struct OPMLService {
         
         """
         
-        // Index podcasts by groupId for efficient lookup
-        let byGroup = Dictionary(grouping: podcasts.filter { $0.groupId != nil }, by: { $0.groupId! })
-        let ungrouped = podcasts.filter { $0.groupId == nil }
+        // A show filed under a folder this profile does not hold is exported without a folder, not left out: this export is a
+        // backup people rely on.
+        let (byGroup, ungrouped) = PodcastGroup.grouping(of: podcasts, groups: groups)
         
         // Emit grouped podcasts inside nested outlines
         for group in groups.sorted(by: { $0.sortOrder < $1.sortOrder }) {
@@ -85,17 +85,10 @@ struct OPMLService {
         return "<outline \(attrs)/>"
     }
     
-    /// Parse an OPML file and return a list of feed URLs (legacy, flat).
-    static func parseURLs(from data: Data) -> [String] {
-        let parser = OPMLParser(data: data)
-        return parser.parse()
-    }
-    
     /// Parse OPML with group hierarchy and yourpods: namespace attributes.
     /// Returns groups, grouped URLs, ungrouped URLs, and per-podcast settings.
     static func parseWithGroups(from data: Data) -> OPMLImportResult {
-        let parser = OPMLGroupParser(data: data)
-        return parser.parse()
+        OPMLReader.read(data)
     }
     
     static func escapeXML(_ string: String) -> String {
@@ -117,132 +110,52 @@ struct OPMLImportResult {
     let ungroupedUrls: [String]
     /// Map of feed URL → parsed PodcastSettings from yourpods: attributes.
     let podcastSettings: [String: PodcastSettings]
+    /// Feed URL → the outline's `text` or `title`, so a row has a name before its feed downloads.
+    var titles: [String: String] = [:]
+    /// Feed URL → the `user:pass@` part split out of its address (P2).
+    var credentials: [String: FeedCredentials] = [:]
+    /// Nil when the file parsed cleanly; otherwise how many shows the forgiving passes recovered.
+    var recoveredCount: Int? = nil
 }
 
-// MARK: - Legacy Flat OPML Parser
+extension OPMLImportResult {
+    /// Flatten the parse result into the order feeds should be subscribed, paired
+    /// with the group each feed belongs to.
+    ///
+    /// Order is document order: each group's feeds in the order they appeared in
+    /// the file, groups in the order they appeared, then the ungrouped feeds last.
+    ///
+    /// This exists because `groupedUrls` is a `Dictionary`, and iterating a
+    /// dictionary yields a different order on every launch. Subscription happens
+    /// sequentially in this order, so iterating `groupedUrls` directly would make
+    /// the resulting library order nondeterministic.
+    func orderedImportPlan() -> (urls: [String], groupForUrl: [String: String]) {
+        var urls: [String] = []
+        var groupForUrl: [String: String] = [:]
+        var claimedGroupNames: Set<String> = []
 
-private final class OPMLParser: NSObject, XMLParserDelegate {
-    private let data: Data
-    private var urls: [String] = []
-    
-    init(data: Data) {
-        self.data = data
-    }
-    
-    func parse() -> [String] {
-        let parser = XMLParser(data: data)
-        parser.delegate = self
-        parser.parse()
-        return urls
-    }
-    
-    func parser(_ parser: XMLParser, didStartElement elementName: String,
-                namespaceURI: String?, qualifiedName: String?,
-                attributes: [String: String] = [:]) {
-        if elementName == "outline",
-           let xmlUrl = attributes["xmlUrl"], !xmlUrl.isEmpty {
-            urls.append(xmlUrl)
-        }
-    }
-}
-
-// MARK: - Group-Aware OPML Parser
-
-private final class OPMLGroupParser: NSObject, XMLParserDelegate {
-    private let data: Data
-    
-    // Parsed results
-    private var groups: [PodcastGroup] = []
-    private var groupedUrls: [String: [String]] = [:]
-    private var ungroupedUrls: [String] = []
-    private var podcastSettings: [String: PodcastSettings] = [:]
-    
-    // Parser state — tracks nested outline depth
-    private var currentGroupName: String? = nil
-    private var groupSortOrder = 0
-    
-    init(data: Data) {
-        self.data = data
-    }
-    
-    func parse() -> OPMLImportResult {
-        let parser = XMLParser(data: data)
-        parser.delegate = self
-        parser.parse()
-        return OPMLImportResult(
-            groups: groups,
-            groupedUrls: groupedUrls,
-            ungroupedUrls: ungroupedUrls,
-            podcastSettings: podcastSettings
-        )
-    }
-    
-    func parser(_ parser: XMLParser, didStartElement elementName: String,
-                namespaceURI: String?, qualifiedName: String?,
-                attributes: [String: String] = [:]) {
-        guard elementName == "outline" else { return }
-        
-        let xmlUrl = attributes["xmlUrl"]
-        let text = attributes["text"] ?? attributes["title"]
-        
-        if let xmlUrl, !xmlUrl.isEmpty {
-            // This is a feed outline — could be grouped or ungrouped
-            if let groupName = currentGroupName {
-                groupedUrls[groupName, default: []].append(xmlUrl)
-            } else {
-                ungroupedUrls.append(xmlUrl)
+        for group in groups {
+            // `groups` is already name-deduplicated by the parser; this keeps the
+            // plan correct even if a caller hands us a list that is not.
+            guard claimedGroupNames.insert(group.name).inserted else { continue }
+            for feedUrl in groupedUrls[group.name] ?? [] {
+                urls.append(feedUrl)
+                groupForUrl[feedUrl] = group.name
             }
-            
-            // Parse yourpods: namespace attributes
-            let settings = parseYourPodsAttributes(from: attributes)
-            if settings.hasOverrides {
-                podcastSettings[xmlUrl] = settings
-            }
-        } else if let text, !text.isEmpty {
-            // This is a group/folder outline (no xmlUrl, has text)
-            currentGroupName = text
-            let group = PodcastGroup(name: text, sortOrder: groupSortOrder)
-            groups.append(group)
-            groupSortOrder += 1
         }
-    }
-    
-    func parser(_ parser: XMLParser, didEndElement elementName: String,
-                namespaceURI: String?, qualifiedName: String?) {
-        if elementName == "outline" && currentGroupName != nil {
-            // Check if we're closing a group outline (not a feed inside it)
-            // If the parser is closing the group-level outline, reset currentGroupName
-            // XMLParser calls didEnd for every </outline>, so we track depth implicitly:
-            // when there are no more feed outlines to close, this must be the group closing.
-            // However, since feeds are self-closing (<outline ... />), didEnd is only called
-            // for the group's closing </outline>.
-            currentGroupName = nil
+
+        // A grouped bucket with no matching entry in `groups` would otherwise never
+        // be subscribed at all. Sorted so this stays deterministic too.
+        let orphanedGroupNames = groupedUrls.keys.filter { !claimedGroupNames.contains($0) }.sorted()
+        for name in orphanedGroupNames {
+            let feedUrls = groupedUrls[name] ?? []
+            OPMLService.logger.warning(
+                "OPML import: \(feedUrls.count) feed(s) reference group '\(name)' which has no group entry — importing them ungrouped"
+            )
+            urls.append(contentsOf: feedUrls)
         }
-    }
-    
-    /// Parse yourpods: namespace attributes from an outline element.
-    private func parseYourPodsAttributes(from attributes: [String: String]) -> PodcastSettings {
-        var settings = PodcastSettings()
-        
-        if let speedStr = attributes["yourpods:playbackSpeed"], let speed = Double(speedStr) {
-            settings.playbackSpeed = speed
-        }
-        if let introStr = attributes["yourpods:skipIntro"], let intro = Int(introStr) {
-            settings.skipIntroSeconds = intro
-        }
-        if let outroStr = attributes["yourpods:skipOutro"], let outro = Int(outroStr) {
-            settings.skipOutroSeconds = outro
-        }
-        if let aqmStr = attributes["yourpods:autoQueueMode"], let aqm = AutoQueueMode(rawValue: aqmStr) {
-            settings.autoQueueMode = aqm
-        }
-        if let autoDownStr = attributes["yourpods:autoDownload"] {
-            settings.autoDownloadNewEpisodes = autoDownStr == "true"
-        }
-        if let cleanupStr = attributes["yourpods:downloadCleanup"], let cleanup = DownloadCleanupPolicy(rawValue: cleanupStr) {
-            settings.downloadCleanupPolicy = cleanup
-        }
-        
-        return settings
+
+        urls.append(contentsOf: ungroupedUrls)
+        return (urls, groupForUrl)
     }
 }

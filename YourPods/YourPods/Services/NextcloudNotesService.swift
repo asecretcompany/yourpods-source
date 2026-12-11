@@ -19,6 +19,59 @@ struct NextcloudNotesService {
         let uploaded: Int
         let failed: Int
         let errors: [String]
+        /// Episodes whose note file is already byte-identical on the server.
+        var skipped: Int = 0
+    }
+
+    /// One episode's note file, ready to PUT.
+    struct PendingUpload {
+        /// Ledger key — the episode URL, which is also what the grouping is keyed by.
+        let ledgerId: String
+        let filename: String
+        let markdown: String
+        /// What the ledger records: the markdown plus the destination it was written to.
+        let digested: String
+    }
+
+    /// Identifies *where* a note file is written, so a change of server, account or
+    /// folder counts as a change to every note.
+    static func destinationFingerprint(baseUrl: String, username: String, folder: String) -> String {
+        "\(baseUrl)\u{1}\(username)\u{1}\(folder)"
+    }
+
+    /// The episodes whose note file differs from what this device last uploaded.
+    ///
+    /// Split out from `syncToNextcloud` so the decision — the whole of the fix — is
+    /// testable without a network. Passing a `nil` ledger reproduces the old
+    /// behaviour: everything is pending, every cycle.
+    /// - Parameter destination: where these files are being written — server, account
+    ///   and folder. Folded into the digest rather than compared separately, because the
+    ///   only question the ledger answers is "is the remote copy already this?", and the
+    ///   remote copy is identified by *where* it is as much as by what is in it. Without
+    ///   it, changing the notes folder in Settings leaves every digest matching, so
+    ///   nothing is ever written to the new folder and the notes appear to vanish.
+    static func uploadsNeeded(annotations: [Annotation],
+                              ledger: NotesUploadLedger?,
+                              destination: String) -> [PendingUpload] {
+        let liveAnnotations = annotations.filter { !$0.isSoftDeleted }
+        let grouped = Dictionary(grouping: liveAnnotations) { $0.episodeUrl }
+
+        var pending: [PendingUpload] = []
+        for (episodeUrl, notes) in grouped {
+            let sorted = notes.sorted { $0.timestampSec < $1.timestampSec }
+            guard let first = sorted.first else { continue }
+
+            let markdown = generateEpisodeMarkdown(notes: sorted)
+            let filename = sanitizeFilename(first.episodeTitle ?? first.episodeUrl) + ".md"
+
+            // The episode title is the markdown's own H1, so a renamed file always
+            // carries changed content — one digest covers both.
+            let digested = "\(destination)\u{1}\(markdown)"
+            if let ledger, !ledger.needsUpload(id: episodeUrl, content: digested) { continue }
+            pending.append(PendingUpload(ledgerId: episodeUrl, filename: filename,
+                                         markdown: markdown, digested: digested))
+        }
+        return pending
     }
 
     /// Sync all non-deleted annotations to Nextcloud as `.md` files via WebDAV PUT.
@@ -30,23 +83,43 @@ struct NextcloudNotesService {
     ///   - password: App password from Keychain.
     ///   - folder: Remote folder path (default: `Notes/YourPods`).
     /// - Returns: A `SyncResult` with counts and any errors.
+    /// - Parameter ledgerProfileId: the active profile, used to look up what this
+    ///   device already uploaded. `nil` disables the ledger and re-uploads everything,
+    ///   which is what every sync cycle used to do.
+    @MainActor
     static func syncToNextcloud(
         annotations: [Annotation],
         baseUrl: String,
         username: String,
         password: String,
-        folder: String = defaultFolder
+        folder: String = defaultFolder,
+        ledgerProfileId: String? = nil
     ) async -> SyncResult {
-        let liveAnnotations = annotations.filter { !$0.deleted }
+        var ledger = ledgerProfileId.map { NotesUploadLedger(profileId: $0) }
+        let liveAnnotations = annotations.filter { !$0.isSoftDeleted }
         guard !liveAnnotations.isEmpty else {
+            // Prune *before* returning. This return used to come first, so deleting every
+            // note stranded the whole digest map: re-creating a note with the same episode
+            // URL and the same text then matched a stale digest and was never uploaded.
+            ledger?.prune(keeping: [])
             return SyncResult(uploaded: 0, failed: 0, errors: [])
+        }
+
+        let destination = destinationFingerprint(baseUrl: baseUrl, username: username, folder: folder)
+        let liveEpisodeUrls = Set(liveAnnotations.map(\.episodeUrl))
+        let pending = uploadsNeeded(annotations: liveAnnotations, ledger: ledger, destination: destination)
+        let skipped = liveEpisodeUrls.count - pending.count
+
+        // Nothing changed — don't even reach for the directory. This is the steady
+        // state for a user who took notes once and keeps syncing.
+        guard !pending.isEmpty else {
+            ledger?.prune(keeping: liveEpisodeUrls)
+            logger.info("Nextcloud sync: nothing to upload — \(skipped) episode(s) already current")
+            return SyncResult(uploaded: 0, failed: 0, errors: [], skipped: skipped)
         }
 
         // Normalize base URL
         let base = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
-
-        // Group by episode
-        let grouped = Dictionary(grouping: liveAnnotations) { $0.episodeUrl }
 
         // Ensure directory exists
         let dirPath = "/remote.php/dav/files/\(username)/\(folder)/"
@@ -54,33 +127,32 @@ struct NextcloudNotesService {
             try await ensureDirectory(base: base, path: dirPath, username: username, password: password)
         } catch {
             logger.error("Failed to create Nextcloud directory: \(error.localizedDescription)")
-            return SyncResult(uploaded: 0, failed: grouped.count, errors: ["Directory creation failed: \(error.localizedDescription)"])
+            return SyncResult(uploaded: 0, failed: pending.count, errors: ["Directory creation failed: \(error.localizedDescription)"])
         }
 
         var uploaded = 0
         var failed = 0
         var errors: [String] = []
 
-        for (_, notes) in grouped {
-            let sorted = notes.sorted { $0.timestampSec < $1.timestampSec }
-            guard let first = sorted.first else { continue }
-
-            let markdown = generateEpisodeMarkdown(notes: sorted)
-            let filename = sanitizeFilename(first.episodeTitle ?? first.episodeUrl) + ".md"
-            let filePath = dirPath + filename
-
+        for upload in pending {
             do {
-                try await putFile(base: base, path: filePath, content: markdown, username: username, password: password)
+                try await putFile(base: base, path: dirPath + upload.filename, content: upload.markdown,
+                                  username: username, password: password)
                 uploaded += 1
+                // Recorded only once the server has it. A failure records nothing and
+                // therefore retries next cycle at no extra cost.
+                ledger?.record(id: upload.ledgerId, content: upload.digested)
             } catch {
                 failed += 1
-                errors.append("\(filename): \(error.localizedDescription)")
-                logger.warning("Failed to upload \(filename): \(error.localizedDescription)")
+                errors.append("\(upload.filename): \(error.localizedDescription)")
+                logger.warning("Failed to upload \(upload.filename): \(error.localizedDescription)")
             }
         }
 
-        logger.info("Nextcloud sync complete: \(uploaded) uploaded, \(failed) failed")
-        return SyncResult(uploaded: uploaded, failed: failed, errors: errors)
+        ledger?.prune(keeping: liveEpisodeUrls)
+
+        logger.info("Nextcloud sync complete: \(uploaded) uploaded, \(failed) failed, \(skipped) unchanged")
+        return SyncResult(uploaded: uploaded, failed: failed, errors: errors, skipped: skipped)
     }
 
     // MARK: - Markdown Generation
@@ -137,6 +209,7 @@ struct NextcloudNotesService {
 
             var request = URLRequest(url: url)
             request.httpMethod = "MKCOL"
+            request.applyYourPodsUserAgent()
             addAuth(to: &request, username: username, password: password)
 
             let (_, response) = try await URLSession.shared.data(for: request)
@@ -151,7 +224,7 @@ struct NextcloudNotesService {
 
     /// Upload a file via WebDAV PUT.
     static func putFile(base: String, path: String, content: String, username: String, password: String) async throws {
-        guard let url = URL(string: base + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!) else {
+        guard let url = URL(string: base + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)) else {
             throw NextcloudError.invalidURL(path)
         }
 
@@ -159,6 +232,7 @@ struct NextcloudNotesService {
         request.httpMethod = "PUT"
         request.setValue("text/markdown; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = content.data(using: .utf8)
+        request.applyYourPodsUserAgent()
         addAuth(to: &request, username: username, password: password)
 
         let (_, response) = try await URLSession.shared.data(for: request)
@@ -185,7 +259,8 @@ struct NextcloudNotesService {
         var sanitized = name.components(separatedBy: invalidChars).joined(separator: "")
         sanitized = sanitized.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         sanitized = sanitized.trimmingCharacters(in: .whitespaces)
-        if sanitized.isEmpty { sanitized = WireString.untitledEpisode }
+        // A name of only dots (`.`, `..`) would be a path segment, not a file name.
+        if sanitized.allSatisfy({ $0 == "." || $0 == " " }) { sanitized = WireString.untitledEpisode }
         // Limit length to avoid filesystem issues
         if sanitized.count > 200 {
             sanitized = String(sanitized.prefix(200))

@@ -1,0 +1,7 @@
+{
+  "fixture": "annotations-sync-response.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/annotations-sync-response.json, vendored byte for byte (sha256 bf74d7a0eca1cf079b6129b2780a752fb428474ea63cec59f8c132c84549127c, 965 bytes, git blob 5373c04dc7c85dd471cd640202313f2de1b59205)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "03b91424928cf6192b3720bb636eda44ff5047cf",
+  "used_by": "NotesLimitParkingTests.test_fixture_decodesRefused"
+}

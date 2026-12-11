@@ -1,0 +1,8 @@
+{
+  "fixture": "settings-profile-fork-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/settings-profile-fork-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 b4fef4265d2f543cc199f48d197a2cefb977537013471f46492553e6a9645190, 1087 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_settingsProfileForkRequest_matchesCanonicalExactly: the real forkProfile(from:to:) body equals canonical"
+}

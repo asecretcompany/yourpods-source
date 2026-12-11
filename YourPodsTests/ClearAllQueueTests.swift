@@ -35,8 +35,8 @@ final class ClearAllQueueTests: XCTestCase {
         )
     }
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
@@ -45,20 +45,21 @@ final class ClearAllQueueTests: XCTestCase {
         context = container.mainContext
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Basic clearAllQueue behavior
     
-    func test_clearAllQueue_removesAllUpcomingQueueItems() {
+    func test_clearAllQueue_removesAllUpcomingQueueItems() async throws {
         // GIVEN: An AudioManager with items in the queue
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         audioManager.appendToQueue([
@@ -76,9 +77,10 @@ final class ClearAllQueueTests: XCTestCase {
                       "All upcoming queue items should be removed")
     }
     
-    func test_clearAllQueue_stopsCurrentlyPlayingItem() {
+    func test_clearAllQueue_stopsCurrentlyPlayingItem() async throws {
         // GIVEN: An AudioManager with a currently playing item
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         let currentItem = makeItem(id: "current-ep")
@@ -97,9 +99,10 @@ final class ClearAllQueueTests: XCTestCase {
                       "Queue should be empty after clearing all")
     }
     
-    func test_clearAllQueue_withEmptyQueueAndNoCurrentItem_isNoOp() {
+    func test_clearAllQueue_withEmptyQueueAndNoCurrentItem_isNoOp() async throws {
         // GIVEN: An AudioManager with no items at all
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         XCTAssertNil(audioManager.currentItem)
@@ -113,9 +116,10 @@ final class ClearAllQueueTests: XCTestCase {
         XCTAssertTrue(audioManager.queue.isEmpty)
     }
     
-    func test_clearAllQueue_clearsPositionAndDuration() {
+    func test_clearAllQueue_clearsPositionAndDuration() async throws {
         // GIVEN: An AudioManager mid-playback
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         let currentItem = makeItem(id: "current-ep")
@@ -135,9 +139,10 @@ final class ClearAllQueueTests: XCTestCase {
     
     // MARK: - Negative assertion: existing clearQueue does NOT clear currentItem
     
-    func test_existingClearQueue_doesNotAffectCurrentItem() {
+    func test_existingClearQueue_doesNotAffectCurrentItem() async throws {
         // GIVEN: An AudioManager with a current item and queue items
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let currentItem = makeItem(id: "current-ep")
         audioManager.currentItem = currentItem
         audioManager.appendToQueue([
@@ -159,9 +164,10 @@ final class ClearAllQueueTests: XCTestCase {
     
     // MARK: - Pro server sync
     
-    func test_clearAllQueue_sendsServerTombstones_forProSyncUsers() async {
+    func test_clearAllQueue_sendsServerTombstones_forProSyncUsers() async throws {
         // GIVEN: A PlayerManager with a Pro sync client
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let mockClient = MockClearQueueSyncClient()
         playerManager.setSyncClient(mockClient, deviceId: "test-device")
@@ -187,9 +193,10 @@ final class ClearAllQueueTests: XCTestCase {
                       "Should send tombstone for current item")
     }
     
-    func test_clearAllQueue_doesNotSendTombstones_forVaultMode() {
+    func test_clearAllQueue_doesNotSendTombstones_forVaultMode() async throws {
         // GIVEN: A PlayerManager with no sync client (Vault mode)
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         
         audioManager.currentItem = makeItem(id: "current-ep")
@@ -206,9 +213,10 @@ final class ClearAllQueueTests: XCTestCase {
     
     // MARK: - Queue removal action preference
     
-    func test_clearAllQueue_withMarkPlayedPreference_marksEpisodesAsPlayed() {
+    func test_clearAllQueue_withMarkPlayedPreference_marksEpisodesAsPlayed() async throws {
         // GIVEN: A PlayerManager with removeAndMarkPlayed preference
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let podcastManager = PodcastManager(modelContext: context)
         playerManager.podcastManager = podcastManager
@@ -226,16 +234,18 @@ final class ClearAllQueueTests: XCTestCase {
         audioManager.appendToQueue([ep1, ep2])
         
         // WHEN: clearAllQueue is called
-        playerManager.clearAllQueue()
+        let cleared = await playerManager.clearAllQueue().value
+        XCTAssertTrue(cleared)
         
         // THEN: Queue is cleared (mark-as-played would be called on PodcastManager)
         XCTAssertNil(audioManager.currentItem)
         XCTAssertTrue(audioManager.queue.isEmpty)
     }
     
-    func test_clearAllQueue_withRemoveOnlyPreference_doesNotMarkAsPlayed() {
+    func test_clearAllQueue_withRemoveOnlyPreference_doesNotMarkAsPlayed() async throws {
         // GIVEN: A PlayerManager with removeOnly preference
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let podcastManager = PodcastManager(modelContext: context)
         playerManager.podcastManager = podcastManager
@@ -248,7 +258,8 @@ final class ClearAllQueueTests: XCTestCase {
         audioManager.appendToQueue([makeItem(id: "ep-1")])
         
         // WHEN: clearAllQueue is called
-        playerManager.clearAllQueue()
+        let cleared = await playerManager.clearAllQueue().value
+        XCTAssertTrue(cleared)
         
         // THEN: Queue is cleared without marking episodes as played
         XCTAssertNil(audioManager.currentItem)
@@ -257,9 +268,10 @@ final class ClearAllQueueTests: XCTestCase {
     
     // MARK: - clearAllQueue only clears queue items, not subscriptions
     
-    func test_clearAllQueue_doesNotAffectSubscriptions() {
+    func test_clearAllQueue_doesNotAffectSubscriptions() async throws {
         // GIVEN: A PlayerManager with subscriptions
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         let podcastManager = PodcastManager(modelContext: context)
         playerManager.podcastManager = podcastManager

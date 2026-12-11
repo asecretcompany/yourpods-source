@@ -28,8 +28,8 @@ final class BadgeServiceTests: XCTestCase {
     private var settingsManager: SettingsManager!
     private var podcastManager: PodcastManager!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -47,7 +47,7 @@ final class BadgeServiceTests: XCTestCase {
         service.settingsManager = settingsManager
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         service.notificationCenter = BadgeNotificationCenterWrapper()
         service.podcastManager = nil
         service.settingsManager = nil
@@ -59,7 +59,7 @@ final class BadgeServiceTests: XCTestCase {
         mockBadgeCenter = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Helpers
@@ -88,13 +88,14 @@ final class BadgeServiceTests: XCTestCase {
         e.isPlayed = isPlayed
         context.insert(e)
         podcast.episodes.append(e)
+        try? context.save()     // the count runs on its own context, which sees saved rows only
         return e
     }
     
     // MARK: - Badge Count Calculation
     
     /// Badge count should equal the number of unplayed episodes across all subscriptions.
-    func test_calculateUnplayedCount_countsUnplayedEpisodes() {
+    func test_calculateUnplayedCount_countsUnplayedEpisodes() async {
         // GIVEN: 2 podcasts with a mix of played/unplayed episodes
         let pod1 = makePodcast(title: "Pod 1", url: "https://example.com/1")
         _ = makeEpisode(title: "Ep1", guid: "ep1", podcast: pod1, isPlayed: false)
@@ -106,29 +107,49 @@ final class BadgeServiceTests: XCTestCase {
         _ = makeEpisode(title: "Ep5", guid: "ep5", podcast: pod2, isPlayed: true)
         
         // WHEN
-        let count = service.calculateUnplayedCount()
+        let count = await service.calculateUnplayedCount()
         
         // THEN: 3 unplayed episodes (ep1, ep3, ep4)
         XCTAssertEqual(count, 3, "Badge count should equal total unplayed episodes across all subscriptions")
     }
     
     /// Badge count should be 0 when all episodes are played.
-    func test_calculateUnplayedCount_zeroWhenAllPlayed() {
+    func test_calculateUnplayedCount_zeroWhenAllPlayed() async {
         let pod = makePodcast(title: "Pod", url: "https://example.com/pod")
         _ = makeEpisode(title: "Ep1", guid: "ep1", podcast: pod, isPlayed: true)
         _ = makeEpisode(title: "Ep2", guid: "ep2", podcast: pod, isPlayed: true)
         
-        let count = service.calculateUnplayedCount()
+        let count = await service.calculateUnplayedCount()
         
         XCTAssertEqual(count, 0, "Badge count should be 0 when all episodes are played")
     }
     
     /// Badge count should be 0 when there are no subscriptions.
-    func test_calculateUnplayedCount_zeroWhenNoSubscriptions() {
-        let count = service.calculateUnplayedCount()
+    func test_calculateUnplayedCount_zeroWhenNoSubscriptions() async {
+        let count = await service.calculateUnplayedCount()
         XCTAssertEqual(count, 0, "Badge count should be 0 with no subscriptions")
     }
     
+    /// Pins what the store-count rewrite must survive: unsubscribed shows never count, and a hidden set the size real
+    /// libraries reach (the first-subscribe sweep hides hundreds per show) still excludes exactly its own rows (audit 10.4).
+    func test_calculateUnplayedCount_excludesUnsubscribedShows_andSurvivesAHugeHiddenSet() async throws {
+        let pod = makePodcast(title: "Pod", url: "https://example.com/badge")
+        _ = makeEpisode(title: "Counted", guid: "badge-counted", podcast: pod)
+        _ = makeEpisode(title: "Hidden", guid: "badge-hidden", podcast: pod)
+        let stranger = Podcast(url: "https://example.com/badge-not-subscribed", title: "Stranger")
+        context.insert(stranger)
+        context.insert(Episode(guid: "badge-stranger", title: "Not subscribed", podcast: stranger))
+        try context.save()
+        let sync = try XCTUnwrap(podcastManager.episodeActionSync)
+        let hides = (0..<40_000).map { HiddenStateChange(guid: "hidden-elsewhere-\($0)", hidden: true) }
+            + [HiddenStateChange(guid: "badge-hidden", hidden: true)]
+        _ = sync.applyHiddenChanges(hides, origin: .localUserAction)
+        defer { _ = sync.applyHiddenChanges(hides.map { HiddenStateChange(guid: $0.guid, hidden: false) }, origin: .localUserAction) }
+
+        let count = await service.calculateUnplayedCount()
+        XCTAssertEqual(count, 1, "unsubscribed and hidden episodes never count, however large the hidden set")
+    }
+
     // MARK: - Badge Update Behavior
     
     /// When badge is enabled, updateBadgeCount should set the badge to the unplayed count.

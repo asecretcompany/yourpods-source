@@ -37,26 +37,60 @@ enum ResolvedGlassStyle: Equatable {
 /// 2. Glass Style == `.classic` → classic
 /// 3. iOS < 26 (glass API unavailable) → classic
 /// 4. Increase Contrast OR Glass Style == `.highContrast` → high-contrast glass
-/// 5. Glass Style == `.clear` → clear glass — **except** for over-artwork roles
-///    (`.player`, `.floatingChrome`), where clear glass hurts text legibility, so
-///    it escalates to regular glass.
+/// 5. Glass Style == `.clear` → clear glass — **except**:
+///    - when `followsSystemTint` (iPhone on iOS 27+), where Apple's Liquid Glass
+///      slider owns translucency, so Clear renders as regular glass everywhere;
+///    - for over-artwork roles (`.player`, `.floatingChrome`), where clear glass
+///      hurts text legibility, so it escalates to regular glass.
 /// 6. otherwise → regular glass
 func resolveGlassStyle(
     appearance: GlassAppearance,
     reduceTransparency: Bool,
     contrast: ColorSchemeContrast,
     isOS26Available: Bool,
+    followsSystemTint: Bool,
     role: GlassRole
 ) -> ResolvedGlassStyle {
     if reduceTransparency || appearance == .classic { return .classicMaterial }
     if !isOS26Available { return .classicMaterial }
     if contrast == .increased || appearance == .highContrast { return .highContrastGlass }
     if appearance == .clear {
+        if followsSystemTint { return .regularGlass }
         // Over-artwork surfaces escalate clear → regular for legibility.
         let isOverArtwork = (role == .player || role == .floatingChrome)
         return isOverArtwork ? .regularGlass : .clearGlass
     }
     return .regularGlass
+}
+
+/// Opacity of the scheme-matched scrim drawn between the glass and the content.
+///
+/// Over-artwork roles (`.player`, `.floatingChrome`) get 0.22 on iOS 26 to keep
+/// text legible over busy artwork. On iOS 27 (`followsSystemTint`) plain glass
+/// drops it: measured on the iOS 27 simulator, the fixed layer made the dark mini
+/// player heavier than the system tab bar beneath it and damped its response to
+/// Apple's Liquid Glass slider. High Contrast keeps it — that is the setting for
+/// people who want more separation. Classic material never draws one.
+func legibilityScrimOpacity(role: GlassRole, style: ResolvedGlassStyle, followsSystemTint: Bool) -> Double {
+    guard role == .player || role == .floatingChrome, style != .classicMaterial else { return 0 }
+    if followsSystemTint && style != .highContrastGlass { return 0 }
+    return 0.22
+}
+
+/// The Glass Style picker's rows. On iOS 27 Clear Glass is not offered: Apple's
+/// Liquid Glass slider covers translucency, and `resolveGlassStyle` renders
+/// Clear as Glass there anyway.
+func glassStyleOptions(followsSystemTint: Bool) -> [GlassAppearance] {
+    followsSystemTint ? GlassAppearance.allCases.filter { $0 != .clear } : GlassAppearance.allCases
+}
+
+/// The row the Glass Style picker shows as selected for a stored style.
+///
+/// A Clear synced from an iOS 26 device shows as Glass on iOS 27 without the
+/// stored value being rewritten — `glassAppearance` syncs, so rewriting it would
+/// undo that device's choice. The picker writes only when someone taps a row.
+func glassStyleSelection(stored: GlassAppearance, followsSystemTint: Bool) -> GlassAppearance {
+    followsSystemTint && stored == .clear ? .regular : stored
 }
 
 /// Central modifier that controls glass vs classic material rendering.
@@ -71,8 +105,8 @@ func resolveGlassStyle(
 /// That key has a `.regular` default, so this modifier can never trap no matter
 /// where it is applied — see `GlassAppearanceEnvironment.swift`.
 ///
-/// Decision priority lives in the pure `resolveGlassStyle(...)`; per-role
-/// legibility (scrim + escalation for over-artwork surfaces) is applied here.
+/// Decision priority lives in the pure `resolveGlassStyle(...)` and the scrim's
+/// strength in the pure `legibilityScrimOpacity(...)`; this modifier draws them.
 struct YourPodsGlassModifier: ViewModifier {
     let role: GlassRole
     let cornerRadius: CGFloat
@@ -88,6 +122,7 @@ struct YourPodsGlassModifier: ViewModifier {
             reduceTransparency: reduceTransparency,
             contrast: contrast,
             isOS26Available: Self.isOS26GlassAvailable,
+            followsSystemTint: Self.followsSystemTint,
             role: role
         )
         switch style {
@@ -101,6 +136,17 @@ struct YourPodsGlassModifier: ViewModifier {
     /// Whether the iOS 26 glass API is available at runtime.
     static var isOS26GlassAvailable: Bool {
         if #available(iOS 26.0, watchOS 26.0, macOS 26.0, *) { return true } else { return false }
+    }
+
+    /// Whether Apple's Liquid Glass slider (Settings › Appearance, iOS 27) owns
+    /// translucency. iPhone only: this file also builds for macOS and watchOS,
+    /// which keep the iOS 26 rules.
+    static var followsSystemTint: Bool {
+        #if os(iOS)
+        if #available(iOS 27.0, *) { return true } else { return false }
+        #else
+        return false
+        #endif
     }
 
     @ViewBuilder
@@ -120,13 +166,12 @@ struct YourPodsGlassModifier: ViewModifier {
         }
     }
 
-    /// A subtle scrim placed between the glass and the content to keep text
-    /// legible over busy artwork. Only over-artwork roles (`.player`,
-    /// `.floatingChrome`) get a non-clear scrim; cards/controls stay clean.
+    /// The scrim placed between the glass and the content to keep text legible
+    /// over busy artwork, at the strength `legibilityScrimOpacity` decides.
     /// Adapts to color scheme so it anchors `.primary` text in both modes.
-    private var legibilityScrim: Color {
-        guard role == .player || role == .floatingChrome else { return .clear }
-        return (colorScheme == .dark ? Color.black : Color.white).opacity(0.22)
+    private func legibilityScrim(for style: ResolvedGlassStyle) -> Color {
+        let opacity = legibilityScrimOpacity(role: role, style: style, followsSystemTint: Self.followsSystemTint)
+        return (colorScheme == .dark ? Color.black : Color.white).opacity(opacity)
     }
 
     /// High-contrast tint, scheme-aware: a white lift reads in dark mode but adds
@@ -143,17 +188,17 @@ struct YourPodsGlassModifier: ViewModifier {
         case .highContrastGlass:
             // Interactive glass with a scheme-aware tint for extra separation.
             content
-                .background(legibilityScrim, in: shape)
+                .background(legibilityScrim(for: style), in: shape)
                 .glassEffect(.regular.interactive().tint(highContrastTint), in: shape)
         case .clearGlass:
             // Clear: maximum transparency. (Over-artwork roles never reach here —
             // resolveGlassStyle escalates them to regular.)
             content
-                .background(legibilityScrim, in: shape)
+                .background(legibilityScrim(for: style), in: shape)
                 .glassEffect(.clear, in: shape)
         case .regularGlass:
             content
-                .background(legibilityScrim, in: shape)
+                .background(legibilityScrim(for: style), in: shape)
                 .glassEffect(.regular, in: shape)
         case .classicMaterial:
             classicBackground(content: content)
@@ -180,6 +225,7 @@ struct YourPodsGlassFillModifier: ViewModifier {
             reduceTransparency: reduceTransparency,
             contrast: contrast,
             isOS26Available: YourPodsGlassModifier.isOS26GlassAvailable,
+            followsSystemTint: YourPodsGlassModifier.followsSystemTint,
             role: .card
         )
         switch style {

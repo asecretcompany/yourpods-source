@@ -1,1 +1,0 @@
-gpodder,nextcloud,self-hosted,open source,no ads,pay once,carplay,apple watch,trim silence,privacy

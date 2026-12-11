@@ -23,11 +23,12 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
     private var playerManager: PlayerManager!
     private var downloadManager: DownloadManager!
     private var settingsManager: SettingsManager!
+    private var downloadsDirectory: URL!
 
     private let testProfileId = "test-profile-autodownload-existing"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -40,12 +41,23 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
         audioManager = AudioManager()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
-        downloadManager = DownloadManager()
+        // A temporary directory, so the records the auto-downloads now write stay out of the host's real
+        // Documents/Downloads (random GUIDs, accumulating on every run).
+        downloadsDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auto-download-\(UUID().uuidString)", isDirectory: true)
+        downloadManager = DownloadManager(downloadsDirectory: downloadsDirectory)
+        try await downloadManager.waitUntilReady()
+        await downloadManager.waitForSettledOperations()   // a request is decided once launch rehydration has finished
         settingsManager = SettingsManager()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
+        // Drain before deleting: a record write still queued would recreate the directory behind us.
+        await downloadManager.waitForRecordWrites()
+        await downloadManager.waitForSettledOperations()
+        try? FileManager.default.removeItem(at: downloadsDirectory)
+        downloadsDirectory = nil
         podcastManager = nil
         audioManager = nil
         playerManager = nil
@@ -53,7 +65,7 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
         settingsManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -127,6 +139,9 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
 
         XCTAssertEqual(activeGuids, Set(sorted.prefix(3).map(\.guid)),
                        "Unset per-podcast limit should download the 3 most-recent unplayed episodes")
+        XCTAssertEqual(Set(downloadManager.records.keys), activeGuids,
+                       "Every auto-download writes its record before the transfer starts")
+        XCTAssertEqual(downloadManager.record(for: sorted[0].guid)?.title, "Episode 1")
     }
 
     /// Per-podcast limit caps how many existing episodes download.
@@ -162,6 +177,29 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
 
         XCTAssertEqual(activeGuids, Set(sorted.map(\.guid)),
                        "nil per-podcast setting should adopt the global defaultAutoDownload")
+    }
+
+    // MARK: - Settings sheet
+
+    /// The sheet must show the state the downloader acts on. An untouched podcast (`nil`) follows
+    /// `defaultAutoDownload` (the test above), so its control has to offer and show "Global Setting".
+    /// It was a Toggle reading `?? false`: with the global default on, it showed Off while downloading.
+    func test_podcastSettingsSheet_showsGlobalSetting_forAnUntouchedPodcast() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        root.deleteLastPathComponent()
+        root.deleteLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("YourPods/YourPods/Views/Components/PodcastSettingsSheet.swift"),
+                                encoding: .utf8)
+        XCTAssertGreaterThan(source.count, 2_000, "PodcastSettingsSheet.swift did not load — this scan is misrooted")
+
+        XCTAssertFalse(source.contains("autoDownloadNewEpisodes ??"),
+                       "the sheet must not resolve nil itself — nil means the global setting")
+        let binding = try XCTUnwrap(source.range(of: "get: { podcast.effectiveSettings.autoDownloadNewEpisodes }"),
+                                    "the control should bind the Bool? as-is")
+        let rest = source[binding.upperBound...]
+        let control = rest[..<(rest.range(of: "Picker(")?.lowerBound ?? rest.endIndex)]
+        XCTAssertTrue(control.contains("Text(\"Global Setting\").tag(Bool?.none)"),
+                      "the control needs a Global Setting choice for nil")
     }
 
     // MARK: - Filtering
@@ -212,6 +250,25 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
                        "processNewEpisodes must invoke autoDownloadExistingEpisodes so enabling auto-download backfills existing episodes")
     }
 
+    /// The brand-new-episode loop is a second download path, distinct from the back-fill. A limit of 1 sends the back-fill
+    /// to the newest episode, so the oldest one only downloads if the new-episode loop does it.
+    func test_processNewEpisodes_downloadsAndRecordsTheNewEpisodes() async throws {
+        let podcast = insertPodcast(url: "https://example.com/new-loop", episodeCount: 3, episodeLimit: 1)
+        let sorted = sortedNewestFirst(podcast)
+        let brandNew = try XCTUnwrap(sorted.last)
+
+        await podcastManager.processNewEpisodes(
+            [brandNew],
+            playerManager: playerManager,
+            downloadManager: downloadManager,
+            settingsManager: settingsManager
+        )
+
+        XCTAssertTrue(activeGuids.contains(brandNew.guid), "a new episode downloads through the new-episode loop")
+        XCTAssertEqual(downloadManager.record(for: brandNew.guid)?.title, brandNew.title)
+        XCTAssertEqual(downloadManager.record(for: brandNew.guid)?.podcastUrl, "https://example.com/new-loop")
+    }
+
     /// Regression: auto-queue marks the episode it queues as interacted, and the
     /// download candidate filter excludes interacted episodes. The download
     /// back-fill must therefore run before auto-queue, so the newest (most wanted)
@@ -232,5 +289,83 @@ final class AutoDownloadExistingEpisodesTests: XCTestCase {
 
         XCTAssertTrue(activeGuids.contains(sorted[0].guid),
                       "Newest episode must download even though auto-queue also queued (and interacted-marked) it")
+    }
+
+    // MARK: - Network rule
+
+    /// The back-fill takes its session from `autoDownloadRoute`: Wi-Fi Only queues on the Wi-Fi-only session, even on
+    /// cellular, instead of skipping; Cellular Only on Wi-Fi still skips; the rest use any network.
+    func test_autoDownloadExistingEpisodes_followsTheNetworkRoute() {
+        typealias Case = (policy: AutoDownloadNetworkPolicy, isExpensive: Bool, cellularAllowed: Bool?)   // nil: skipped
+        let cases: [Case] = [
+            (.wifiOnly, true, false),
+            (.wifiOnly, false, false),
+            (.cellularOnly, false, nil),
+            (.cellularOnly, true, true),
+            (.wifiAndCellular, true, true),
+        ]
+        for (index, testCase) in cases.enumerated() {
+            let podcast = insertPodcast(url: "https://example.com/route-\(index)", episodeCount: 1)
+            let guid = sortedNewestFirst(podcast)[0].guid
+            podcastManager.networkMonitor = MockNetworkMonitor(isExpensive: testCase.isExpensive)
+            settingsManager.autoDownloadNetworkPolicy = testCase.policy
+
+            podcastManager.autoDownloadExistingEpisodes(downloadManager: downloadManager, settingsManager: settingsManager)
+
+            let label = "case \(index): \(testCase.policy) expensive=\(testCase.isExpensive)"
+            XCTAssertEqual(downloadManager.record(for: guid)?.cellularAllowed, testCase.cellularAllowed, label)
+            XCTAssertEqual(downloadManager.activeDownloads[guid]?.session,
+                           testCase.cellularAllowed.map { $0 ? DownloadSessionKind.anyNetwork : .wifiOnly }, label)
+        }
+    }
+
+    /// The new-episode loop is its own call site. A limit of 1 sends the back-fill to the newest episode, so the
+    /// oldest one reaches the download manager only through the loop.
+    func test_processNewEpisodes_newEpisodeLoop_queuesOnTheWiFiOnlySession_underWiFiOnlyOnCellular() async throws {
+        let podcast = insertPodcast(url: "https://example.com/new-loop-route", episodeCount: 3, episodeLimit: 1)
+        let brandNew = try XCTUnwrap(sortedNewestFirst(podcast).last)
+        podcastManager.networkMonitor = MockNetworkMonitor(isExpensive: true)
+        settingsManager.autoDownloadNetworkPolicy = .wifiOnly
+
+        await podcastManager.processNewEpisodes(
+            [brandNew],
+            playerManager: playerManager,
+            downloadManager: downloadManager,
+            settingsManager: settingsManager
+        )
+
+        XCTAssertEqual(downloadManager.record(for: brandNew.guid)?.cellularAllowed, false,
+                       "Wi-Fi Only on cellular queues the new episode for Wi-Fi; it is not skipped")
+        XCTAssertEqual(downloadManager.activeDownloads[brandNew.guid]?.session, .wifiOnly)
+    }
+
+    // MARK: - Cancellation
+
+    /// Both shared auto-download blocks make room before they decide, and the eviction they start deletes files. A
+    /// sync that has been cancelled (backgrounding, BGTask expiry) starts none of that: each block checks before it
+    /// asks for the storage limit's inputs. The first run is the control, so a count of zero can't come from a limit
+    /// that was never asked for.
+    func test_aCancelledSync_doesNotEnforceTheStorageLimit_atEitherCallSite() async throws {
+        final class Asked { var count = 0 }
+        let asked = Asked()
+        downloadManager.storageContext = { _ in asked.count += 1; return nil }
+
+        let live = Task { @MainActor in
+            await podcastManager.processNewEpisodes([], playerManager: playerManager, downloadManager: downloadManager,
+                                                    settingsManager: settingsManager)
+            podcastManager.autoDownloadExistingEpisodes(downloadManager: downloadManager, settingsManager: settingsManager)
+        }
+        await live.value
+        XCTAssertGreaterThanOrEqual(asked.count, 2, "control: an ordinary sync asks at both call sites")
+
+        asked.count = 0
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await podcastManager.processNewEpisodes([], playerManager: playerManager, downloadManager: downloadManager,
+                                                    settingsManager: settingsManager)
+            podcastManager.autoDownloadExistingEpisodes(downloadManager: downloadManager, settingsManager: settingsManager)
+        }
+        await cancelled.value
+        XCTAssertEqual(asked.count, 0, "a cancelled sync makes no eviction decision")
     }
 }

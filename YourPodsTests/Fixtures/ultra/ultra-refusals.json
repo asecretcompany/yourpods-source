@@ -1,0 +1,34 @@
+{
+  "contract": "SYNC_CONTRACT.md §10.4",
+  "note": "Every refusal of an ultra call that carries a `reason` a screen explains. A screen shows one plain sentence per `reason`. A client shows none of the four ratings refusals (`feedback_invalid`, `comment_too_long`, `ratings_closed`, `stale_generation`); it drops the write (§10.12). `ultra_required` is the enriched 402 of the tier gate and has `requiredTier`, never `reason`. `credits_exhausted` is a different 402 and has `reason`, never `requiredTier`: a client must not treat it as a paywall. Any `reason` a client does not know is shown as a generic failure. `allowedEndpoints` is abridged here. The four ratings refusals (§10.12) are listed with the status each is replayed at: `feedback_invalid` and `comment_too_long` (400), `ratings_closed` (403) and `stale_generation` (409, whose body carries `generation`, the stored one, when the episode is `ready` to the account, and no `generation` otherwise). Not listed: the other 400s (`invalid_feed_url`, `episode_required`, and `invalid json`), which mean a client sent a malformed call, and the 429, whose body is plain text, not JSON (§10.4).",
+  "refusals": {
+    "ultra_required": {
+      "status": 402,
+      "body": {
+        "error": "ultra tier required",
+        "action": "subscribe",
+        "accountTier": "pro",
+        "requiredTier": "ultra",
+        "upgradeUrl": "https://account.yourpods.app/upgrade",
+        "allowedEndpoints": ["/api/yourpods/subscriptions/*", "/api/yourpods/playback/*"]
+      }
+    },
+    "credits_exhausted": {
+      "status": 402,
+      "body": { "error": "credits exhausted", "reason": "credits_exhausted", "balance": 12, "needed": 66, "refillAt": "2026-11-01T09:00:00Z" }
+    },
+    "private_feed": { "status": 422, "body": { "error": "this podcast cannot be processed", "reason": "private_feed" } },
+    "blocked": { "status": 422, "body": { "error": "this podcast cannot be processed", "reason": "blocked" } },
+    "unsupported_language": { "status": 422, "body": { "error": "only English-language podcasts can be processed", "reason": "unsupported_language" } },
+    "no_guid": { "status": 422, "body": { "error": "this episode cannot be processed", "reason": "no_guid" } },
+    "not_in_feed": { "status": 422, "body": { "error": "this episode cannot be processed", "reason": "not_in_feed" } },
+    "too_large": { "status": 422, "body": { "error": "this episode cannot be processed", "reason": "too_large" } },
+    "follow_limit": { "status": 422, "body": { "error": "at most 100 podcasts can be processed automatically", "reason": "follow_limit" } },
+    "feed_unreachable": { "status": 502, "body": { "error": "the podcast's feed could not be read", "reason": "feed_unreachable" } },
+    "not_unlocked": { "status": 404, "body": { "error": "this episode is not unlocked", "reason": "not_unlocked" } },
+    "feedback_invalid": { "status": 400, "body": { "error": "the vote is malformed", "reason": "feedback_invalid" } },
+    "comment_too_long": { "status": 400, "body": { "error": "the reason is longer than 320 characters", "reason": "comment_too_long" } },
+    "ratings_closed": { "status": 403, "body": { "error": "ratings are not open", "reason": "ratings_closed" } },
+    "stale_generation": { "status": 409, "body": { "error": "these results have changed", "reason": "stale_generation", "generation": 3 } }
+  }
+}

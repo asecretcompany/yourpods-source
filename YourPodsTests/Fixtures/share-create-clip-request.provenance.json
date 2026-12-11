@@ -1,0 +1,8 @@
+{
+  "fixture": "share-create-clip-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/share-create-clip-request.json at 737cde18d63f429eebdd8c61bdc1ffb0ef16c243, vendored byte for byte (sha256 ff27cb0ab8075f9e77383c820926b6a742f9ec063a75c13f578e449134f7cf48, 3437 bytes)",
+  "server_main_commit_checked": "737cde18d63f429eebdd8c61bdc1ffb0ef16c243",
+  "server_commit_that_last_changed_the_fixture": "8cac7c9d3b32d542ce3638241bb3392db53d2453",
+  "server_commit_that_added_the_fixture": "bc52b0dac393f4f489c5f8d8519466ad16ba753d",
+  "used_by": "ShareClientTests (the Bearer request body equals the fixture canonical; the 400 clip_not_found maps to the fallback; responses.privateFeed maps to ShareClientError.privateFeed)"
+}

@@ -143,8 +143,9 @@ final class SyncConflictResolutionPlaybackTests: XCTestCase {
         // Step 3: Cold start play → playEpisode(item, initialPosition: currentPosition)
         let currentPosition = audioManager.currentPosition
         let currentItem = audioManager.currentItem!
-        let targetPosition = audioManager.testablePlayEpisodePositionResume(
-            currentItem, initialPosition: currentPosition
+        let targetPosition = AudioManager.loadTargetPosition(
+            initialPosition: currentPosition, savedPositionSeconds: currentItem.positionSeconds,
+            skipIntroSeconds: 0, startsAClip: false
         )
         
         // Step 4: MUST be 1500

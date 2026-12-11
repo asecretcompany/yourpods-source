@@ -6,7 +6,7 @@ import SwiftData
 
 /// Tests for the Hidden Episodes feature.
 ///
-/// Hidden episodes are treated as played (`isPlayed = true`) for filtering
+/// Hidden episodes are tracked separately from played ones — shelving an
 /// and badge counts. A separate `hiddenEpisodeGuids` set tracks which episodes
 /// were hidden (vs genuinely played) for the "Show Hidden" toggle and unhide.
 final class HiddenEpisodesModelTests: XCTestCase {
@@ -88,7 +88,15 @@ final class HiddenEpisodesModelTests: XCTestCase {
     }
     
     // MARK: - ProHideEpisodeRequest encoding
-    
+    //
+    // These two encode with this file's own plain `JSONEncoder`, NOT the encoder
+    // `YourPodsProClient` actually posts with — so they were green for the whole
+    // period the client encoded the body with its shared `.convertToSnakeCase`
+    // encoder and the server rejected every hide (found in an audit). They pin the
+    // model's property names and nothing about the wire. The wire format itself is
+    // pinned against the real request body in `ProHideWireFormatTests`; if you are
+    // changing what the server receives, that is the file to edit.
+
     /// Single hide request encodes the correct shape.
     func test_proHideEpisodeRequest_encodesSingleCorrectly() throws {
         let request = ProHideEpisodeRequest(
@@ -144,6 +152,15 @@ final class HiddenEpisodeStoreTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "hiddenEpisodeGuids")
+        // Pending-push records are DURABLE and profile-scoped, and a `.serverDelta`
+        // apply skips any guid still pending. A record left by an earlier test class
+        // therefore turns this one's applies into silent no-ops — the failure surfaces
+        // wherever it lands next, pointing away from the cause. Cleared by PREFIX because
+        // the key is scoped by profile id, which differs per test.
+        for pendingKey in UserDefaults.standard.dictionaryRepresentation().keys
+        where pendingKey.hasPrefix("pendingHiddenPushes_") || pendingKey.hasPrefix("pendingFavoritePushes_") {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        }
         UserDefaults.standard.removeObject(forKey: "episodeActionMap")
         
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -161,6 +178,15 @@ final class HiddenEpisodeStoreTests: XCTestCase {
     
     override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "hiddenEpisodeGuids")
+        // Pending-push records are DURABLE and profile-scoped, and a `.serverDelta`
+        // apply skips any guid still pending. A record left by an earlier test class
+        // therefore turns this one's applies into silent no-ops — the failure surfaces
+        // wherever it lands next, pointing away from the cause. Cleared by PREFIX because
+        // the key is scoped by profile id, which differs per test.
+        for pendingKey in UserDefaults.standard.dictionaryRepresentation().keys
+        where pendingKey.hasPrefix("pendingHiddenPushes_") || pendingKey.hasPrefix("pendingFavoritePushes_") {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        }
         UserDefaults.standard.removeObject(forKey: "episodeActionMap")
         service = nil
         context = nil
@@ -184,6 +210,12 @@ final class HiddenEpisodeStoreTests: XCTestCase {
     }
     
     /// Hidden state must survive persist + load cycle.
+    ///
+    /// Note what this does NOT prove: it calls `loadHiddenGuids()` itself. For
+    /// most of this feature's life that call existed here and nowhere else — the
+    /// app never made it — so this test was green while every hidden episode came
+    /// back at the next launch. `HiddenStatePersistenceWiringTests` pins the
+    /// call site; keep both.
     func test_hiddenState_persistsAcrossLoadSaveCycles() {
         service.setHidden(guid: "ep-1", hidden: true)
         service.setHidden(guid: "ep-2", hidden: true)
@@ -227,8 +259,8 @@ final class HiddenEpisodeStoreTests: XCTestCase {
                        "Should return only the hidden GUIDs for this podcast")
     }
     
-    /// Hiding sets episode.isPlayed = true.
-    func test_hiding_setsIsPlayedTrue() {
+    /// Hiding records hidden-ness and leaves the played flag alone.
+    func test_hiding_recordsHiddenness_withoutForgingAPlay() {
         let podcast = Podcast(url: "https://example.com/feed", title: "Test Pod")
         let episode = Episode(guid: "ep-1", title: "Episode 1")
         episode.podcast = podcast
@@ -250,12 +282,14 @@ final class HiddenEpisodeStoreTests: XCTestCase {
         
         svc.setHidden(guid: "ep-1", hidden: true)
         
-        XCTAssertTrue(episode.isPlayed,
-                      "Hiding must set isPlayed = true")
+        XCTAssertTrue(svc.isHidden(guid: "ep-1"),
+                      "Hiding must record hidden-ness")
+        XCTAssertFalse(episode.isPlayed,
+                       "Hiding is a visibility action — it must not forge a play")
     }
     
-    /// Unhiding sets episode.isPlayed = false.
-    func test_unhiding_setsIsPlayedFalse() {
+    /// Unhiding clears hidden-ness.
+    func test_unhiding_clearsHiddenness() {
         let podcast = Podcast(url: "https://example.com/feed", title: "Test Pod")
         let episode = Episode(guid: "ep-1", title: "Episode 1")
         episode.podcast = podcast
@@ -273,17 +307,17 @@ final class HiddenEpisodeStoreTests: XCTestCase {
         )
         
         svc.setHidden(guid: "ep-1", hidden: true)
-        XCTAssertTrue(episode.isPlayed, "Precondition: hidden episode is played")
+        XCTAssertTrue(svc.isHidden(guid: "ep-1"), "Precondition: episode is hidden")
         
         svc.setHidden(guid: "ep-1", hidden: false)
         
-        XCTAssertFalse(episode.isPlayed,
-                       "Unhiding must set isPlayed = false")
+        XCTAssertFalse(svc.isHidden(guid: "ep-1"),
+                       "Unhiding must clear hidden-ness")
     }
     
     /// Badge count excludes hidden episodes via the existing isPlayed check.
     /// This is a verification test — no new code needed, just proves the contract.
-    func test_badgeCount_excludesHiddenEpisodes() {
+    func test_badgeCount_excludesHiddenEpisodes() async throws {
         let podcast = Podcast(url: "https://example.com/feed", title: "Test Pod")
         let ep1 = Episode(guid: "ep-1", title: "Episode 1")
         let ep2 = Episode(guid: "ep-2", title: "Episode 2")
@@ -306,16 +340,23 @@ final class HiddenEpisodeStoreTests: XCTestCase {
             deviceIdProvider: { "test-device" }
         )
         
-        // Hide ep-1 (should set isPlayed = true)
+        // Hide ep-1. Hiding is a visibility action and leaves isPlayed alone,
+        // so the badge must exclude it on the strength of its hidden-ness.
         svc.setHidden(guid: "ep-1", hidden: true)
-        
-        // Count unplayed via the same logic BadgeService uses
-        var unplayed = 0
-        for ep in podcast.episodes {
-            if !ep.isPlayed { unplayed += 1 }
-        }
-        
-        XCTAssertEqual(unplayed, 2,
+
+        // Drive the REAL BadgeService, not a reimplementation of it. This test
+        // used to count `!ep.isPlayed` inline under a comment claiming it was
+        // "the same logic BadgeService uses" — so it passed while the service
+        // itself had no hidden check at all.
+        let manager = PodcastManager(modelContext: context)
+        manager.subscriptions = [podcast]
+        manager.episodeActionSync.setHidden(guid: "ep-1", hidden: true)
+        BadgeService.shared.podcastManager = manager
+        defer { BadgeService.shared.podcastManager = nil }
+
+        try context.save()      // the badge counts on its own context, which sees saved rows only
+        let count = await BadgeService.shared.calculateUnplayedCount()
+        XCTAssertEqual(count, 2,
                        "Badge count must exclude hidden episodes (3 total - 1 hidden = 2 unplayed)")
     }
     
@@ -370,8 +411,10 @@ final class HiddenEpisodeStoreTests: XCTestCase {
         // Simulate delta sync delivering hidden state
         svc.setHidden(guid: "ep-1", hidden: true)
         
-        XCTAssertTrue(episode.isPlayed,
-                      "Delta sync hidden: true must set isPlayed = true")
+        XCTAssertTrue(svc.isHidden(guid: "ep-1"),
+                      "Delta sync hidden: true must record hidden-ness")
+        XCTAssertFalse(episode.isPlayed,
+                       "A synced hide must not forge a play either")
         XCTAssertTrue(svc.isHidden(guid: "ep-1"),
                       "Delta sync hidden: true must add to hidden set")
     }
@@ -428,13 +471,13 @@ final class HiddenEpisodeStoreTests: XCTestCase {
         
         // Hide first (episode enters hiddenEpisodeGuids)
         svc.setHidden(guid: "ep-1", hidden: true)
-        XCTAssertTrue(episode.isPlayed, "Precondition: hiding sets isPlayed = true")
+        XCTAssertTrue(svc.isHidden(guid: "ep-1"), "Precondition: episode is hidden")
         
         // Then unhide (should reset isPlayed = false)
         svc.setHidden(guid: "ep-1", hidden: false)
         
-        XCTAssertFalse(episode.isPlayed,
-                       "Unhiding a previously-hidden episode must set isPlayed = false")
+        XCTAssertFalse(svc.isHidden(guid: "ep-1"),
+                       "Unhiding a previously-hidden episode must clear hidden-ness")
     }
     
     /// Hiding an already-played episode sets isPlayed = true (no-op on played
@@ -460,8 +503,10 @@ final class HiddenEpisodeStoreTests: XCTestCase {
         
         svc.setHidden(guid: "ep-1", hidden: true)
         
-        XCTAssertTrue(episode.isPlayed,
-                      "Hiding must set isPlayed = true")
+        XCTAssertTrue(svc.isHidden(guid: "ep-1"),
+                      "Hiding must record hidden-ness")
+        XCTAssertFalse(episode.isPlayed,
+                       "Hiding is a visibility action — it must not forge a play")
         XCTAssertTrue(svc.isHidden(guid: "ep-1"),
                       "Hiding must add to hidden set")
     }

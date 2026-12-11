@@ -14,11 +14,13 @@ struct SharedEpisode: Identifiable, Equatable, Sendable {
     let durationSeconds: Int?
     let episodeDescription: String?
     let startSec: Int?
+    /// The honored `tEnd` of a clip share, or nil for an open-ended link.
+    let endSec: Int?
     let pubDate: Date?
 
     init(guid: String, title: String, podcastTitle: String, podcastAuthor: String?,
          audioUrl: String, feedUrl: String, artworkUrl: String?, durationSeconds: Int?,
-         episodeDescription: String?, startSec: Int?, pubDate: Date?) {
+         episodeDescription: String?, startSec: Int?, endSec: Int? = nil, pubDate: Date?) {
         self.id = UUID().uuidString
         self.guid = guid
         self.title = title
@@ -30,7 +32,14 @@ struct SharedEpisode: Identifiable, Equatable, Sendable {
         self.durationSeconds = durationSeconds
         self.episodeDescription = episodeDescription
         self.startSec = startSec
+        self.endSec = endSec
         self.pubDate = pubDate
+    }
+
+    /// The clip this share asks for, or nil when it is open-ended.
+    var clipRange: PlaybackClipRange? {
+        guard let endSec else { return nil }
+        return PlaybackClipRange(startSec: max(startSec ?? 0, 0), endSec: endSec)
     }
 
     func toQueueItem(positionSeconds: Int = 0) -> QueueItem {

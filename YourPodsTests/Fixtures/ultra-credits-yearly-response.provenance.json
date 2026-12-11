@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-credits-yearly-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-credits-yearly-response.json at b042c82e2f58ecfffb0aea9ebd149d1d32152eb3, vendored with its descriptive text shortened for this repository (sha256 874a83ea039e49a008ab00393693b64f9b1329e084700e6be96492e812128e51, 1126 bytes, the MANIFEST.json entry)",
+  "server_main_commit_checked": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "server_commit_that_last_changed_the_fixture": "c8423eff940081f3eed88de02ce70fc112ad9648",
+  "server_commit_that_added_the_fixture": "c8423eff940081f3eed88de02ce70fc112ad9648",
+  "used_by": "UltraFixturesTests.test_theYearlyCreditsFixture_isTheServersBytes_andRefillsMonthly (the bytes, and its body decoded as UltraCredits) and test_everyVendoredFixture_loadsAsAJSONObject (the bundle)"
+}

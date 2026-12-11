@@ -1,0 +1,7 @@
+{
+  "guid": "ep-411",
+  "enclosureUrl": "https://cdn.example.com/411.mp3",
+  "state": "processing",
+  "stage": "transcribing",
+  "delayed": false
+}

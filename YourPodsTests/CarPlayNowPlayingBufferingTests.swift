@@ -81,11 +81,11 @@ final class CarPlayNowPlayingBufferingTests: XCTestCase {
         
         manager.isBuffering = false
         manager.setRecoveringForTest(false)
-        manager.errorMessage = "No connection. Will retry when network returns."
+        manager.errorMessage = PlaybackErrorCopy.offlineWillRetry
         
         let subtitle = manager.nowPlayingStatusSubtitle
         
-        XCTAssertTrue(subtitle.contains("No connection"),
+        XCTAssertTrue(subtitle.contains(PlaybackErrorCopy.offlineWillRetry),
                       "Now Playing subtitle should show error, got: \(subtitle)")
         XCTAssertTrue(subtitle.contains("Test Author"),
                       "Now Playing subtitle should still include the podcast author, got: \(subtitle)")
@@ -150,11 +150,11 @@ final class CarPlayNowPlayingBufferingTests: XCTestCase {
         
         manager.isBuffering = false
         manager.setRecoveringForTest(true)
-        manager.errorMessage = "Playback failed. Check your connection."
+        manager.errorMessage = PlaybackErrorCopy.playbackFailed
         
         let subtitle = manager.nowPlayingStatusSubtitle
         
-        XCTAssertTrue(subtitle.contains("Playback failed"),
+        XCTAssertTrue(subtitle.contains(PlaybackErrorCopy.playbackFailed),
                       "Error should take priority over recovery, got: \(subtitle)")
     }
     

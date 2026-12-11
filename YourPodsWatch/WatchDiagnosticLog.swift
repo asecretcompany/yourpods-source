@@ -12,7 +12,10 @@ import os
 ///
 /// Storage: ~10KB in UserDefaults. Writes are debounced to avoid I/O
 /// contention with the existing persistence queue.
-final class WatchDiagnosticLog {
+// Concurrency-safety: `entries` is read and written only inside `queue`, a serial DispatchQueue
+// (:50, :62, :66), except in init, which runs before the instance is shared; every other stored
+// property is an immutable `let`. P0 changes no isolation.
+final class WatchDiagnosticLog: @unchecked Sendable {
     static let shared = WatchDiagnosticLog()
 
     private static let defaultsKey = "watch_diagnostic_log"

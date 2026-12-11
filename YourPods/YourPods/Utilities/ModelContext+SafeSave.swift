@@ -52,8 +52,8 @@ extension ModelContext {
     /// Swift's `try?` cannot catch ObjC exceptions — they crash the process.
     ///
     /// This method wraps the save in `ObjCExceptionCatcher` to convert the crash
-    /// into a recoverable error. On exception, the underlying managed object context
-    /// is rolled back to discard corrupt pending changes and prevent cascading crashes.
+    /// into a recoverable error. On exception, this `ModelContext` itself is rolled
+    /// back to discard its corrupt pending changes and prevent cascading crashes.
     ///
     /// - Returns: `true` if the save succeeded, `false` if it failed.
     ///
@@ -65,11 +65,12 @@ extension ModelContext {
     @discardableResult
     func safeSave() -> Bool {
         SuspensionGuard.shared.withProtectionOrSkip("safeSave", declined: false) {
-            performSafeSave()
+            performSafeSave(saving: { try self.save() })
         }
     }
 
-    private func performSafeSave() -> Bool {
+    /// The body of `safeSave()`, with the save itself injected so tests can raise inside it.
+    func performSafeSave(saving save: () throws -> Void) -> Bool {
         var swiftError: (any Error)?
 
         // Diagnostic: attribute rows committed in this save (1 = progress tick,
@@ -91,7 +92,7 @@ extension ModelContext {
 
         let objcError = ObjCExceptionCatcher.catch {
             do {
-                try self.save()
+                try save()
             } catch {
                 swiftError = error
             }
@@ -99,10 +100,10 @@ extension ModelContext {
         
         if let objcError {
             Self.logger.error("modelContext.save() threw ObjC exception — rolling back: \(objcError.localizedDescription)")
-            // Rollback the underlying NSManagedObjectContext to discard corrupt
-            // pending changes. Without this, the context stays dirty and every
+            // Roll back this ModelContext itself to discard its corrupt pending
+            // changes. Without this, the context stays dirty and every
             // subsequent save() would re-throw the same exception.
-            underlyingNSContext?.rollback()
+            rollback()
             return false
         }
         
@@ -161,7 +162,7 @@ extension ModelContext {
     /// Used by `SyncStore`'s background context so its writes don't conflict
     /// with main-context saves (e.g. progress timer updates).
     func applyObjectTrumpMergePolicy() {
-        underlyingNSContext?.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+        underlyingNSContext?.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
     }
 
     /// Enable automatic merging of changes from sibling contexts that share
@@ -216,7 +217,7 @@ extension ModelContainer {
     func newBackgroundNSContext() -> NSManagedObjectContext? {
         guard let nsPersistentContainer = underlyingNSPersistentContainer else { return nil }
         let ctx = nsPersistentContainer.newBackgroundContext()
-        ctx.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+        ctx.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
         return ctx
     }
 }

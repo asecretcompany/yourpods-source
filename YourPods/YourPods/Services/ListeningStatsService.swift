@@ -54,13 +54,27 @@ struct ListeningStatsService {
         UserDefaults.standard.removeObject(forKey: cacheKey)
     }
 
+    /// Compute the stats from the live action map and save them as the cache, so the cache is only ever a first paint
+    /// (Listening Stats) or a fallback (Siri without a live source), never the answer itself (audit 10.2).
+    static func computeAndCache(actions: [EpisodeAction],
+                                subscriptions: [Podcast],
+                                completionRemainingSeconds: Int) -> ListeningStats {
+        let stats = computeStats(actions: actions, subscriptions: subscriptions,
+                                 completionRemainingSeconds: completionRemainingSeconds)
+        saveToCache(stats)
+        return stats
+    }
+
     // MARK: - Helpers
 
     /// Canonical day-bucket key for dailyListening. Extracted so intents slice the
     /// same buckets the stats screen writes.
     static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
-        ISO8601DateFormatter().string(from: calendar.startOfDay(for: date))
+        calendar.startOfDay(for: date).formatted(dayKeyStyle)
     }
+
+    /// One Sendable ISO-8601 format for every day key: `dayKey` runs once per listening segment (audit 10.11).
+    private static let dayKeyStyle = Date.ISO8601FormatStyle()
 
     /// Sum of listening minutes over the last `daysBack` days (including today).
     static func minutes(in dailyListening: [String: Int], daysBack: Int,
@@ -75,7 +89,14 @@ struct ListeningStatsService {
     
     // MARK: - Compute
     
-    static func computeStats(actions: [EpisodeAction], subscriptions: [Podcast]) -> ListeningStats {
+    /// - Parameter completionRemainingSeconds: the user's "how near the end counts as
+    ///   finished" setting. Defaulted so the ~dozen existing call sites keep working, and
+    ///   defaulted to the **shipped value** rather than `0` — at `0` this screen would go on
+    ///   reporting the old, stricter count for anyone who never opens Settings, which is the
+    ///   failure this parameter exists to remove.
+    static func computeStats(actions: [EpisodeAction],
+                             subscriptions: [Podcast],
+                             completionRemainingSeconds: Int = EpisodeCompletionRule.defaultCompletionRemainingSeconds) -> ListeningStats {
         guard !actions.isEmpty else { return .empty }
         
         let sorted = actions.sorted { $0.timestamp < $1.timestamp }
@@ -85,6 +106,9 @@ struct ListeningStatsService {
         var breakdowns: [String: PodcastStats] = [:]
         var dailySeconds: [String: Int] = [:]
         
+        // First wins, as `subscriptions.first { $0.url == podUrl }` did; built once, not scanned per episode group.
+        let subscriptionsByURL = Dictionary(subscriptions.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+
         // Group by episode
         var episodeActions: [String: [EpisodeAction]] = [:]
         for action in sorted {
@@ -96,7 +120,7 @@ struct ListeningStatsService {
             let first = epActions[0]
             let podUrl = first.podcast
             
-            let podcast = subscriptions.first { $0.url == podUrl }
+            let podcast = subscriptionsByURL[podUrl]
             
             // Skip actions from podcasts the user is not subscribed to.
             // gPodder sync stores actions for ALL podcasts (including those
@@ -143,17 +167,32 @@ struct ListeningStatsService {
             breakdowns[podUrl]?.totalTimeSeconds += epSeconds
             breakdowns[podUrl]?.episodeCount += 1
             
-            // Completion check
+            // Completion check — through `EpisodeCompletionRule`, not a local copy.
+            //
+            // This was `pos >= Int(Double(total) * 0.95)`: a third hand-written definition of
+            // "finished", with no 80% floor and no configurable clause. It decides the
+            // "episodes finished" tile on this screen, and nothing compared it against what
+            // the app actually marks played — so the two could disagree indefinitely and both
+            // numbers would look plausible.
+            //
+            // They already did. A show with a Skip Outro above 5% of its duration has been
+            // marked played at the 80% floor and counted here at 95% since long before the
+            // completion work. `completionRemainingSec` widens that: at the default a 10:00
+            // episode is marked played at 9:00, and the old rule would not have counted it.
             if let last = epActions.last, let total = last.total, let pos = last.position,
-               total > 0, pos >= Int(Double(total) * 0.95) {
+               total > 0,
+               pos >= EpisodeCompletionRule.effectiveCompletionThreshold(
+                   totalDuration: total,
+                   skipOutroSeconds: podcast?.effectiveSettings.skipOutroSeconds ?? 0,
+                   completionRemainingSeconds: completionRemainingSeconds
+               ) {
                 completedCount += 1
             }
         }
         
         // Streaks
         let sortedDays = dailySeconds.keys.sorted()
-        let formatter = ISO8601DateFormatter()
-        let dayDates = sortedDays.compactMap { formatter.date(from: $0) }
+        let dayDates = sortedDays.compactMap { try? Date($0, strategy: dayKeyStyle) }
         
         var currentStreak = 0
         var longestStreak = 0
@@ -167,8 +206,8 @@ struct ListeningStatsService {
             longestStreak = max(longestStreak, temp)
             
             let today = Calendar.current.startOfDay(for: Date())
-            let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
-            if let last = dayDates.last, last >= yesterday {
+            if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today),
+               let last = dayDates.last, last >= yesterday {
                 currentStreak = 1
                 for i in stride(from: dayDates.count - 1, through: 1, by: -1) {
                     let diff = Calendar.current.dateComponents([.day], from: dayDates[i-1], to: dayDates[i]).day ?? 0

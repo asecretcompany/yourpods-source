@@ -1,0 +1,20 @@
+{
+  "endpoint": "POST /api/yourpods/lists/{id}/queue",
+  "contract": "SYNC_CONTRACT.md §14.6, §1 rule 6",
+  "note": "Put a list's items into Up Next: one way of filling Up Next from a list, not the only one (a client may instead build rows from the list's items and push them through POST /queue/sync), serving a list's Play (atTop true, then the client plays the first), its Add to Up Next (atTop false) and each row's Play and +. itemIds names the items; absent or null means the whole list (canonicalWholeList), an empty array names nothing (a 200 with every count 0, both id arrays empty and queueVersion the queue's unchanged version), and an id that is not in the list is ignored. The server writes the named, playable items in LIST order, whatever the order of itemIds, at the top or at the end, in one transaction and at most one move of the queue's version. A clip item the account has no Ultra reach for is locked: skipped, counted in locked and named in lockedItemIds. An item that already has a row is counted alreadyThere and not duplicated; with atTop it moves to the top with the rest. New rows stop at 200 rows in Up Next (§1 rule 6), counted from the front of the list; the items left out are counted in full and named in fullItemIds. lockedItemIds and fullItemIds are always present, always arrays, of lowercase item ids in LIST order, as long as their counts. A clip row is written from the item's own copy of the title, range and parts, so an item whose topic was made again still plays. An episode row follows POST /queue/add: a finished episode is a relisten (§2) and its 7-day removal tombstone is cleared. Here the list holds episodes 412, 413 and 414 in that order and Up Next holds one other episode at version 1: the body names 414 and 412 and asks for the top, so Up Next becomes 412, 414, then the other episode, at version 2. queueVersion in the answer is the QUEUE's version after the call, never the list's; the list does not change. Sent again, nothing is written and queueVersion stays (list-queue-response.json shows the counts and the ids of two locked items).",
+  "canonical": {
+    "atTop": true,
+    "itemIds": ["6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a"]
+  },
+  "canonicalWholeList": {
+    "atTop": false
+  },
+  "legacySnake": {
+    "at_top": true,
+    "item_ids": ["6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a"]
+  },
+  "responses": {
+    "queued": { "status": 200, "body": { "queueVersion": 2, "added": 2, "alreadyThere": 0, "locked": 0, "full": 0, "lockedItemIds": [], "fullItemIds": [] } },
+    "queuedAgain": { "status": 200, "body": { "queueVersion": 2, "added": 0, "alreadyThere": 2, "locked": 0, "full": 0, "lockedItemIds": [], "fullItemIds": [] } }
+  }
+}

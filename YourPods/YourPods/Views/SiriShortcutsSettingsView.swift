@@ -17,7 +17,11 @@ struct SiriShortcutsSettingsView: View {
             } header: {
                 Label("Shortcuts App", systemImage: "square.2.layers.3d")
             } footer: {
+                #if os(macOS)
+                Text("Ideas: play your queue when your car connects, set a sleep timer with your bedtime Focus, or bookmark a moment with a keyboard shortcut.")
+                #else
                 Text("Ideas: play your queue when your car connects, set a sleep timer with your bedtime Focus, or bookmark a moment with a Back Tap.")
+                #endif
             }
 
             #if os(iOS)
@@ -39,6 +43,7 @@ struct SiriShortcutsSettingsView: View {
                 Text("Say \"Hey Siri\" followed by any phrase. Every action above is also available in the Shortcuts app.")
             }
         }
+        .miniPlayerScrollInset()
         .navigationTitle("Siri & Shortcuts")
     }
 
@@ -116,7 +121,7 @@ struct SiriShortcutsSettingsView: View {
 /// A row displaying a Siri command with its icon, title, and example phrases.
 private struct SiriCommandRow: View {
     let icon: String
-    let title: String
+    let title: LocalizedStringKey
     let phrases: [String]
 
     var body: some View {

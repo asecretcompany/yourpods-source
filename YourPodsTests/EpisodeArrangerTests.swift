@@ -84,4 +84,30 @@ final class EpisodeArrangerTests: XCTestCase {
         XCTAssertEqual(s.map(\.title), ["Earlier"])
         XCTAssertEqual(s[0].episodes.map(\.guid), ["boundary"])
     }
+
+    /// UTIL-7 (audit 14.3): `Text(String)` never looks anything up, so each title must already be a catalog string.
+    func test_sectionTitles_comeFromCatalogKeysTranslatedIntoEveryShippedLanguage() throws {
+        let keys = ["library.arrange.today", "library.arrange.thisWeek", "library.arrange.earlier", "library.arrange.unknownShow"]
+        let source = try String(contentsOf: LocalizationCatalogFixture.repositoryRoot
+            .appendingPathComponent("YourPods/YourPods/Utilities/EpisodeArranger.swift"), encoding: .utf8)
+        let strings = LocalizationCatalogFixture.strings(in: try LocalizationCatalogFixture.load("YourPods/YourPods/Localizable.xcstrings"))
+        for key in keys {
+            XCTAssertTrue(source.contains("\"\(key)\""), "EpisodeArranger must build a title from \(key)")
+            let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any] ?? [:]
+            for language in ["de", "es", "fr", "it", "nl"] {
+                let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]
+                XCTAssertFalse((unit?["value"] as? String ?? "").isEmpty, "\(key) has no \(language) translation")
+            }
+        }
+    }
+
+    /// UTIL-7/byShow (audit 14.10): two shows with the same title stay in separate sections.
+    func test_byShow_keepsTwoShowsWithTheSameTitleApart() {
+        let a = ep("a1", offsetDays: 0); a.podcast = Podcast(url: "https://x/one", title: "Same")
+        let b = ep("b1", offsetDays: -1); b.podcast = Podcast(url: "https://x/two", title: "Same")
+        let s = EpisodeArranger.sections(episodes: [a, b], arrangement: .byShow, now: now)
+        XCTAssertEqual(s.map(\.title), ["Same", "Same"])
+        XCTAssertEqual(s.map { $0.episodes.map(\.guid) }, [["a1"], ["b1"]])
+        XCTAssertEqual(Set(s.map(\.id)).count, 2, "SwiftUI needs distinct section ids")
+    }
 }

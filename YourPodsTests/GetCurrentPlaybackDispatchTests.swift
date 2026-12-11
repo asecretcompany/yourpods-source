@@ -27,12 +27,14 @@ final class GetCurrentPlaybackDispatchTests: XCTestCase {
     private final class MockURLProtocol: URLProtocol {
         nonisolated(unsafe) static var handler: ((URLRequest) -> (Data, HTTPURLResponse))?
         nonisolated(unsafe) static var requestedPaths: [String] = []
+        nonisolated(unsafe) static var requestedQueries: [String] = []
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
             Self.requestedPaths.append(request.url?.path ?? "<none>")
+            Self.requestedQueries.append(request.url?.query ?? "")
             guard let handler = Self.handler else {
                 client?.urlProtocolDidFinishLoading(self)
                 return
@@ -44,15 +46,6 @@ final class GetCurrentPlaybackDispatchTests: XCTestCase {
         }
 
         override func stopLoading() {}
-    }
-
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
     }
 
     private var session: URLSession!
@@ -79,9 +72,29 @@ final class GetCurrentPlaybackDispatchTests: XCTestCase {
     }
     """#
 
-    override func setUp() {
-        super.setUp()
+    /// The per-episode shape (`GET /playback/current?episodeUrl=`): the same envelope, with the row's
+    /// event time and CAS version, and no `fallback` flag.
+    private let episodeRowBody = #"""
+    {
+        "state": {
+            "completed": false,
+            "durationSec": 1871.255425,
+            "episodeUrl": "https://traffic.megaphone.fm/VMP5240459148.mp3",
+            "nowPlaying": false,
+            "podcastUrl": "https://feeds.megaphone.fm/profgmarkets",
+            "positionSec": 975.752997,
+            "title": "Snap's Crucible Moment Flops On Wall Street",
+            "updatedAt": "2026-10-22T10:00:01.000Z",
+            "clientUpdatedAt": "2026-10-22T10:00:00.000Z",
+            "version": 7
+        }
+    }
+    """#
+
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestedPaths = []
+        MockURLProtocol.requestedQueries = []
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         session = URLSession(configuration: config)
@@ -92,12 +105,13 @@ final class GetCurrentPlaybackDispatchTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.handler = nil
         MockURLProtocol.requestedPaths = []
+        MockURLProtocol.requestedQueries = []
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Tests
@@ -134,5 +148,39 @@ final class GetCurrentPlaybackDispatchTests: XCTestCase {
         XCTAssertEqual(unwrapped.nowPlaying, true)
         XCTAssertEqual(unwrapped.completed, false)
         XCTAssertEqual(Int(unwrapped.positionSec), 975)
+    }
+
+    /// `getPlaybackState(episodeUrl:)` is a `SyncClient` requirement (the loaded-episode reconcile reads the loaded
+    /// episode's own row). `YourPodsProClient`'s method must witness it exactly: any difference in label,
+    /// `async`, `throws` or optionality silently binds the protocol extension's `nil` default instead,
+    /// and the read vanishes. Same failure as `getCurrentPlayback`, so the same upcast.
+    func test_getPlaybackState_throughAnySyncClient_reachesTheRealClient() async throws {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200,
+                httpVersion: nil, headerFields: nil
+            )!
+            return (self.episodeRowBody.data(using: .utf8)!, response)
+        }
+
+        let syncClient: any SyncClient = client
+        let state = try await syncClient.getPlaybackState(
+            episodeUrl: "https://traffic.megaphone.fm/VMP5240459148.mp3"
+        )
+
+        XCTAssertTrue(
+            MockURLProtocol.requestedPaths.contains("/api/yourpods/playback/current"),
+            "getPlaybackState(episodeUrl:) through the protocol must reach the network - got requests: \(MockURLProtocol.requestedPaths)"
+        )
+        XCTAssertTrue(
+            MockURLProtocol.requestedQueries.contains { $0.contains("episodeUrl=") },
+            "the read must be scoped to the episode - got queries: \(MockURLProtocol.requestedQueries)"
+        )
+        let unwrapped = try XCTUnwrap(
+            state,
+            "getPlaybackState(episodeUrl:) through `any SyncClient` returned nil - it dispatched to the no-op default instead of the real implementation"
+        )
+        XCTAssertEqual(unwrapped.clientUpdatedAt, "2026-10-22T10:00:00.000Z")
+        XCTAssertEqual(unwrapped.version, 7)
     }
 }

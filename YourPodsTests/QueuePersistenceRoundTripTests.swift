@@ -6,23 +6,20 @@ import XCTest
 @MainActor
 final class QueuePersistenceRoundTripTests: XCTestCase {
 
-    private let defaults = UserDefaults.standard
+    private var fixture: AudioPersistenceFixture?
     private let queueKey = "savedQueue"
     private let currentItemKey = "savedCurrentItem"
     private let positionKey = "savedCurrentPosition"
 
-    override func setUp() {
-        super.setUp()
-        defaults.removeObject(forKey: queueKey)
-        defaults.removeObject(forKey: currentItemKey)
-        defaults.removeObject(forKey: positionKey)
+    override func setUp() async throws {
+        try await super.setUp()
+        fixture = try AudioPersistenceFixture()
     }
 
-    override func tearDown() {
-        defaults.removeObject(forKey: queueKey)
-        defaults.removeObject(forKey: currentItemKey)
-        defaults.removeObject(forKey: positionKey)
-        super.tearDown()
+    override func tearDown() async throws {
+        try fixture?.cleanUp()
+        fixture = nil
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", durationSeconds: Int = 3600, positionSeconds: Int = 0) -> QueueItem {
@@ -39,12 +36,13 @@ final class QueuePersistenceRoundTripTests: XCTestCase {
         )
     }
 
-    func test_INTEGRATION_queuePersistAndRestore_preservesAllState() {
+    func test_INTEGRATION_queuePersistAndRestore_preservesAllState() async throws {
+        let fixture = try XCTUnwrap(fixture)
         // SCENARIO: User is listening at position 1500 of episode A, with B and C in queue.
         // App gets killed. On restart, everything should be exactly as they left it.
 
         // GIVEN: A playing state with current item at position 1500
-        let manager1 = AudioManager()
+        let manager1 = try await fixture.makeManager()
         let episodeA = makeItem(id: "ep-a", title: "Episode A", durationSeconds: 3600)
         let episodeB = makeItem(id: "ep-b", title: "Episode B", durationSeconds: 1800, positionSeconds: 300)
         let episodeC = makeItem(id: "ep-c", title: "Episode C", durationSeconds: 2400)
@@ -54,10 +52,11 @@ final class QueuePersistenceRoundTripTests: XCTestCase {
 
         // WHEN: App is killed (triggers persistQueueToDisk → persistQueue)
         manager1.persistQueueToDisk()
+        _ = try await manager1.flushQueuePersistence()
 
         // AND: App restarts with a fresh AudioManager
-        let manager2 = AudioManager()
-        manager2.restoreQueue()
+        let manager2 = try await fixture.makeManager()
+        try await manager2.restoreQueue()
 
         // THEN: Current item is restored
         XCTAssertEqual(manager2.currentItem?.id, "ep-a",
@@ -84,12 +83,13 @@ final class QueuePersistenceRoundTripTests: XCTestCase {
                        "Episode C's position (0) must survive the round-trip")
     }
 
-    func test_INTEGRATION_persistAfterAutoAdvance_savesNewState() {
+    func test_INTEGRATION_persistAfterAutoAdvance_savesNewState() async throws {
+        let fixture = try XCTUnwrap(fixture)
         // SCENARIO: Episode A finishes, auto-advances to B. Then app is killed.
         // On restart, B should be current at position 0, C in queue, A gone.
 
         // GIVEN: A at its end, B and C in queue
-        let manager1 = AudioManager()
+        let manager1 = try await fixture.makeManager()
         let episodeA = makeItem(id: "ep-a", durationSeconds: 3600)
         let episodeB = makeItem(id: "ep-b", durationSeconds: 1800)
         let episodeC = makeItem(id: "ep-c", durationSeconds: 2400)
@@ -102,10 +102,11 @@ final class QueuePersistenceRoundTripTests: XCTestCase {
 
         // AND: App is killed shortly after
         manager1.persistQueueToDisk()
+        _ = try await manager1.flushQueuePersistence()
 
         // AND: App restarts
-        let manager2 = AudioManager()
-        manager2.restoreQueue()
+        let manager2 = try await fixture.makeManager()
+        try await manager2.restoreQueue()
 
         // THEN: B is now current, not A
         XCTAssertEqual(manager2.currentItem?.id, "ep-b",

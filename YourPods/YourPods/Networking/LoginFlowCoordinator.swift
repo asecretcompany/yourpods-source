@@ -106,11 +106,13 @@ final class LoginFlowCoordinator: NSObject, ObservableObject,
         let session = ASWebAuthenticationSession(
             url: loginURL,
             callbackURLScheme: "yourpods"
-        ) { [weak self] _, error in
+        ) { @Sendable [weak self] _, error in
+            // The completion is not main-actor typed. `@Sendable` + performOnMainActor: no inherited
+            // executor check, and `cancel()` still runs on main.
             // If user tapped Cancel in the browser sheet
             if let error = error as? ASWebAuthenticationSessionError,
                error.code == .canceledLogin {
-                self?.cancel()
+                performOnMainActor { [weak self] in self?.cancel() }
             }
             // Otherwise, we rely on polling to detect completion
         }

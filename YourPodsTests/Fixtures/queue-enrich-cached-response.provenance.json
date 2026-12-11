@@ -1,0 +1,9 @@
+{
+  "fixture": "queue-enrich-cached-response.json",
+  "source": "yourpods-pro origin/main 7e1eabaac9fc3a589e6c8d46e5ff0e29e9f9e8e3 docs/sync-contract/fixtures/queue-enrich-cached-response.json, vendored byte for byte (sha256 8d8146096115e296f7257fa0e8233e92371b944d7b32a3de35cccd67c0cdc742)",
+  "server_main_commit_checked": "7e1eabaac9fc3a589e6c8d46e5ff0e29e9f9e8e3",
+  "server_commit_that_last_changed_the_fixture": "f73e33ef8cdd531adadae5aeb5d190b60341054f",
+  "server_commit_that_added_the_fixture": "f73e33ef8cdd531adadae5aeb5d190b60341054f",
+  "server_commit_that_shipped_the_parameter": "961659e3 (server 2026.10.389; production ran 2026.10.392 when checked) Handler.GetQueue",
+  "used_by": "QueueClipWireTests.test_theEnrichCachedFixture_warmRowCarriesAFeedDuration_coldRowDoesNot_andKeepsItsPlaybackStateFields (the real client reads both rows); QueueEnrichCachedTests (a pulled row with no duration keeps a local duration, and shows none where nothing is held)"
+}

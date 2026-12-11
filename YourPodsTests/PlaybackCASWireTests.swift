@@ -1,4 +1,4 @@
-/// Wire format for the playback CAS exchange — per the sync contract (iOS side).
+/// Wire format for the playback CAS exchange (iOS side).
 ///
 /// `PlaybackReconcilerTests` covers the *decision*; this covers the *bytes*. Both halves
 /// are needed and neither substitutes for the other: a correct ladder fed a `version` the
@@ -19,7 +19,7 @@ final class PlaybackCASWireTests: XCTestCase {
 
     private final class MockURLProtocol: URLProtocol {
         nonisolated(unsafe) static var requestBodies: [Data] = []
-        /// Body the stub answers with. Defaults to the current shape.
+        /// Body the stub answers with. Defaults to the versioned (CAS) shape.
         nonisolated(unsafe) static var responseBody = Data(#"{"message":"synced","count":0,"accepted":[],"conflicts":[]}"#.utf8)
 
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -50,20 +50,11 @@ final class PlaybackCASWireTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var session: URLSession!
     private var client: YourPodsProClient!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestBodies = []
         MockURLProtocol.responseBody = Data(#"{"message":"synced","count":0,"accepted":[],"conflicts":[]}"#.utf8)
         let config = URLSessionConfiguration.ephemeral
@@ -76,11 +67,11 @@ final class PlaybackCASWireTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.requestBodies = []
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -88,7 +79,7 @@ final class PlaybackCASWireTests: XCTestCase {
     @discardableResult
     private func push(
         baseVersion: Int64?,
-        positionSec: Double = 100,
+        positionSec: Double? = 100,
         completed: Bool? = nil,
         clientUpdatedAt: Date? = nil,
         episodeUrl: String = "https://example.com/ep1.mp3"
@@ -104,30 +95,139 @@ final class PlaybackCASWireTests: XCTestCase {
             completed: completed,
             deviceId: "device-a",
             clientUpdatedAt: clientUpdatedAt,
-            baseVersion: baseVersion
+            baseVersion: baseVersion,
+            metadata: nil
         )
     }
 
     private func sentBody() throws -> [String: Any] {
-        guard let data = MockURLProtocol.requestBodies.first,
-              let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw XCTSkip("no request body captured")
-        }
-        return dict
+        // A request that never happened is a failure, not a skip: a signature that stopped witnessing the requirement
+        // dispatches to the no-op default and sends nothing.
+        let data = try XCTUnwrap(MockURLProtocol.requestBodies.first, "no request body captured: the client never reached the network (a signature that stopped witnessing SyncClient.syncPlayback?)")
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], "the body is not a JSON object")
     }
 
-    /// The server decodes the item from a generic map and reads `baseVersion` or
-    /// `base_version` from it, so either spelling is on-contract. The shared encoder
+    /// The server reads `baseVersion` or `base_version` from a generic map,
+    /// so either spelling is accepted. The shared encoder
     /// emits snake_case; assert on whichever is present rather than pinning a spelling
     /// the server does not care about.
     private func baseVersionOnWire(_ body: [String: Any]) -> Any? {
         body["baseVersion"] ?? body["base_version"]
     }
 
+    // MARK: - An absent position and stamp are absent keys
+
+    /// A device that cannot say when it observed a playhead sends none, and no stamp: a
+    /// versioned clear asserts only the flags. `null` is not absence — the server's CAS arm
+    /// keeps the stored position only when the key is missing.
+    func test_positionAndStamp_absent_areOmittedEntirely_notNull() async throws {
+        try await push(baseVersion: 7, positionSec: nil, completed: false, clientUpdatedAt: nil)
+
+        let body = try sentBody()
+        for key in ["positionSec", "position_sec", "position", "clientUpdatedAt", "client_updated_at"] {
+            XCTAssertNil(body[key], "\(key) must be absent, not null: \(body)")
+        }
+        XCTAssertNotNil(baseVersionOnWire(body), "still a versioned write")
+    }
+
+    // MARK: - The server's own request fixtures, through the real client
+
+    /// Pushes the `canonical` body of vendored request fixture `name` (`YourPodsTests/Fixtures`, vendored
+    /// from the server, MANIFEST-pinned) through the real `YourPodsProClient.syncPlayback`, held as
+    /// `any SyncClient`, and returns the fixture's `legacySnake`: the body the shared snake_case encoder is meant to put on
+    /// the wire for those arguments (the server reads either casing the same). A key the fixture
+    /// does not have is an argument left nil: the encoder omits a nil, never writes `null`.
+    private func pushFixture(_ name: String) async throws -> [String: Any] {
+        let fixture = try ServerFixtures.object(name)
+        let canonical = try XCTUnwrap(fixture["canonical"] as? [String: Any], "\(name).json has no canonical body")
+        let legacySnake = try XCTUnwrap(fixture["legacySnake"] as? [String: Any], "\(name).json has no legacySnake body")
+        func string(_ key: String) throws -> String {
+            try XCTUnwrap(canonical[key] as? String, "\(name).json canonical has no string \(key)")
+        }
+        let stamp = try (canonical["clientUpdatedAt"] as? String).map { text in
+            try XCTUnwrap(ISO8601DateFormatter().date(from: text), "\(name).json clientUpdatedAt is not an RFC 3339 instant: \(text)")
+        }
+        let syncClient: any SyncClient = client
+        try await syncClient.syncPlayback(
+            podcastUrl: try string("podcastUrl"),
+            episodeUrl: try string("episodeUrl"),
+            episodeGuid: try string("episodeGuid"),
+            positionSec: (canonical["positionSec"] as? NSNumber)?.doubleValue,
+            durationSec: (canonical["durationSec"] as? NSNumber)?.doubleValue,
+            nowPlaying: canonical["nowPlaying"] as? Bool,
+            completed: canonical["completed"] as? Bool,
+            deviceId: canonical["deviceId"] as? String,
+            clientUpdatedAt: stamp,
+            baseVersion: (canonical["baseVersion"] as? NSNumber)?.int64Value,
+            metadata: nil
+        )
+        return legacySnake
+    }
+
+    /// The server's own example of this body: `legacySnake` from the server's
+    /// `playback-sync-request-position-absent.json`, vendored byte for byte. iOS sends this
+    /// endpoint snake_case through the shared encoder; the server's own test proves it reads this
+    /// body the same as `canonical` — it clears `nowPlaying` and keeps the stored position.
+    func test_versionedClearWithoutAPosition_matchesTheServersFixture() async throws {
+        let legacySnake = try await pushFixture("playback-sync-request-position-absent")
+
+        ServerFixtures.assertMatchesCanonical(try sentBody(), legacySnake)
+        // A push without metadata leaves the three keys out; it never sends them as `null`.
+        let body = try sentBody()
+        for key in ["title", "podcast_title", "art_url"] {
+            XCTAssertFalse(body.keys.contains(key), "\(key) must be absent, not null: \(body)")
+        }
+    }
+
+    /// A stop on an episode nothing this launch observed carries the tap time and no position.
+    /// Without a stamp the server's event-time comparison is skipped and the stop lands verbatim, over a newer claim another
+    /// device made; with one, a strictly older stop is kept out. An absent position keeps the stored one.
+    /// The position-absent fixture above has neither key, so it does not pin this body.
+    ///
+    /// The real client's body is compared with `legacySnake` of the server's
+    /// `playback-sync-request-stamped-stop.json`: podcast_url, episode_url, episode_guid, now_playing:false, client_updated_at and base_version, and no position_sec,
+    /// no completed, no duration_sec and no device_id. The stamp is compared as an instant: the client writes fractional
+    /// seconds (`...:00.000Z`) and the fixture has none. The server tests its
+    /// own half; what the app's funnel hands this call is
+    /// `NowPlayingObservationTests.test_Scenario_theQ7StopAndTheQ4Claim_recordTheServersFixtureShape_table`, and the two
+    /// together prove the wire body.
+    func test_flagsOnlyStop_matchesTheServersStampedStopFixture() async throws {
+        let legacySnake = try await pushFixture("playback-sync-request-stamped-stop")
+
+        ServerFixtures.assertMatchesCanonical(try sentBody(), legacySnake, instantKeys: ["client_updated_at"])
+    }
+
+    /// A claim made before any audio was heard (a cold start, a queue row's load at its saved
+    /// place) says which episode is playing, stamped at the act, and names no position. An absent position keeps the stored
+    /// one while the stamp still advances the row's event time, as the server's own test pins.
+    ///
+    /// The real client's body is compared with `legacySnake` of the server's
+    /// `playback-sync-request-positionless-claim.json`: the stamped stop's keys with now_playing:true, and no position_sec and no completed. The stamp is
+    /// compared as an instant, as above. The funnel half is in `NowPlayingObservationTests`, as for the stop.
+    func test_positionlessClaim_matchesTheServersPositionlessClaimFixture() async throws {
+        let legacySnake = try await pushFixture("playback-sync-request-positionless-claim")
+
+        ServerFixtures.assertMatchesCanonical(try sentBody(), legacySnake, instantKeys: ["client_updated_at"])
+    }
+
+    // MARK: - An absent completed is an absent key
+
+    /// The player omits `completed` from a stop that claims a finish (`PlayerManager.wireCompleted`), so the real client must put
+    /// no `completed` key on the wire. The server treats a missing key as absent and keeps the stored flag.
+    /// This pins the encoder (`encodeIfPresent`): the client already omits a nil.
+    func test_completed_absent_isOmittedEntirely_notNull() async throws {
+        try await push(baseVersion: 7, completed: nil)
+
+        let body = try sentBody()
+        XCTAssertNil(body["completed"], "completed must be absent, not null: \(body)")
+        XCTAssertFalse(body.keys.contains("completed"), "completed must be absent, not null: \(body)")
+        XCTAssertNotNil(baseVersionOnWire(body), "still a versioned write")
+    }
+
     // MARK: - baseVersion is tri-state on the wire
 
     /// `nil` ⇒ the key is **absent**, not `null` and not `0`. Absent is the legacy
-    /// last-write-wins path (gPodder bridge, older releases); `0` is a positive claim that no
+    /// last-write-wins path (gPodder bridge, builds ≤75); `0` is a positive claim that no
     /// row exists. Collapsing them turns every legacy push into a fresh-install claim, so
     /// the distinction has to survive encoding — Go reads it as `*int64` for this reason.
     func test_baseVersion_nil_isOmittedEntirely_notNullAndNotZero() async throws {
@@ -227,7 +327,43 @@ final class PlaybackCASWireTests: XCTestCase {
         )
     }
 
-    /// EDGE: an older server answers `{"message":"synced","count":1}` with
+    /// The server's own response example, `playback-sync-response.json`,
+    /// served to the real client as the body of a push. In this shape `accepted[]` also reports `nowPlaying` and
+    /// the clamped stamp the row now holds, `clientUpdatedAt`, and a conflict's `server` carries its own `clientUpdatedAt`,
+    /// with fractional seconds (`...:00.25Z`).
+    ///
+    /// iOS reads `nowPlaying` (a stop whose ack reads `true` was kept out and is final) and has no field for either
+    /// `clientUpdatedAt`: nothing reads the ack's stamp yet. So the pin is that the keys, fractional seconds included, don't cost the answer.
+    /// The client decodes with `try?`, so a key that broke the decode would turn the whole answer into `nil`, and every ack and
+    /// conflict in the batch would be lost with it. The two instants are asserted on the raw fixture so the test cannot pass
+    /// after the keys are removed from it.
+    func test_theResponseFixture_decodesThroughTheClient_withTheCASKeysPresent() async throws {
+        MockURLProtocol.responseBody = try ServerFixtures.data("playback-sync-response")
+        let raw = try ServerFixtures.object("playback-sync-response")
+        let rawAccepted = try XCTUnwrap((raw["accepted"] as? [[String: Any]])?.first)
+        let rawServer = try XCTUnwrap(((raw["conflicts"] as? [[String: Any]])?.first)?["server"] as? [String: Any])
+        XCTAssertEqual(rawAccepted["clientUpdatedAt"] as? String, "2026-10-29T10:00:00Z", "precondition: clientUpdatedAt on an ack")
+        XCTAssertEqual(rawServer["clientUpdatedAt"] as? String, "2026-10-29T09:30:00.25Z", "precondition: clientUpdatedAt on a conflict, with a fraction")
+
+        let decoded = try await push(baseVersion: 1)
+        let response = try XCTUnwrap(decoded, "the fixture's answer decoded to nil: a key in it broke the decode")
+
+        XCTAssertEqual(response.count, 1)
+        let ack = try XCTUnwrap(response.accepted.first)
+        XCTAssertEqual(response.accepted.count, 1)
+        XCTAssertEqual(ack.episodeUrl, "https://cdn.example.com/ep1.mp3")
+        XCTAssertEqual(ack.version, 2)
+        XCTAssertEqual(ack.completed, false)
+        XCTAssertEqual(try XCTUnwrap(ack.positionSec), 1834.2, accuracy: 0.0001)
+        XCTAssertEqual(ack.nowPlaying, true, "the ack reports the flag the row holds")
+        let conflict = try XCTUnwrap(response.conflicts.first)
+        XCTAssertEqual(response.conflicts.count, 1)
+        XCTAssertEqual(conflict.episodeUrl, "https://cdn.example.com/ep2.mp3")
+        XCTAssertEqual(conflict.server.asPlaybackConflict,
+                       ServerPlaybackConflict(positionSec: 600, completed: false, nowPlaying: false, version: 1))
+    }
+
+    /// EDGE: a server that predates versioned playback answers `{"message":"synced","count":1}` with
     /// no arrays at all. That must decode as empty, not throw — a hard failure here would
     /// break every push against an un-migrated deployment, turning a rollout ordering
     /// problem into total sync loss.
@@ -258,7 +394,7 @@ final class PlaybackCASWireTests: XCTestCase {
     /// exact gate on the `position >= duration` auto-complete. Paired with a frozen or
     /// short `QueueItem` duration, an episode paused near the end satisfies
     /// `position >= duration` and comes back marked played. Same false-completion class
-    /// the single-push path was fixed for — this is the route that stayed open.
+    /// the single-push path was fixed for earlier — this is the route that stayed open.
     func test_batchUpload_carriesTheActionsEventTime_notNil() async throws {
         let syncClient: any SyncClient = client
         let eventTime = 1_700_000_000
@@ -323,7 +459,7 @@ final class PlaybackCASWireTests: XCTestCase {
         )
     }
 
-    /// `episodeUrl` is echoed byte-for-byte in both arrays (per the sync contract) and the
+    /// `episodeUrl` is echoed byte-for-byte in both arrays and the
     /// client maps outcomes back by that exact string. Anything that normalizes it —
     /// percent-decoding, case-folding the host, dropping a query — leaves the ack
     /// unmatched and the episode permanently dirty.

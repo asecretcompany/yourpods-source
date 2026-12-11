@@ -1,0 +1,5 @@
+{
+  "feeds": [
+    { "feedUrl": "https://feeds.example.com/showcase.xml", "title": "Showcase Show" }
+  ]
+}

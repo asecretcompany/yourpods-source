@@ -23,8 +23,8 @@ final class CompletedStateSyncTests: XCTestCase {
     private let testDeviceId = "test-device-completed"
     private var testOutboxURL: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -35,14 +35,14 @@ final class CompletedStateSyncTests: XCTestCase {
             .appendingPathComponent("test-completed-\(UUID().uuidString).json")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         try? FileManager.default.removeItem(at: testOutboxURL)
         manager = nil
         context = nil
         container = nil
         testOutboxURL = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {

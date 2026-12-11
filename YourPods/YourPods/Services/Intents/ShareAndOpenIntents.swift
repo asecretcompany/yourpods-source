@@ -2,9 +2,10 @@ import AppIntents
 import Foundation
 
 struct BookmarkMomentIntent: AppIntent {
-    static var title: LocalizedStringResource = "Bookmark This Moment"
-    static var description = IntentDescription("Save a timestamped note on the episode you're listening to — hands-free.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Bookmark This Moment"
+    static let description = IntentDescription("Save a timestamped note on the episode you're listening to — hands-free.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary {
         Summary("Bookmark the current moment") {
             \.$note
@@ -22,9 +23,10 @@ struct BookmarkMomentIntent: AppIntent {
 }
 
 struct GetShareLinkIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Share Link"
-    static var description = IntentDescription("Returns a share link to the current episode at the current timestamp.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Get Share Link"
+    static let description = IntentDescription("Returns a share link to the current episode at the current timestamp.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get a share link for the current moment") }
 
     @MainActor
@@ -40,9 +42,10 @@ struct GetShareLinkIntent: AppIntent {
 /// Convenience composition: same as GetShareLinkIntent but titled for the
 /// gallery's "share what I'm listening to" mental model.
 struct ShareCurrentEpisodeIntent: AppIntent {
-    static var title: LocalizedStringResource = "Share What I'm Listening To"
-    static var description = IntentDescription("Returns a timestamped link to the current episode, ready to send.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Share What I'm Listening To"
+    static let description = IntentDescription("Returns a timestamped link to the current episode, ready to send.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Share the current episode") }
 
     @MainActor
@@ -56,9 +59,10 @@ struct ShareCurrentEpisodeIntent: AppIntent {
 }
 
 struct OpenPodcastIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open Podcast"
-    static var description = IntentDescription("Open a podcast's page in YourPods.")
-    static var openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "Open Podcast"
+    static let description = IntentDescription("Open a podcast's page in YourPods.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.foreground(.immediate)] }
     static var parameterSummary: some ParameterSummary {
         Summary("Open \(\.$podcast) in YourPods")
     }
@@ -74,9 +78,10 @@ struct OpenPodcastIntent: AppIntent {
 }
 
 struct OpenQueueIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open My Queue"
-    static var description = IntentDescription("Open the Up Next queue in YourPods.")
-    static var openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "Open My Queue"
+    static let description = IntentDescription("Open the Up Next queue in YourPods.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.foreground(.immediate)] }
     static var parameterSummary: some ParameterSummary { Summary("Open my queue in YourPods") }
 
     @MainActor
@@ -84,4 +89,42 @@ struct OpenQueueIntent: AppIntent {
         _ = await SiriIntentBridge.shared.perform(.openQueue)
         return .result()
     }
+}
+
+/// The import's Shortcuts action. An Apple Podcasts Shortcut lists the user's
+/// shows and passes their links here. The app opens on the import's review, and nothing is added until the
+/// user taps Add. No App Shortcut phrase: `YourPodsShortcuts` already declares 10, the system maximum.
+struct ImportPodcastsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Import Podcasts"
+    static let description = IntentDescription("Review a list of podcast links in YourPods, then add the ones you want.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.foreground(.immediate)] }
+    static var parameterSummary: some ParameterSummary {
+        Summary("Import \(\.$links) into YourPods")
+    }
+
+    @Parameter(title: "Links")
+    var links: [String]
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        _ = await SiriIntentBridge.shared.perform(.importPodcasts(links: links))
+        return .result()
+    }
+}
+
+// Preserve foreground dispatch before supportedModes became available.
+@available(*, deprecated)
+extension OpenPodcastIntent {
+    static var openAppWhenRun: Bool { true }
+}
+
+@available(*, deprecated)
+extension OpenQueueIntent {
+    static var openAppWhenRun: Bool { true }
+}
+
+@available(*, deprecated)
+extension ImportPodcastsIntent {
+    static var openAppWhenRun: Bool { true }
 }

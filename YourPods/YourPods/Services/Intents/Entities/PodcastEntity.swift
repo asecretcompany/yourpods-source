@@ -2,8 +2,8 @@ import AppIntents
 import Foundation
 
 struct PodcastEntity: AppEntity {
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Podcast")
-    static var defaultQuery = PodcastEntityQuery()
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Podcast")
+    static let defaultQuery = PodcastEntityQuery()
 
     /// Feed URL — the canonical podcast key across the app and sync layer.
     let id: String

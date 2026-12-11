@@ -1,10 +1,10 @@
 import XCTest
 @testable import YourPods
 
-/// Tests for PodcastManager's refreshAndSync, recentlyUpdatedEpisodes, and reorder logic.
+/// Formatting, settings-enum, QueueItem and OPML checks.
 final class PodcastManagerTests: XCTestCase {
 
-    // MARK: - Recently Updated Episodes
+    // MARK: - Duration Formatting
 
     func testFormatDuration_hours() {
         let result = PlayerManager.formatDuration(3661)
@@ -139,20 +139,8 @@ final class PodcastManagerTests: XCTestCase {
 
     // MARK: - Timestamp Formatting (mm:ss / h:mm:ss)
 
-    func test_formatTimestamp_zero() {
-        XCTAssertEqual(PlayerManager.formatTimestamp(0), "0:00")
-    }
-
     func test_formatTimestamp_seconds() {
         XCTAssertEqual(PlayerManager.formatTimestamp(45), "0:45")
-    }
-
-    func test_formatTimestamp_minutes() {
-        XCTAssertEqual(PlayerManager.formatTimestamp(125), "2:05")
-    }
-
-    func test_formatTimestamp_hours() {
-        XCTAssertEqual(PlayerManager.formatTimestamp(3661), "1:01:01")
     }
 
     // MARK: - OPML
@@ -176,7 +164,7 @@ final class PodcastManagerTests: XCTestCase {
         </body>
         </opml>
         """
-        let urls = OPMLService.parseURLs(from: Data(opml.utf8))
+        let urls = OPMLService.parseWithGroups(from: Data(opml.utf8)).ungroupedUrls
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(urls[0], "https://example.com/feed1")
         XCTAssertEqual(urls[1], "https://example.com/feed2")

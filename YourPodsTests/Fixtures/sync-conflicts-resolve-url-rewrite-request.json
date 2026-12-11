@@ -1,0 +1,15 @@
+{
+  "endpoint": "POST /api/yourpods/sync-conflicts/resolve-url-rewrite",
+  "contract": "SYNC_CONTRACT.md §1.6 rule 11",
+  "note": "The second control on the conflict sheet: an external gPodder server reported that it stores a feed under a different URL, and the user is answering. `accept: true` renames — the old URL is unsubscribed across every device partition, the new one is subscribed, and the per-show settings and group assignment move with it. `accept: false` records the refusal so the bridge stops re-detecting the same pair on every run; it does NOT touch the library. `newUrl` is required for an accept and ignored for a reject. The response carries `updated`, the number of rows the rename moved — 0 means the feed was not subscribed, which is deliberately distinguishable from a rename that landed. On older servers this endpoint decoded camelCase only, so iOS's body arrived empty and got 400 without the feed ever being looked at.",
+  "canonical": {
+    "oldUrl": "https://feeds.example.com/show.xml",
+    "newUrl": "https://cdn.other.com/show.xml",
+    "accept": true
+  },
+  "legacySnake": {
+    "old_url": "https://feeds.example.com/show.xml",
+    "new_url": "https://cdn.other.com/show.xml",
+    "accept": true
+  }
+}

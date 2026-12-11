@@ -1,0 +1,41 @@
+{
+  "endpoint": "POST /api/yourpods/queue/add",
+  "contract": "SYNC_CONTRACT.md §10.9, §1 rule 6",
+  "note": "A clip added to Up Next. clip.id is the wire id of a moment (ultra-moment:<uuid>), or of a topic in canonicalTopic (ultra-topic:<uuid>); sending clip is the declaration, so there is no flag on this call. The row's podcastUrl, episodeUrl, episodeGuid, title, podcastTitle and artUrl are the body's, as for an episode row (episodeUrl is required, 400 without it); the clip's range and title, and a topic's parts, are copied from the account's own moment or topic, so the body carries only clip.id. The first add answers 201 with existed false; a repeat answers 200 with existed true and moves nothing (addToTop true moves the existing row to the head). The message \"added\" is what the server sends today, not a contract promise. version is the queue's version after the write; the examples stand the queue at 7 before the first add, so a repeat shows 8 again. A new clip when the queue already holds 200 rows is 409 queue full, and a clip already queued is never refused. A malformed id, an account whose Ultra flag is off (except a clip of a ready episode of a showcase podcast, §10.10, which any Pro account can add and share), a moment or topic of an episode the account has not unlocked, and one that no longer exists all answer the same 404 (the queue route's own spelling, with a space: POST /share/create spells its refusal clip_not_found). This endpoint reads both casings, so legacySnake is the moment add in snake_case; clip and id have one spelling. The answers are in responses, each as its status and body. The episode and ids are those of queue-sync-clips-request.json.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "title": "412: The Long Road to Fusion",
+    "podcastTitle": "The Long Road",
+    "artUrl": "https://cdn.example.com/long-road.jpg",
+    "addToTop": false,
+    "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57" }
+  },
+  "canonicalTopic": {
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "title": "412: The Long Road to Fusion",
+    "podcastTitle": "The Long Road",
+    "artUrl": "https://cdn.example.com/long-road.jpg",
+    "addToTop": false,
+    "clip": { "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31" }
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/the-long-road.xml",
+    "episode_url": "https://cdn.example.com/412.mp3",
+    "episode_guid": "ep-412",
+    "title": "412: The Long Road to Fusion",
+    "podcast_title": "The Long Road",
+    "art_url": "https://cdn.example.com/long-road.jpg",
+    "add_to_top": false,
+    "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57" }
+  },
+  "responses": {
+    "created": { "status": 201, "body": { "message": "added", "version": 8, "existed": false } },
+    "existed": { "status": 200, "body": { "message": "added", "version": 8, "existed": true } },
+    "queueFull": { "status": 409, "body": { "error": "queue full" } },
+    "clipNotFound": { "status": 404, "body": { "error": "clip not found" } }
+  }
+}

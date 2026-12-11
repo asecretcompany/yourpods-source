@@ -1,0 +1,38 @@
+{
+  "endpoint": "PATCH /api/yourpods/settings/profile/podcasts",
+  "contract": "SYNC_CONTRACT.md §3.3, §3.9",
+  "note": "Both body forms the route takes. `canonical` is the batch form ({profileName, items: [{podcastUrl, payload}]}) that iOS Pro sync sends (ProSyncOrchestrator → pushPodcastSettingsBatch). `canonicalSingle` and `canonicalSingleReset` are the single-item form ({profileName, podcastUrl, payload}), one podcast per request, which web sends and iOS's SyncClient path sends (patchProfilePodcastSetting). The server tries the batch form first and falls back to the single form. camelCase only: the handler decodes with encoding/json, so snake_case podcast_url matches no field and the item is a 400. That is why this file has no legacySnake and is not in the server's casing-parity test; the server's contract test sends every body, each form to its own account. Each payload is sparse (§3 client rule 1): a key present overwrites, a key absent is left as stored, and null deletes the key (§3.3). In each form, the first body gives a show its own skip distances (§3.9): JSON integers, whole seconds 1 to 300, never 60.0. The second resets one show's skip-forward to the global with null; its other keys (here episodeSort, written earlier) stay. Success is a 200.",
+  "canonicalSingle": {
+    "profileName": "yourpodspro",
+    "podcastUrl": "https://feeds.example.com/night-shift.xml",
+    "payload": {
+      "skipForwardSec": 60,
+      "skipBackwardSec": 20
+    }
+  },
+  "canonicalSingleReset": {
+    "profileName": "yourpodspro",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "payload": {
+      "skipForwardSec": null
+    }
+  },
+  "canonical": {
+    "profileName": "yourpodspro",
+    "items": [
+      {
+        "podcastUrl": "https://feeds.example.com/night-shift.xml",
+        "payload": {
+          "skipForwardSec": 60,
+          "skipBackwardSec": 20
+        }
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "payload": {
+          "skipForwardSec": null
+        }
+      }
+    ]
+  }
+}

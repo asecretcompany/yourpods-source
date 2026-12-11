@@ -21,15 +21,18 @@ struct RemotePlayerView: View {
                 
                 Spacer()
                 
-                // Playback Controls
+                // Playback Controls. The skips run on the iPhone, so they show the iPhone's distances for the show it
+                // has loaded, or the synced globals from an iPhone build that does not send them.
+                let skipBack = sessionManager.phoneSkipBackwardSeconds ?? sessionManager.skipBackwardSeconds
+                let skipForward = sessionManager.phoneSkipForwardSeconds ?? sessionManager.skipForwardSeconds
                 HStack(spacing: 30) {
                     Button(action: {
                         sessionManager.sendRemoteCommand("skipBackward")
                     }) {
-                        Image(systemName: WatchSkipIntervals.symbolName(for: sessionManager.skipBackwardSeconds, direction: .backward))
+                        Image(systemName: WatchSkipIntervals.symbolName(for: skipBack, direction: .backward))
                             .font(.title2)
                     }
-                    .accessibilityLabel("Skip back \(sessionManager.skipBackwardSeconds) seconds on iPhone")
+                    .accessibilityLabel("Skip back \(skipBack) seconds on iPhone")
 
                     Button(action: {
                         sessionManager.sendRemoteCommand(sessionManager.remoteIsPlaying ? "pause" : "play")
@@ -43,10 +46,10 @@ struct RemotePlayerView: View {
                     Button(action: {
                         sessionManager.sendRemoteCommand("skipForward")
                     }) {
-                        Image(systemName: WatchSkipIntervals.symbolName(for: sessionManager.skipForwardSeconds, direction: .forward))
+                        Image(systemName: WatchSkipIntervals.symbolName(for: skipForward, direction: .forward))
                             .font(.title2)
                     }
-                    .accessibilityLabel("Skip forward \(sessionManager.skipForwardSeconds) seconds on iPhone")
+                    .accessibilityLabel("Skip forward \(skipForward) seconds on iPhone")
                 }
                 .padding(.bottom, 8)
                 
@@ -56,8 +59,21 @@ struct RemotePlayerView: View {
                 // MARK: - Episode Actions
                 if let episode = sessionManager.currentEpisode {
                     VStack(spacing: 8) {
+                        let hasStream = episode.streamUrl.flatMap { $0.isEmpty ? nil : URL(string: $0) } != nil
+                        if episode.localPath != nil || hasStream {
+                            NavigationLink {
+                                PlayerView(episode: episode)
+                            } label: {
+                                Label("Open Watch Player", systemImage: "applewatch")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
                         // Download / Delete Download
-                        if episode.localPath != nil {
+                        let downloadState = sessionManager.downloadRowState(for: episode)
+                        switch downloadState {
+                        case .downloaded:
                             Button(action: {
                                 sessionManager.deleteLocalFile(for: episode)
                             }) {
@@ -66,9 +82,9 @@ struct RemotePlayerView: View {
                             }
                             .buttonStyle(.bordered)
                             .tint(.red)
-                        } else if sessionManager.isDownloading(episodeId: episode.id) {
+                        case .downloading(let progress):
                             VStack(spacing: 4) {
-                                ProgressView(value: sessionManager.downloadProgress(episodeId: episode.id))
+                                ProgressView(value: progress)
                                     .progressViewStyle(LinearProgressViewStyle())
                                 Button(action: {
                                     sessionManager.cancelOnWatchDownload(episodeId: episode.id)
@@ -78,15 +94,21 @@ struct RemotePlayerView: View {
                                 }
                                 .buttonStyle(.bordered)
                             }
-                        } else if episode.streamUrl != nil {
-                            Button(action: {
-                                sessionManager.downloadOnWatch(episode: episode)
-                            }) {
-                                Label("Download to Watch", systemImage: "arrow.down.circle")
-                                    .frame(maxWidth: .infinity)
+                        case .fromPhone, .needsPhone, .failed:
+                            WatchDownloadStateControl(state: downloadState,
+                                                      retry: { sessionManager.downloadOnWatch(episode: episode) },
+                                                      cancel: { sessionManager.cancelOnWatchDownload(episodeId: episode.id) })
+                        case .notDownloaded:
+                            if episode.streamUrl != nil {
+                                Button(action: {
+                                    sessionManager.downloadOnWatch(episode: episode)
+                                }) {
+                                    Label("Download to Watch", systemImage: "arrow.down.circle")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.blue)
                             }
-                            .buttonStyle(.bordered)
-                            .tint(.blue)
                         }
                     }
                     .font(.caption)

@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8' standalone='no' ?>
+<opml version="2.0">
+  <head>
+    <title>AntennaPod Subscriptions</title>
+    <dateCreated>18 Oct 26 09:00:00 +0200</dateCreated>
+  </head>
+  <body>
+    <outline text="Linux Unplugged" title="Linux Unplugged" type="rss" xmlUrl="https://feeds.fireside.fm/linuxunplugged/rss" htmlUrl="https://linuxunplugged.com" />
+    <outline text="Late Night Linux" title="Late Night Linux" type="rss" xmlUrl="https://latenightlinux.com/feed/mp3" htmlUrl="https://latenightlinux.com" />
+  </body>
+</opml>

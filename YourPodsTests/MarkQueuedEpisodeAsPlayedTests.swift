@@ -5,7 +5,7 @@ import SwiftData
 /// Regression tests for PlayerManager.markQueuedEpisodeAsPlayed(_:) → durable completion outbox.
 ///
 /// Root cause guarded: `markQueuedEpisodeAsPlayed` delegates to
-/// `PodcastManager.markEpisodeAsPlayed(podcastUrl:episodeGuid:)`, which (since B4)
+/// `PodcastManager.markEpisodeAsPlayed(podcastUrl:episodeGuid:)`, which (since the outbox landed)
 /// enqueues a `PendingCompletion` in the durable outbox when a sync client is present.
 /// This file locks down that delegation so a future refactor cannot silently break it.
 @MainActor
@@ -14,8 +14,8 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
     private var container: ModelContainer!
     private var context: ModelContext!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
@@ -24,13 +24,13 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
         context = container.mainContext
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -52,20 +52,31 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
         )
     }
 
-    // MARK: - B5 Regression: mark-played propagates to the durable outbox
+    // MARK: - Regression: mark-played propagates to the durable outbox
 
     /// GIVEN a PlayerManager wired to a PodcastManager that has a sync client,
     /// WHEN markQueuedEpisodeAsPlayed is called for a queued episode,
     /// THEN the episode guid appears in pendingCompletionGuids() — proving the durable
     /// outbox path fired and will survive App Check 403 / network failure.
-    func test_markQueuedEpisodeAsPlayed_enqueuesCompletionInOutbox() {
+    func test_markQueuedEpisodeAsPlayed_enqueuesCompletionInOutbox() async throws {
         // GIVEN
         let podcastManager = PodcastManager(modelContext: context)
-        // Set a sync client so the `syncClient != nil` gate in markEpisodeAsPlayed opens.
+        let previousID = UserDefaults.standard.object(forKey: "activeProfileId")
+        let previousProfiles = UserDefaults.standard.object(forKey: "serverProfiles")
+        let profile = ServerProfile(id: "test-queued-completion-\(UUID())", name: "Completion test",
+            baseUrl: "https://sync.example.test", username: "test", deviceId: "test-device-b5", profileType: .yourpodsPro)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        UserDefaults.standard.set(profile.id, forKey: "activeProfileId")
+        defer {
+            UserDefaults.standard.set(previousID, forKey: "activeProfileId")
+            UserDefaults.standard.set(previousProfiles, forKey: "serverProfiles")
+        }
+        podcastManager.settingsManager = SettingsManager()   // the YourPods profile above decides the completion (audit 05.15)
         let stubClient = MarkQueuedEpisodeStubSyncClient()
         podcastManager.setSyncClient(stubClient, deviceId: "test-device-b5")
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
 
@@ -77,7 +88,8 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
                        "Precondition: guid must NOT be in outbox before marking played")
 
         // WHEN
-        playerManager.markQueuedEpisodeAsPlayed(item)
+        let marked = await playerManager.markQueuedEpisodeAsPlayed(item).value
+        XCTAssertTrue(marked)
 
         // THEN
         let guids = podcastManager.pendingCompletionGuids()
@@ -88,10 +100,11 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
     /// GIVEN a PlayerManager with NO sync client (Vault mode),
     /// WHEN markQueuedEpisodeAsPlayed is called,
     /// THEN the episode guid does NOT appear in pendingCompletionGuids() — no outbox entry for Vault.
-    func test_markQueuedEpisodeAsPlayed_vaultMode_doesNotEnqueueCompletion() {
+    func test_markQueuedEpisodeAsPlayed_vaultMode_doesNotEnqueueCompletion() async throws {
         // GIVEN: no sync client set
         let podcastManager = PodcastManager(modelContext: context)
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
 
@@ -100,7 +113,8 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
         audioManager.appendToQueue([item])
 
         // WHEN
-        playerManager.markQueuedEpisodeAsPlayed(item)
+        let marked = await playerManager.markQueuedEpisodeAsPlayed(item).value
+        XCTAssertTrue(marked)
 
         // THEN: outbox must be empty — Vault users have no Pro server to push to
         let guids = podcastManager.pendingCompletionGuids()
@@ -111,8 +125,9 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
     /// GIVEN a PlayerManager with nil podcastManager,
     /// WHEN markQueuedEpisodeAsPlayed is called,
     /// THEN it is a safe no-op (no crash).
-    func test_markQueuedEpisodeAsPlayed_nilPodcastManager_isNoOp() {
+    func test_markQueuedEpisodeAsPlayed_nilPodcastManager_isNoOp() async throws {
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         // podcastManager left nil
 
@@ -129,15 +144,24 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
     /// The advance path must still enqueue a durable completion (via
     /// handleEpisodeCompleted → syncCompletedEpisodeToProServer), even though
     /// markEpisodeAsPlayed is no longer called on this branch.
-    func test_markCurrentEpisodeAsPlayed_withQueue_enqueuesCompletionViaPipeline() async {
+    func test_markCurrentEpisodeAsPlayed_withQueue_enqueuesCompletionViaPipeline() async throws {
         // GIVEN: Pro-style sync clients on BOTH managers (the pipeline's outbox
         // enqueue is gated on PlayerManager.syncClient, the enqueue itself goes
         // through PodcastManager.enqueueCompletion)
         let podcastManager = PodcastManager(modelContext: context)
+        // Completions queue only for a YourPods profile (audit 05.15).
+        let profileId = "test-queued-completion-advance"
+        activateYourPodsTestProfile(id: profileId, on: podcastManager)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "activeProfileId")
+            UserDefaults.standard.removeObject(forKey: "serverProfiles")
+            try? FileManager.default.removeItem(at: EpisodeActionSyncService.completionOutboxFileURL(forProfile: profileId))
+        }
         let stubClient = MarkQueuedEpisodeStubSyncClient()
         podcastManager.setSyncClient(stubClient, deviceId: "test-device-advance")
 
         let audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         let playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
         playerManager.setSyncClient(stubClient, deviceId: "test-device-advance")
@@ -158,6 +182,72 @@ final class MarkQueuedEpisodeAsPlayedTests: XCTestCase {
                       "Advance path must enqueue a durable completion for the played episode")
         XCTAssertFalse(podcastManager.pendingCompletionGuids().contains("ep-advance-next"),
                        "The NEXT episode must not be marked completed")
+    }
+}
+
+// MARK: - views-player-2: the other Remove & Mark Played routes keep the row's audio URL
+
+/// An Up Next row with no stored Episode (server-adopted, a remote preview, a drag from search) has only its
+/// own `audioUrl`. A mark-played that does not pass it sends the completion with an empty episode URL, which
+/// is dropped, so the row leaves Up Next and the episode is never marked played anywhere.
+@MainActor
+final class RemoveAndMarkPlayedAudioUrlTests: XCTestCase {
+    private var container: ModelContainer!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        container = try! ModelContainer(for: Podcast.self, Episode.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    }
+
+    override func tearDown() async throws {
+        container = nil
+        try await super.tearDown()
+    }
+
+    /// The detail sheet's Played button on a transient episode (opened from a queue row's Details or a note)
+    /// goes through `EpisodeDetailSheetHelper.markPlayed`, with no stored row to read the audio URL from.
+    func test_detailSheetPlayed_onAnEpisodeWithNoStoredRow_enqueuesTheCompletion() {
+        let podcastManager = PodcastManager(modelContext: container.mainContext)
+        // Completions queue only for a YourPods profile (audit 05.15).
+        let profileId = "test-queued-completion-transient"
+        activateYourPodsTestProfile(id: profileId, on: podcastManager)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "activeProfileId")
+            UserDefaults.standard.removeObject(forKey: "serverProfiles")
+            try? FileManager.default.removeItem(at: EpisodeActionSyncService.completionOutboxFileURL(forProfile: profileId))
+        }
+        podcastManager.setSyncClient(MarkQueuedEpisodeStubSyncClient(), deviceId: "test-device")
+        let playerManager = PlayerManager(audioManager: AudioManager())
+        playerManager.podcastManager = podcastManager
+        let item = QueueItem(id: "ep-transient", title: "Transient", podcastTitle: "Pod",
+                             audioUrl: "https://example.com/transient.mp3", artworkUrl: nil,
+                             durationSeconds: 600, positionSeconds: 0,
+                             podcastUrl: "https://example.com/feed.xml", pubDate: nil)
+        let episode = try! XCTUnwrap(EpisodeDetailSheetHelper.transientEpisode(fromQueueItem: item, guid: item.id))
+
+        EpisodeDetailSheetHelper.markPlayed(episode, player: playerManager, podcast: podcastManager)
+
+        XCTAssertTrue(podcastManager.pendingCompletionGuids().contains("ep-transient"),
+                      "a completion with an empty episode URL is dropped by the outbox; the sheet must pass the episode's own")
+    }
+
+    /// Both Up Next removal routes for the Remove & Mark as Played preference (the row's swipe / menu path and
+    /// the Always Ask dialog) must reach `markQueuedEpisodeAsPlayed`, the one route that sends the tombstone and
+    /// the audio-URL fallback. A direct `podcastManager.markEpisodeAsPlayed(` drops both. The view cannot be
+    /// driven from XCTest, so this scans the source, as `CarPlayQueueTapWiringTests` does.
+    func test_queueView_neverMarksAQueuedRowPlayedThroughThePodcastManagerDirectly() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        root.deleteLastPathComponent(); root.deleteLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("YourPods/YourPods/Views/QueueView.swift"),
+                                encoding: .utf8)
+        let code = source.components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        XCTAssertFalse(code.contains("podcastManager.markEpisodeAsPlayed("),
+                       "an Up Next row marked played this way loses the audio URL and the server tombstone")
+        XCTAssertGreaterThanOrEqual(code.components(separatedBy: "playerManager.markQueuedEpisodeAsPlayed(item)").count - 1, 4,
+                                    "context menu, VoiceOver action, the removal preference and the Always Ask dialog")
     }
 }
 

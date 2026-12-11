@@ -1,0 +1,137 @@
+{
+  "_about": "English copy of the YourPods app's sync choices (onboarding screens 2, 2b, 3a and 3b, and the Pro feature rows). Generated from YourPods/YourPods/Models/SyncChoiceCopy.swift and pinned to it by YourPodsTests/SyncChoiceCopyExportTests.swift: change the Swift file, then this one. Placeholders: {price} is the store's localized price, {trial} the trial length ('7 days'). English only; the web translates on its side.",
+  "choices": {
+    "local": {
+      "line": "Vault Mode: everything stays on this device. No account.",
+      "tag": "Free",
+      "title": "Keep it on this iPhone",
+      "titleIPad": "Keep it on this iPad",
+      "titleMac": "Keep it on this Mac"
+    },
+    "ownServer": {
+      "line": "Nextcloud, gpodder.net or any gPodder server.",
+      "tag": "One-time Sync Unlock",
+      "title": "Sync with my own server"
+    },
+    "sync": {
+      "line": "YourPods, Nextcloud, gpodder.net or any gPodder server.",
+      "tag": "One-time Sync Unlock",
+      "title": "Sync to other devices"
+    },
+    "yourpods": {
+      "line": "Our private sync service, on all your devices.",
+      "tag": "One-time Sync Unlock",
+      "title": "Sync with YourPods"
+    }
+  },
+  "choose": {
+    "subtitle": "You can switch at any time in Settings. Nothing on this iPhone is lost.",
+    "subtitleIPad": "You can switch at any time in Settings. Nothing on this iPad is lost.",
+    "subtitleMac": "You can switch at any time in Settings. Nothing on this Mac is lost.",
+    "title": "Where should your podcasts live?"
+  },
+  "chooseSync": {
+    "subtitle": "You can switch at any time in Settings.",
+    "title": "How do you want to sync?"
+  },
+  "ownServer": {
+    "line": "Your library stays on a server you choose.",
+    "title": "Sync with your own server"
+  },
+  "serverTypes": {
+    "gpodder": {
+      "line": "Any gPodder-compatible server: address, username, password.",
+      "title": "Other gPodder server"
+    },
+    "gpodderNet": {
+      "line": "Free community service. Its own privacy policy applies.",
+      "title": "gpodder.net"
+    },
+    "nextcloud": {
+      "line": "Sign in with Nextcloud. Needs the gPodder Sync app on your server.",
+      "title": "Nextcloud"
+    }
+  },
+  "tiers": {
+    "pro": {
+      "body": "A yearly subscription with more features, and the Sync Unlock included.",
+      "buttonSubscribe": "Subscribe",
+      "buttonTrial": "Try It Free",
+      "earlyAdopter": "Early-adopter price, kept for as long as your subscription runs.",
+      "features": [
+        {
+          "id": "queue",
+          "line": "Up Next, favorites and settings on every device.",
+          "onCard": true,
+          "title": "Queue and settings sync"
+        },
+        {
+          "id": "web",
+          "line": "Listen in any browser.",
+          "onCard": true,
+          "title": "Web player — listen on any device"
+        },
+        {
+          "id": "stats",
+          "line": "Top podcasts, daily trends and more.",
+          "onCard": true,
+          "title": "Enhanced listening stats"
+        },
+        {
+          "id": "notes",
+          "line": "Your notes on every device and on the web.",
+          "onCard": false,
+          "title": "Notes sync"
+        },
+        {
+          "id": "bridge",
+          "line": "Connect your Nextcloud gPodder Sync server to your YourPods account.",
+          "onCard": false,
+          "title": "gPodder bridge"
+        },
+        {
+          "id": "proxy",
+          "line": "On the web, listen without sharing your IP address with podcast hosts. 25 episodes a month.",
+          "onCard": false,
+          "title": "Media proxy"
+        },
+        {
+          "id": "syncForGood",
+          "line": "Once your first Pro payment goes through, sync stays unlocked even if you cancel.",
+          "onCard": false,
+          "title": "Keep sync after you've paid"
+        },
+        {
+          "id": "support",
+          "line": "Built independently and funded by listeners. No ads, no tracking.",
+          "onCard": false,
+          "title": "Support YourPods"
+        }
+      ],
+      "headline": "Enhanced syncing and playing on the web, no ads ever.",
+      "name": "Pro",
+      "pricePerYear": "{price}/year",
+      "priceUnknown": "Yearly subscription",
+      "trialThenPrice": "{trial} free, then {price}/year"
+    },
+    "sync": {
+      "body": "A YourPods account syncs your subscriptions and listen positions. It's included with the one-time Sync Unlock: no yearly fee, no subscription.",
+      "button": "Start with Sync",
+      "included": "Included with your purchase",
+      "name": "Sync",
+      "priceOnce": "{price} once",
+      "priceUnknown": "One-time purchase"
+    }
+  },
+  "unlockLine": {
+    "included": "Sync is included with your purchase.",
+    "withoutPrice": "Syncing between devices is a one-time purchase.",
+    "withPrice": "Syncing between devices is a one-time purchase of {price}. No subscription."
+  },
+  "yourpods": {
+    "line": "One account, every device. Just an email and password. No analytics, no tracking.",
+    "needsUnlockOrPro": "This account needs the Sync Unlock or Pro to sync. Choose one to continue.",
+    "signIn": "Already have an account? Sign in",
+    "title": "YourPods Sync"
+  }
+}

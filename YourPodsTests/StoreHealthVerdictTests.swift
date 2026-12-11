@@ -43,6 +43,77 @@ final class StoreHealthVerdictTests: XCTestCase {
         )
     }
     
+
+    // MARK: - preflightCheck — the Bool form must not collapse indeterminate into corrupt
+
+    /// `preflightCheck` answered `preflightBody(...) == .healthy`, which reports
+    /// `.indeterminate` — "a transient error prevented diagnosis" — with the same `false`
+    /// it uses for definitive corruption. That is the one distinction the tri-state exists
+    /// to draw, and the Bool threw it away.
+    ///
+    /// The question a Bool caller is really asking is "is it safe to open this store?",
+    /// and the enum already names the answer: `isCorrupt` is documented as the gate for
+    /// destructive recovery. An exclusively locked store is healthy and unreadable at this
+    /// instant; the honest answer is "don't destroy it".
+    ///
+    /// This is also why three different `preflightCheck` tests went red at random during a
+    /// loaded full-suite run: contention on a real SQLite file produces SQLITE_BUSY, the
+    /// body correctly returns `.indeterminate`, and the Bool turned that into "unhealthy".
+    func test_preflightCheck_returnsTrue_forALockedStore_whichIsIndeterminateNotCorrupt() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("default.store")
+
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
+            let probe = Podcast(url: "__bool_locked__", title: "Test")
+            ctx.insert(probe)
+            try ctx.save()
+            ctx.delete(probe)
+            try ctx.save()
+        }
+
+        // Hold an exclusive lock, exactly as the verdict twin above does — this is the
+        // deterministic stand-in for the I/O contention that makes these tests flaky.
+        var lockDb: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
+        XCTAssertEqual(sqlite3_open_v2(storeURL.path, &lockDb, flags, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(lockDb, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+        defer {
+            sqlite3_exec(lockDb, "ROLLBACK", nil, nil, nil)
+            sqlite3_close(lockDb)
+        }
+
+        XCTAssertFalse(StoreHealthProbe.preflightVerdict(storeURL: storeURL).isCorrupt,
+                       "precondition: a locked store is indeterminate, never corrupt")
+
+        XCTAssertTrue(StoreHealthProbe.preflightCheck(storeURL: storeURL), """
+            A healthy-but-locked store reported the same `false` as a corrupt one. \
+            `.indeterminate` means "could not tell" — the only safe Bool for it is the \
+            same one a healthy store gets, because `false` is what gates destruction.
+            """)
+    }
+
+    /// The other half, so the fix above cannot be "always return true": definitive
+    /// corruption must still be reported as `false`.
+    func test_preflightCheck_stillReturnsFalse_forDefinitiveCorruption() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("default.store")
+        // A valid SQLite header followed by garbage pages — quick_check reports corruption.
+        var bytes = Array("SQLite format 3\u{0}".utf8)
+        bytes.append(contentsOf: [UInt8](repeating: 0xDE, count: 8192))
+        try Data(bytes).write(to: storeURL)
+
+        XCTAssertFalse(StoreHealthProbe.preflightCheck(storeURL: storeURL),
+                       "a definitively corrupt store must still be reported unhealthy")
+    }
+
     // MARK: - preflightVerdict — Healthy Store
     
     func test_preflightVerdict_healthyStore_returnsHealthy() throws {
@@ -52,12 +123,8 @@ final class StoreHealthVerdictTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let probe = Podcast(url: "__verdict_healthy__", title: "Test")
             ctx.insert(probe)
             try ctx.save()
@@ -111,13 +178,9 @@ final class StoreHealthVerdictTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
         // Create a valid store first, then release the container
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let probe = Podcast(url: "__qc_corrupt__", title: "Test")
             ctx.insert(probe)
             try ctx.save()
@@ -170,12 +233,8 @@ final class StoreHealthVerdictTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let probe = Podcast(url: "__verdict_locked__", title: "Test")
             ctx.insert(probe)
             try ctx.save()

@@ -1,0 +1,7 @@
+{
+  "fixture": "settings-profile-podcasts-response.json",
+  "source": "yourpods-pro commit a43051f8b5b316aef502a176b5946d34123417f4 docs/sync-contract/fixtures/settings-profile-podcasts-response.json, vendored byte for byte (sha256 e4d0a9eff65a294c73cf8fea4e63cc125fa46cc500bd0606cad30f578b09958a, 504 bytes)",
+  "server_main_commit_checked": "a43051f8b5b316aef502a176b5946d34123417f4",
+  "server_commit_that_last_changed_the_fixture": "1a549220a24579f0b9c205bc35b324cc1795faf3",
+  "used_by": "SettingsProfilePodcastsFixtureTests: the real client decodes the fixture body (served by a stub transport) through pullPodcastSettingsPage(profileName:since:) into PodcastSettingsPage"
+}

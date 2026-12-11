@@ -21,8 +21,8 @@ final class StaleEpisodePruningTests: XCTestCase {
     
     private let testProfileId = "test-profile-stale"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -33,12 +33,12 @@ final class StaleEpisodePruningTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -130,7 +130,7 @@ final class StaleEpisodePruningTests: XCTestCase {
                 (guid: "ep-3", audioUrl: "https://cdn.example.com/ep3.mp3"),
             ]
         )
-        _ = await manager.syncStore.applyFeedResults([feedResult])
+        _ = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         // Then: ep-4 and ep-5 should be marked stale
@@ -167,7 +167,7 @@ final class StaleEpisodePruningTests: XCTestCase {
                 (guid: "ep-2", audioUrl: "https://cdn.example.com/ep2.mp3"),
             ]
         )
-        _ = await manager.syncStore.applyFeedResults([feedResult])
+        _ = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         // Then: ep-2 should no longer be stale
@@ -191,7 +191,7 @@ final class StaleEpisodePruningTests: XCTestCase {
                 (guid: "stable-guid-1", audioUrl: "https://new-cdn.example.com/different-url.mp3"),
             ]
         )
-        _ = await manager.syncStore.applyFeedResults([feedResult])
+        _ = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         // Then: episode should NOT be marked stale (GUID match takes priority)
@@ -215,7 +215,7 @@ final class StaleEpisodePruningTests: XCTestCase {
                 (guid: "guid-changed-new", audioUrl: "https://traffic.megaphone.fm/VMP4797682566.mp3?updated=9999999999"),
             ]
         )
-        _ = await manager.syncStore.applyFeedResults([feedResult])
+        _ = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         // Then: episode should NOT be marked stale (audio URL base path matches)
@@ -243,7 +243,7 @@ final class StaleEpisodePruningTests: XCTestCase {
                 (guid: "ep-3", audioUrl: "https://cdn.example.com/ep3.mp3"),
             ]
         )
-        _ = await manager.syncStore.applyFeedResults([feedResult])
+        _ = await manager.syncStore.applyFeedResults([feedResult], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         // Then: no episodes should be stale
@@ -339,7 +339,7 @@ final class StaleEpisodePruningTests: XCTestCase {
         XCTAssertFalse(ep4?.isPlayed ?? true, "Stale ep-4 should NOT be marked played")
     }
     
-    func test_staleEpisodesExcludedFromBadgeCount() {
+    func test_staleEpisodesExcludedFromBadgeCount() async {
         let podcast = insertPodcast(
             url: "https://example.com/feed",
             episodes: (1...5).map { i in
@@ -356,7 +356,7 @@ final class StaleEpisodePruningTests: XCTestCase {
         let badgeService = BadgeService.shared
         badgeService.podcastManager = manager
         
-        let count = badgeService.calculateUnplayedCount()
+        let count = await badgeService.calculateUnplayedCount()
         XCTAssertEqual(count, 3, "Badge count should exclude stale episodes (5 total - 2 stale = 3)")
     }
 }

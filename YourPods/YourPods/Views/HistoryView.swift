@@ -24,6 +24,7 @@ struct HistoryView: View {
                         Text("Top Podcasts")
                             .font(.title3.bold())
                             .padding(.horizontal)
+                            .accessibilityAddTraits(.isHeader)
                         
                         ForEach(stats.topPodcasts) { podStats in
                             HStack(spacing: 12) {
@@ -53,6 +54,7 @@ struct HistoryView: View {
             }
             .padding(.vertical)
         }
+        .miniPlayerScrollInset()
         .navigationTitle("Listening Stats")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -62,28 +64,45 @@ struct HistoryView: View {
                     if isComputing { ProgressView() }
                     else { Image(systemName: "arrow.clockwise") }
                 }
+                .accessibilityLabel(String(localized: "a11y.stats.refresh",
+                                           defaultValue: "Refresh Stats",
+                                           comment: "VoiceOver name for the button that recomputes the listening statistics on the Listening Stats screen."))
+                .macTooltip(String(localized: "a11y.stats.refresh", defaultValue: "Refresh Stats"))
             }
         }
         .task { await loadOrCompute() }
     }
     
     private func loadOrCompute() async {
-        if let cached = ListeningStatsService.loadFromCache() {
-            stats = cached
-        } else {
-            await computeStats()
-        }
+        await Self.loadStats(cached: ListeningStatsService.loadFromCache,
+                             compute: { await computeStats() },
+                             show: { stats = $0 })
     }
-    
-    private func computeStats() async {
+
+    /// The cache (if any) is a first paint; the live numbers always follow, so a visit never shows the first cached
+    /// result forever (audit 10.2).
+    static func loadStats(cached: () -> ListeningStats?,
+                          compute: () async -> ListeningStats,
+                          show: (ListeningStats) -> Void) async {
+        if let c = cached() { show(c) }
+        show(await compute())
+    }
+
+    @discardableResult
+    private func computeStats() async -> ListeningStats {
         isComputing = true
+        defer { isComputing = false }
         let actions = Array(podcastManager.actionMap.values)
-        stats = ListeningStatsService.computeStats(
+        stats = ListeningStatsService.computeAndCache(
             actions: actions,
-            subscriptions: podcastManager.subscriptions
+            subscriptions: podcastManager.subscriptions,
+            // The user's own setting, so this screen counts what the app actually marked
+            // played. Reached through PodcastManager because this view has no SettingsManager
+            // of its own; the fallback is the shipped default, never 0.
+            completionRemainingSeconds: podcastManager.settingsManager?.completionRemainingSeconds
+                ?? EpisodeCompletionRule.defaultCompletionRemainingSeconds
         )
-        ListeningStatsService.saveToCache(stats)
-        isComputing = false
+        return stats
     }
     
     private func formatDuration(_ seconds: TimeInterval) -> String {
@@ -94,7 +113,7 @@ struct HistoryView: View {
 // MARK: - Stat Card
 
 private struct StatCard: View {
-    let title: String
+    let title: LocalizedStringKey
     let value: String
     let icon: String
     
@@ -114,6 +133,7 @@ private struct StatCard: View {
         .frame(maxWidth: .infinity)
         .padding()
         .yourPodsGlass(role: .card, cornerRadius: 12)
+        .accessibilityElement(children: .combine)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }

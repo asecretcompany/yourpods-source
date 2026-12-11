@@ -77,6 +77,12 @@ enum EpisodeAccessibility {
                comment: "VoiceOver: this episode is in the Up Next queue. 'Up Next' is a product term — keep it consistent with the queue's name elsewhere in the app.")
     }
 
+    private static func favoritedFragment() -> String {
+        String(localized: "a11y.episode.state.favorited",
+               defaultValue: "Favorited",
+               comment: "VoiceOver: this episode is starred as a favorite. Spoken as one attribute among several, so keep it a short state word, not a sentence.")
+    }
+
     // MARK: - Episode Row (PodcastDetailView)
 
     /// Builds a descriptive VoiceOver label for an episode row.
@@ -91,7 +97,19 @@ enum EpisodeAccessibility {
         isPlaying: Bool,
         isDownloaded: Bool,
         isHidden: Bool = false,
-        isInQueue: Bool = false
+        isInQueue: Bool = false,
+        /// The row is `.accessibilityElement(children: .ignore)`, so the star
+        /// button's own label never reaches VoiceOver. This is the only place
+        /// the starred state can be spoken.
+        isFavorite: Bool = false,
+        /// What Ultra says about the episode (`UltraMark.spoken`), already localized, or nil. A plain string because the Watch app
+        /// compiles this file and has no Ultra types; the Watch never passes it.
+        ultraSpoken: String? = nil,
+        /// Already-formatted file size on disk, e.g. "42.1 MB". Supplied only by
+        /// the Downloads screen, where the size is visible on the row and so
+        /// must be spoken too — everywhere else the episode is not necessarily
+        /// on disk and the number would be noise.
+        sizeOnDisk: String? = nil
     ) -> String {
         var parts: [String] = []
 
@@ -109,7 +127,7 @@ enum EpisodeAccessibility {
         }
 
         // Duration or remaining time
-        if let durationSeconds {
+        if let durationSeconds, durationSeconds > 0 {
             if listenedSeconds > 0 && !isPlayed {
                 let remaining = max(0, durationSeconds - listenedSeconds)
                 parts.append(remainingFragment(remaining))
@@ -128,14 +146,35 @@ enum EpisodeAccessibility {
             parts.append(inQueueFragment())
         }
 
+        // Favorite state — a curation state like the queue, not a play state,
+        // so it sits beside In Up Next rather than among played/playing/hidden.
+        if isFavorite {
+            parts.append(favoritedFragment())
+        }
+
+        // Ultra's mark, which the row draws as a pill and `.ignore` would otherwise hide.
+        if let ultraSpoken, !ultraSpoken.isEmpty {
+            parts.append(ultraSpoken)
+        }
+
+        // Size on disk — last, because it is the least important thing about an
+        // episode right up until you are deciding what to delete.
+        if let sizeOnDisk, !sizeOnDisk.isEmpty {
+            parts.append(sizeOnDisk)
+        }
+
         return join(parts)
     }
 
     /// Returns the VoiceOver hint for an episode row.
     static func episodeHint() -> String {
+        #if os(macOS)
+        return String(localized: "Shows episode details")
+        #else
         String(localized: "a11y.episode.hint",
                defaultValue: "Double tap to show episode details",
                comment: "VoiceOver hint spoken after an episode row's label.")
+        #endif
     }
 
     /// Returns the list of custom rotor action names for an episode row.
@@ -163,7 +202,9 @@ enum EpisodeAccessibility {
         durationSeconds: Int?,
         positionSeconds: Int,
         isNowPlaying: Bool,
-        progress: Double
+        progress: Double,
+        /// See `episodeLabel`.
+        ultraSpoken: String? = nil
     ) -> String {
         var parts: [String] = []
 
@@ -186,7 +227,61 @@ enum EpisodeAccessibility {
             }
         }
 
+        if let ultraSpoken, !ultraSpoken.isEmpty {
+            parts.append(ultraSpoken)
+        }
+
         return join(parts)
+    }
+
+    // MARK: - Clip Row (QueueView)
+
+    /// The single VoiceOver label of a clip row in Up Next: its kind, the clip, its length, and the episode it comes from.
+    ///
+    /// One template per kind, so a translator owns the word order. `length` arrives already spelled out for the locale
+    /// (`QueueClipText.length`). `isTopic`, not `QueueClip.Kind`: the Watch compiles this file without `QueueClip.swift`.
+    static func clipRowLabel(isTopic: Bool, clipTitle: String, length: String, episodeTitle: String, podcastTitle: String) -> String {
+        switch isTopic {
+        case true:
+            String(localized: "queue.clip.a11yLabel.topic",
+                   defaultValue: "Topic: \(clipTitle), \(length), from \(episodeTitle), \(podcastTitle)",
+                   comment: "VoiceOver label for a topic row in Up Next, read as one element. Argument 1 is the topic's title, argument 2 its listening length already spelled out for the locale (e.g. '18 min, 10 sec'), argument 3 the title of the episode it comes from and argument 4 the podcast's title; the titles are user content from the feed, never translated. Positional specifiers: keep all four, in any order.")
+        case false:
+            String(localized: "queue.clip.a11yLabel.moment",
+                   defaultValue: "Moment: \(clipTitle), \(length), from \(episodeTitle), \(podcastTitle)",
+                   comment: "VoiceOver label for a moment row in Up Next, read as one element. Argument 1 is the moment's title, argument 2 its length already spelled out for the locale (e.g. '1 min, 5 sec'), argument 3 the title of the episode it comes from and argument 4 the podcast's title; the titles are user content from the feed, never translated. Positional specifiers: keep all four, in any order.")
+        }
+    }
+
+    /// What a clip row offers, in the order the rotor and the context menu list it. The row draws one VoiceOver action per
+    /// case (a `switch` over this enum), so a case added here without a handler does not compile, and the row can never offer
+    /// Download, Hide or Mark as Played, which are not cases.
+    enum ClipRowAction: CaseIterable {
+        case play, playNext, markDone, removeFromQueue, share, details
+
+        /// The localized name VoiceOver reads for the action.
+        var name: String {
+            switch self {
+            case .play: Action.play
+            case .playNext: Action.playNext
+            case .markDone: Action.markDone
+            case .removeFromQueue: Action.removeFromQueue
+            case .share: Action.share
+            case .details: Action.details
+            }
+        }
+    }
+
+    /// The VoiceOver action names of a clip row.
+    static func clipRowActionNames() -> [String] {
+        ClipRowAction.allCases.map(\.name)
+    }
+
+    /// What a clip row's context menu and rotor list right now: `ClipRowAction.allCases`, less Play while the row's run plays.
+    /// The playing episode row (`NowPlayingQueueRow`) has no Play either, and for a clip Play would restart it from part 1 even
+    /// when it is paused: the row's tap opens Details instead, whose button reads Pause or Resume.
+    static func clipRowActions(isPlaying: Bool) -> [ClipRowAction] {
+        ClipRowAction.allCases.filter { !(isPlaying && $0 == .play) }
     }
 
     /// Returns the list of custom rotor action names for a queue item row.
@@ -207,6 +302,10 @@ enum EpisodeAccessibility {
     // catalog key and could drift to a different German word.
 
     enum Action {
+        static var share: String {
+            String(localized: "Share",
+                   comment: "VoiceOver rotor action: share a link to this clip of an episode (a moment or topic in Up Next).")
+        }
         static var play: String {
             String(localized: "a11y.action.play", defaultValue: "Play",
                    comment: "VoiceOver rotor action: start playing this episode.")
@@ -250,6 +349,11 @@ enum EpisodeAccessibility {
         static var details: String {
             String(localized: "a11y.action.details", defaultValue: "Details",
                    comment: "VoiceOver rotor action: open this episode's detail screen.")
+        }
+        /// A clip row's "done": the same words in its context menu and its rotor, so one key serves both.
+        static var markDone: String {
+            String(localized: "queue.clip.markDone", defaultValue: "Mark Done",
+                   comment: "Context-menu item and VoiceOver action on a clip row in Up Next. It takes the clip out of Up Next as finished with, without playing it through. It takes the place of 'Mark as Played', which does not apply to a clip. Imperative verb phrase; 'Done' means finished with, not 'played'.")
         }
     }
 

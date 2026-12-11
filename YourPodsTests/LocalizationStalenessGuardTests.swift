@@ -20,6 +20,12 @@ final class LocalizationStalenessGuardTests: XCTestCase {
 
     // MARK: - Invariant: no translation outlives the English it was made from
 
+    func test_kitCatalogIsCoveredBySharedRegistryAndHasRecordedHashes() throws {
+        XCTAssertTrue(LocalizationCatalogFixture.catalogs.contains { $0.path == "YourPodsMenuBarKit/Localizable.xcstrings" })
+        let recorded = try Self.recordedHashes()
+        XCTAssertNotNil(recorded["YourPodsMenuBarKit/Localizable.xcstrings"])
+    }
+
     func test_noTranslationWasMadeFromDifferentEnglish() throws {
         let recorded = try Self.recordedHashes()
         var drifted: [String] = []

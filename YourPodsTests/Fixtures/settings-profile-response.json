@@ -1,0 +1,11 @@
+{
+  "profileName": "yourpodspro",
+  "payload": {
+    "playbackSpeed": 1.5,
+    "skipIntroSec": 30,
+    "skipOutroSec": 15,
+    "autopilot": "addToQueue",
+    "futureKey": "preserved"
+  },
+  "updatedAt": "2026-06-12T08:00:00Z"
+}

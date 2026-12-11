@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 @Model
-final class Podcast {
+final class Podcast: Hashable {
     @Attribute(.unique) var url: String
     var title: String
     var podcastDescription: String?
@@ -55,6 +55,8 @@ final class Podcast {
     var liveItemStart: Date?
     /// Live item content link from <podcast:contentLink> inside liveItem
     var liveItemContentLink: String?
+    /// `<podcast:person>` credits on the channel, as `FeedPerson.encode` JSON. Local only: never synced.
+    var personsJSON: String?
     
     /// Per-podcast settings (stored inline, optional for backward compatibility
     /// with older SwiftData stores that may have NULL for this column).

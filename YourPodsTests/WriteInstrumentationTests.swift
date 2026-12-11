@@ -230,4 +230,11 @@ final class WriteInstrumentationTests: XCTestCase {
         XCTAssertEqual(snap.maxConcurrentWriters, 1)
         XCTAssertEqual(snap.writerOverlaps, 0)
     }
+
+    func test_emitReport_doesNotComputeFileSizes_whenDisabled() {
+        var computed = 0
+        func sizes() -> [String: Int64] { computed += 1; return [:] }
+        WriteInstrumentation(enabled: false).emitReport(reason: "background", fileSizes: sizes())
+        XCTAssertEqual(computed, 0, "a disabled report must not stat the store files")
+    }
 }

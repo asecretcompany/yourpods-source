@@ -189,3 +189,51 @@ final class WatchPlaybackResolverTests: XCTestCase {
         XCTAssertTrue(result)
     }
 }
+
+
+/// The iOS test target does not compile Watch SwiftUI views, so pin the actual
+/// navigation destinations and the availability gate at their call sites.
+final class WatchPlaybackNavigationGuardTests: XCTestCase {
+    private func watchSource(_ name: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = root.appendingPathComponent("YourPodsWatch").appendingPathComponent(name)
+        return try String(contentsOf: url, encoding: .utf8)
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+    }
+
+    func test_phoneRowAlwaysOpensTheIPhoneRemote() throws {
+        let source = try watchSource("ContentView.swift")
+        let phoneRow = try XCTUnwrap(source.range(of: #"if sessionManager\.remoteTitle != "Not Playing"[^\n]*\{\s*Section\s*\{\s*NavigationLink\(destination:\s*[^\n]+"#,
+                                                 options: .regularExpression))
+        XCTAssertTrue(source[phoneRow].contains("NavigationLink(destination: RemotePlayerView())"),
+                      "the iPhone row must open its remote, including when its episode has a Watch source")
+    }
+
+    func test_activeWatchRowOpensTheLocalPlayer() throws {
+        let source = try watchSource("ContentView.swift")
+        let watchRow = try XCTUnwrap(source.range(of: #"if let currentEpisode = audioManager\.currentEpisode\s*\{\s*Section\s*\{\s*NavigationLink\(destination:\s*[^\n]+"#,
+                                                  options: .regularExpression))
+        XCTAssertTrue(source[watchRow].contains("NavigationLink(destination: PlayerView(episode: currentEpisode))"),
+                      "the Watch row must open the episode in the local player")
+    }
+
+    func test_freshPhoneQueueLinksCompletedWatchDownloadsBeforePublishing() throws {
+        let source = try watchSource("WatchSessionManager.swift")
+        let queueUpdate = try XCTUnwrap(source.range(of: #"private func handleQueueUpdate\([\s\S]*?self\.episodes = newEpisodes"#,
+                                                     options: .regularExpression))
+        XCTAssertTrue(source[queueUpdate].contains("downloadManager.completedUserDownloads()")
+                      && source[queueUpdate].contains("completedUserDownloads?[episodeId]"),
+                      "an ordinary queue update must use the episode ID manifest before publishing the phone episode")
+    }
+
+    func test_remoteOffersALocalPlayerLinkOnlyForEpisodesWithAWatchSource() throws {
+        let remote = try watchSource("RemotePlayerView.swift")
+        let localLink = #"if episode\.localPath != nil \|\| hasStream\s*\{\s*NavigationLink\s*\{\s*PlayerView\(episode: episode\)\s*\}\s*label:\s*\{\s*Label\("Open Watch Player""#
+        XCTAssertNotNil(remote.range(of: localLink, options: .regularExpression),
+                        "the remote must offer a separate local-player link for a Watch source; phone-only media must have no link")
+    }
+}

@@ -107,7 +107,40 @@ final class ConflictSideLabelTests: XCTestCase {
 
         XCTAssertNil(conflict.deviceId,
                      "a locally-detected conflict has no server-recorded author")
-        XCTAssertEqual(conflict.localSideLabel(installId: thisInstall), .service)
+        // A conflict this device detected compares this device's own state with the server's, so its local
+        // side is this device. "YourPods" beside "the server" on a YourPods profile named the account twice and read the
+        // stale local number as the account's.
+        XCTAssertEqual(conflict.localSideLabel(installId: thisInstall), .thisDevice)
+    }
+
+    /// A server-recorded row with no author is still the bridge-written case: the local side is YourPods' own stored
+    /// position, and it keeps the `.service` label.
+    func test_serverRecordedConflict_withNoDevice_isStillTheService() {
+        for deviceId in [nil, ""] as [String?] {
+            let conflict = SyncConflict(
+                episodeGuid: "guid-1", episodeTitle: nil, podcastTitle: nil, podcastUrl: nil,
+                artworkUrl: nil, audioUrl: nil,
+                localPosition: 828, serverPosition: 2167, serverTimestamp: 0,
+                totalDuration: 3600, occurrenceCount: 1,
+                deviceId: deviceId, isServerOriginated: true
+            )
+            XCTAssertEqual(conflict.localSideLabel(installId: thisInstall), .service, "deviceId \(String(describing: deviceId))")
+        }
+    }
+
+    /// An empty author on a device-detected row is absence too, and VoiceOver names the side the visible label does: the
+    /// sentence and the button read as for a row this install authored.
+    func test_deviceDetectedConflict_withAnEmptyAuthor_readsAsThisDevice_everywhere() {
+        func conflict(deviceId: String) -> SyncConflict {
+            SyncConflict(episodeGuid: "guid-1", episodeTitle: nil, podcastTitle: nil, podcastUrl: nil,
+                         artworkUrl: nil, audioUrl: nil, localPosition: 828, serverPosition: 2167, serverTimestamp: 0,
+                         totalDuration: 3600, occurrenceCount: 1, deviceId: deviceId, isServerOriginated: false)
+        }
+        let detected = conflict(deviceId: "")
+        let authoredHere = conflict(deviceId: InstallIdentity.installId)
+        XCTAssertEqual(detected.localSideLabel(installId: thisInstall), .thisDevice, "an empty author is absence")
+        XCTAssertEqual(detected.localSideAccessibilityName, authoredHere.localSideAccessibilityName)
+        XCTAssertEqual(detected.useDeviceAccessibilityLabel, authoredHere.useDeviceAccessibilityLabel)
     }
 
     /// Carried through the merge, or the decode is decoration — the same failure mode as
@@ -116,6 +149,7 @@ final class ConflictSideLabelTests: XCTestCase {
     func test_mergedServerPositionConflicts_carriesTheDeviceId() {
         let server = ProServerConflict(
             episodeUrl: "https://cdn.example.com/ep1.mp3",
+            episodeGuid: nil,
             podcastUrl: nil,
             localPosition: 828,
             serverPosition: 2167,

@@ -1,0 +1,7 @@
+{
+  "fixture": "playback-sync-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-sync-request.json, vendored byte for byte (sha256 fab8f14d230251254467005935aee8fcbaab732f514b5dbc92b40c3b3c073d1a)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "ec9cf2383aeb53f77f0409af1fa663bb5ce35e4c",
+  "used_by": "PlaybackSyncFixtureTests (test_syncPlayback_encodesTheFixturesLegacySnakeBody, test_uploadEpisodeActions_itemsAreSnakeCase, test_syncPlaybackBatch_itemsCarryTheirMetadata_inTheFixturesSpelling): the real client's snake_case body is compared with legacySnake"
+}

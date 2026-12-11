@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>Folders</title></head>
+  <body>
+    <outline text="Tech">
+      <outline text="Apple">
+        <outline type="rss" text="ATP" xmlUrl="https://atp.fm/rss"/>
+      </outline>
+      <outline type="rss" text="Decoder" xmlUrl="https://feeds.megaphone.fm/recodedecode"/>
+    </outline>
+    <outline text="Empty"></outline>
+    <outline type="rss" text="Loose" xmlUrl="https://example.com/loose.xml"/>
+  </body>
+</opml>

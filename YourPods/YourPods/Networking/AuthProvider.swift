@@ -26,6 +26,10 @@ protocol AuthProvider: Sendable {
     /// Get a valid access token (JWT), refreshing if expired.
     /// Call before every API request.
     func getValidToken() async throws -> String
+
+    /// Get an access token, minting a new one from the provider when `forcingRefresh` is true even if the
+    /// cached one has not expired by the local clock. `YourPodsProClient` forces one after a server 401.
+    func getValidToken(forcingRefresh: Bool) async throws -> String
     
     /// Sign out — clear all stored credentials and session state.
     func signOut() async
@@ -35,6 +39,13 @@ protocol AuthProvider: Sendable {
     
     /// The currently signed-in user's email, if available.
     var currentUserEmail: String? { get async }
+}
+
+extension AuthProvider {
+    /// Providers with no forced refresh (test doubles) answer with their ordinary token.
+    func getValidToken(forcingRefresh: Bool) async throws -> String {
+        try await getValidToken()
+    }
 }
 
 /// Errors from auth operations.
@@ -49,15 +60,15 @@ enum AuthProviderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notAuthenticated:
-            return "Not signed in. Please sign in to your YourPods Sync account."
+            return NetworkErrorCopy.authNotSignedIn
         case .invalidCredentials:
-            return "Invalid email or password. Please try again."
+            return NetworkErrorCopy.authInvalidCredentials
         case .invalidEmail:
-            return "Please enter a valid email address."
+            return NetworkErrorCopy.authInvalidEmail
         case .emailAlreadyInUse:
-            return "An account with this email already exists. Try signing in instead."
+            return NetworkErrorCopy.authEmailInUse
         case .networkError(let error):
-            return "Network error: \(error.localizedDescription)"
+            return NetworkErrorCopy.authNetworkError(error.localizedDescription)
         case .unknown(let message):
             return message
         }

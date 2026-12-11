@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import os
 @testable import YourPods
 
 /// Tests for cancellation gates on the sync write pipeline.
@@ -25,8 +26,8 @@ final class SyncWriteCancellationGateTests: XCTestCase {
     private var manager: PodcastManager!
     private var savedGuard: SuspensionGuard!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedGuard = SuspensionGuard.shared
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -34,13 +35,13 @@ final class SyncWriteCancellationGateTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         SuspensionGuard.shared = savedGuard
         savedGuard = nil
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// Install a recorder as the shared SuspensionGuard and return its event log.
@@ -66,7 +67,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
     /// transactions) on its way out. This was the exact shape of the production
     /// crash: post-expiration sync reached the probe before any isCancelled check.
     func test_applyEpisodeActionsCore_skipsProbe_whenCancelled() async {
-        var probeCount = 0
+        let probeCount = OSAllocatedUnfairLock(initialState: 0)
         let svc = EpisodeActionSyncService(
             modelContext: context,
             subscriptionsProvider: { [] },
@@ -74,7 +75,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
             profileIdProvider: { nil },
             deviceIdProvider: { "test-device" },
             storeHealthCheck: {
-                probeCount += 1
+                probeCount.withLock { $0 += 1 }
                 return true
             }
         )
@@ -85,7 +86,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
         task.cancel()
         _ = await task.value
 
-        XCTAssertEqual(probeCount, 0,
+        XCTAssertEqual(probeCount.withLock { $0 }, 0,
                        "A cancelled apply must not run the write probe — cancellation check must precede storeHealthCheck")
     }
 
@@ -94,7 +95,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
     /// When cancelled, applyHiddenChanges must still record the in-memory
     /// hidden state (cheap, no SQLite locks) but skip the probe and the save.
     func test_applyHiddenChanges_skipsProbeAndSave_whenCancelled() async {
-        var probeCount = 0
+        let probeCount = OSAllocatedUnfairLock(initialState: 0)
         let svc = EpisodeActionSyncService(
             modelContext: context,
             subscriptionsProvider: { [] },
@@ -102,21 +103,111 @@ final class SyncWriteCancellationGateTests: XCTestCase {
             profileIdProvider: { nil },
             deviceIdProvider: { "test-device" },
             storeHealthCheck: {
-                probeCount += 1
+                probeCount.withLock { $0 += 1 }
                 return true
             }
         )
 
         let task = Task {
-            svc.applyHiddenChanges([HiddenStateChange(guid: "ep-1", hidden: true)])
+            svc.applyHiddenChanges([HiddenStateChange(guid: "ep-1", hidden: true)], origin: .serverDelta)
         }
         task.cancel()
-        _ = await task.value
+        let persisted = await task.value
 
-        XCTAssertEqual(probeCount, 0,
+        XCTAssertEqual(probeCount.withLock { $0 }, 0,
                        "A cancelled applyHiddenChanges must not run the write probe or save")
         XCTAssertTrue(svc.isHidden(guid: "ep-1"),
                       "In-memory hidden state must still be recorded — it is re-saved on the next sync")
+        XCTAssertFalse(persisted,
+                       "a cancelled apply must report false — ProSyncOrchestrator's cursor "
+                       + "commit gate trusts this return value, not a separate isCancelled re-check")
+    }
+
+    // MARK: - Contract 9: every apply*Changes method reports whether it persisted
+
+    /// The delta-cursor commit gate (`ProSyncOrchestrator.applyPulledWindowAndCommitCursor`)
+    /// only knows whether a window's mutation actually reached SwiftData through this
+    /// return value. A double that always answers `true` here is structurally incapable
+    /// of catching the cursor-commit bug — that is the whole bug: the OLD code ran exactly
+    /// that shape (ignore whether the save happened, commit the cursor anyway).
+    func test_applyChanges_reportsFalse_whenCancelled() async {
+        let svc = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [] },
+            syncClientProvider: { nil },
+            profileIdProvider: { nil },
+            deviceIdProvider: { "test-device" }
+        )
+
+        let cases: [(name: String, apply: @MainActor () -> Bool)] = [
+            ("applyHiddenChanges", { svc.applyHiddenChanges([HiddenStateChange(guid: "ep-1", hidden: true)], origin: .serverDelta) }),
+            ("applyFavoriteChanges", { svc.applyFavoriteChanges([FavoriteStateChange(guid: "ep-1", favorited: true)], origin: .serverDelta) }),
+            ("applyCompletedChanges", { svc.applyCompletedChanges([CompletedStateChange(guid: "ep-1")]) }),
+            ("applyUncompletedChanges", { svc.applyUncompletedChanges([UncompletedStateChange(guid: "ep-1")]) }),
+        ]
+
+        for testCase in cases {
+            let task = Task { testCase.apply() }
+            task.cancel()
+            let persisted = await task.value
+            XCTAssertFalse(persisted, "\(testCase.name): a cancelled apply with non-empty changes must return false")
+        }
+    }
+
+    /// The positive case, so the contract above can't be satisfied by a method that
+    /// simply always returns `false`.
+    func test_applyChanges_reportsTrue_whenNotCancelledAndStoreIsHealthy() {
+        let svc = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [] },
+            syncClientProvider: { nil },
+            profileIdProvider: { nil },
+            deviceIdProvider: { "test-device" }
+        )
+
+        XCTAssertTrue(svc.applyHiddenChanges([HiddenStateChange(guid: "ep-1", hidden: true)], origin: .serverDelta))
+        XCTAssertTrue(svc.applyFavoriteChanges([FavoriteStateChange(guid: "ep-2", favorited: true)], origin: .serverDelta))
+        XCTAssertTrue(svc.applyCompletedChanges([CompletedStateChange(guid: "ep-3")]))
+        XCTAssertTrue(svc.applyUncompletedChanges([UncompletedStateChange(guid: "ep-4")]))
+    }
+
+    /// An empty batch has nothing to lose, so it must report success trivially —
+    /// otherwise a window with (say) only hidden changes would spuriously withhold
+    /// the cursor because the untouched completed/uncompleted channels read as failed.
+    func test_applyChanges_reportsTrue_forAnEmptyBatch() {
+        let svc = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [] },
+            syncClientProvider: { nil },
+            profileIdProvider: { nil },
+            deviceIdProvider: { "test-device" }
+        )
+
+        XCTAssertTrue(svc.applyHiddenChanges([], origin: .serverDelta))
+        XCTAssertTrue(svc.applyFavoriteChanges([], origin: .serverDelta))
+        XCTAssertTrue(svc.applyCompletedChanges([]))
+        XCTAssertTrue(svc.applyUncompletedChanges([]))
+    }
+
+    /// The store-unhealthy branch (`storeHealthCheck() == false`) is a second,
+    /// non-cancellation way an apply can fail to persist — the pre-save probe
+    /// refused, and `safeSave()` never ran. This must report false too, or a
+    /// window applied while the store is unhealthy would commit a cursor for a
+    /// mutation that was never written.
+    func test_applyChanges_reportsFalse_whenStoreIsUnhealthy() {
+        let svc = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [] },
+            syncClientProvider: { nil },
+            profileIdProvider: { nil },
+            deviceIdProvider: { "test-device" },
+            storeHealthCheck: { false }
+        )
+
+        XCTAssertFalse(svc.applyHiddenChanges([HiddenStateChange(guid: "ep-1", hidden: true)], origin: .serverDelta))
+        XCTAssertFalse(svc.applyFavoriteChanges([FavoriteStateChange(guid: "ep-2", favorited: true)], origin: .serverDelta))
+        XCTAssertFalse(svc.applyCompletedChanges([CompletedStateChange(guid: "ep-3")]))
+        XCTAssertFalse(svc.applyUncompletedChanges([UncompletedStateChange(guid: "ep-4")]))
     }
 
     // MARK: - Contract 3: refreshAndSync propagates cancellation
@@ -130,7 +221,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
         manager.setSyncClient(client, deviceId: "test-device")
 
         let playerManager = makePlayerManager()
-        let settingsManager = SettingsManager()
+        let settingsManager = SettingsManager.withTestAccounts()
         let downloadManager = DownloadManager()
 
         let start = Date()
@@ -161,7 +252,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
 
         let orchestrator = ProSyncOrchestrator(client: client)
         let playerManager = makePlayerManager()
-        let settingsManager = SettingsManager()
+        let settingsManager = SettingsManager.withTestAccounts()
         let downloadManager = DownloadManager()
 
         let task = Task {
@@ -194,7 +285,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
         manager.setSyncClient(client, deviceId: "test-device")
 
         let playerManager = makePlayerManager()
-        let settingsManager = SettingsManager()
+        let settingsManager = SettingsManager.withTestAccounts()
         let downloadManager = DownloadManager()
 
         let start = Date()
@@ -235,13 +326,15 @@ final class SyncWriteCancellationGateTests: XCTestCase {
 
         let events = installWriteRecorder()
 
+        // `Episode` is a non-Sendable SwiftData model, so the task hands back only the fact the
+        // test asserts on (whether the cancelled refresh returned any episodes).
         let task = Task {
-            await manager.refreshAllFeeds()
+            await manager.refreshAllFeeds().isEmpty
         }
         task.cancel()
-        let newEpisodes = await task.value
+        let returnedNoEpisodes = await task.value
 
-        XCTAssertTrue(newEpisodes.isEmpty, "Cancelled refresh must return no episodes")
+        XCTAssertTrue(returnedNoEpisodes, "Cancelled refresh must return no episodes")
         XCTAssertTrue(events().isEmpty,
                       "Cancelled refreshAllFeeds must not run the probe or save (events: \(events()))")
     }
@@ -336,7 +429,7 @@ final class SyncWriteCancellationGateTests: XCTestCase {
 
         let orchestrator = GPodderSyncOrchestrator(client: client)
         let playerManager = makePlayerManager()
-        let settingsManager = SettingsManager()
+        let settingsManager = SettingsManager.withTestAccounts()
         let downloadManager = DownloadManager()
 
         let task = Task {
@@ -357,6 +450,202 @@ final class SyncWriteCancellationGateTests: XCTestCase {
                        "gPodder sync must stop at the next step boundary after cancellation (calls: \(calls))")
         XCTAssertFalse(calls.contains("uploadEpisodeActions"),
                        "gPodder sync must not upload episode actions after cancellation")
+    }
+
+    // MARK: - Contract 10: the Pro playback step and the per-podcast settings apply write nothing after cancellation
+
+    /// A player whose current item (and one Up Next item) is a library episode, with baselines kept out of the container.
+    ///
+    /// The Up Next item is always played: `clearPlayedEpisodesFromQueue` filters the queue with no cancellation check of
+    /// its own, so a shrunk queue is evidence the clear ran that the current item cannot mask.
+    private func makePlayerWithCurrentItem(tag: String, currentIsPlayed: Bool) async throws
+        -> (playerManager: PlayerManager, current: QueueItem, upNext: QueueItem) {
+        let podcast = Podcast(url: "https://example.com/t2-17-\(tag)", title: "Pod \(tag)")
+        context.insert(podcast)
+        func item(_ guid: String, played: Bool) -> QueueItem {
+            let episode = Episode(guid: guid, title: "Ep \(guid)", audioUrl: "https://example.com/\(guid).mp3",
+                                  pubDate: Date(), durationSeconds: 3600)
+            episode.podcast = podcast
+            episode.isPlayed = played
+            context.insert(episode)
+            podcast.episodes = (podcast.episodes ?? []) + [episode]
+            return QueueItem(id: guid, title: "Ep \(guid)", podcastTitle: "Pod \(tag)",
+                             audioUrl: "https://example.com/\(guid).mp3", artworkUrl: nil, durationSeconds: 3600,
+                             positionSeconds: 100, podcastUrl: podcast.url, pubDate: nil)
+        }
+        let current = item("current-\(tag)", played: currentIsPlayed)
+        let upNext = item("next-\(tag)", played: true)
+
+        let baselineDir = FileManager.default.temporaryDirectory.appendingPathComponent("t2-17-baselines-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: baselineDir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: baselineDir)
+            // The audio manager persists its queue and current item to the standard defaults.
+            for key in ["savedQueue", "savedCurrentItem", "savedCurrentPosition"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        let playerManager = makePlayerManager()
+        playerManager.playbackBaselines = PlaybackBaselineStore(fileURL: baselineDir.appendingPathComponent("baselines.json"))
+        try await playerManager.audioManager.awaitQueueRestoration()
+        return (playerManager, current, upNext)
+    }
+
+    private func wirePlaybackChain(_ player: PlayerManager, current: QueueItem, upNext: QueueItem,
+                                   client: CancelInsideProCallSyncClient) async throws {
+        let suite = "PlaybackChainBinding.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profile = ServerProfile(id: suite, name: "Pro cancellation", baseUrl: "https://api.yourpods.app",
+            username: "test", deviceId: "test-device", profileType: .yourpodsPro, proProfileName: "test")
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        defaults.set(profile.id, forKey: "activeProfileId")
+        player.settingsManager = SettingsManager.withTestAccounts(defaults: defaults)
+        player.setSyncClient(client, deviceId: "test-device")
+        await player.playbackSyncTask?.value
+        await client.resetRecordedCalls()
+        player.audioManager.currentItem = current
+        player.audioManager.replaceQueue([upNext])
+        // Seed the listener observation only after the independent launch pull finished.
+        player.audioManager.seek(to: 100)
+    }
+
+    /// The pre-fetch is the first await of the playback step. A cancel that lands in it must leave the player as it was:
+    /// no finished item cleared from the current slot or Up Next, no push, no reconcile. Both ways a cancelled request
+    /// reaches the step are covered: it returns (a response that beat the cancel) and it throws `CancellationError`.
+    func test_syncPlaybackChain_doesNotMutateQueue_whenCancelledDuringPrefetch() async throws {
+        let rows: [(name: String, throwsCancellation: Bool)] = [
+            ("the read returns after the cancel", false),
+            ("the read throws CancellationError", true),
+        ]
+        for (index, row) in rows.enumerated() {
+            let fixture = try await makePlayerWithCurrentItem(tag: "prefetch-\(index)", currentIsPlayed: true)
+            let cancelBox = CancelBox()
+            let client = CancelInsideProCallSyncClient(cancelsIn: .getCurrentPlayback,
+                                                       throwsCancellation: row.throwsCancellation, cancelBox: cancelBox)
+            try await wirePlaybackChain(fixture.playerManager, current: fixture.current, upNext: fixture.upNext, client: client)
+            let orchestrator = ProSyncOrchestrator(client: client)
+
+            cancelBox.task = Task {
+                await orchestrator.syncPlaybackChain(playerManager: fixture.playerManager, podcastManager: manager)
+            }
+            _ = await cancelBox.task?.value
+
+            XCTAssertEqual(fixture.playerManager.audioManager.currentItem?.id, fixture.current.id,
+                           "\(row.name): a played current item must stay current — the clear is a write the cancelled step must not make")
+            XCTAssertEqual(fixture.playerManager.audioManager.queue.map(\.id), [fixture.upNext.id],
+                           "\(row.name): the played Up Next item must stay queued")
+            let calls = await client.recordedCalls
+            XCTAssertEqual(calls, ["getCurrentPlayback"],
+                           "\(row.name): nothing may follow the cancelled read — no playback push (the clear-first rule already hides it for a "
+                           + "played item, so the state assertions above are what discriminate) and no second read")
+        }
+    }
+
+    /// The push is the second await. A cancel that lands there must not reach the reconcile, which adopts or marks
+    /// the pre-fetched server state locally. The server row says the loaded (unplayed) episode is finished: reconciling it
+    /// would clear the current item.
+    func test_syncPlaybackChain_doesNotReconcile_whenCancelledDuringPush() async throws {
+        let fixture = try await makePlayerWithCurrentItem(tag: "push", currentIsPlayed: false)
+        let serverRow = ProPlaybackState(
+            podcastUrl: fixture.current.podcastUrl, episodeUrl: fixture.current.audioUrl, episodeGuid: fixture.current.id,
+            positionSec: 100, durationSec: 3600, title: fixture.current.title, podcastTitle: fixture.current.podcastTitle,
+            artUrl: nil, updatedAt: nil, nowPlaying: false, completed: true, hidden: nil)
+        let cancelBox = CancelBox()
+        let client = CancelInsideProCallSyncClient(cancelsIn: .syncPlayback, cancelBox: cancelBox, playbackState: serverRow)
+        try await wirePlaybackChain(fixture.playerManager, current: fixture.current, upNext: fixture.upNext, client: client)
+        let orchestrator = ProSyncOrchestrator(client: client)
+
+        cancelBox.task = Task {
+            await orchestrator.syncPlaybackChain(playerManager: fixture.playerManager, podcastManager: manager)
+        }
+        _ = await cancelBox.task?.value
+
+        let calls = await client.recordedCalls
+        XCTAssertEqual(calls, ["getCurrentPlayback", "syncPlayback"],
+                       "Precondition: the push is the call that was cancelled, so the pre-fetch gate did not stop it")
+        XCTAssertEqual(fixture.playerManager.audioManager.currentItem?.id, fixture.current.id,
+                       "A reconcile after a cancelled push would mark the loaded episode played from the pre-fetched row and clear it")
+    }
+
+    /// Everything `syncSettings` needs for the per-podcast half: a Pro profile in a private defaults suite, and one
+    /// subscribed podcast carrying a local override (`skipIntroSec` 30) that has never been pushed. The server's answer to
+    /// the pull echoes it and adds `skipOutroSec` 20, which the apply would adopt.
+    private func runPerPodcastSettingsSync(cancelDuringPull: Bool) async throws
+        -> (skipIntro: Int?, skipOutro: Int?, recordedKeys: Set<String>, calls: [String]) {
+        let suiteName = "SyncWriteCancellationGateTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let profileName = "t2-17-\(UUID().uuidString)"
+        let baseKey = "proPodcastSettingsBase_\(profileName)"
+        let ownerKey = "proPodcastSettingsBaseAccount_\(profileName)"
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            // The confirmed-push record lives in the standard domain.
+            for key in [baseKey, ownerKey, "proPodcastSettingsFirstPullOwed_\(profileName)",
+                        "proPodcastSettingsFirstPullAfterSwitch_\(profileName)",
+                        "proPodcastSettingsCarriedFromAnotherAccount_\(profileName)"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        // A device that has synced this account before, so the push comes before the pull this test cancels in. A first sync
+        // for the account pulls first (by the server's design).
+        UserDefaults.standard.set(SettingsManager.testAccountKey("test"), forKey: ownerKey)
+        let profile = ServerProfile(id: "t2-17-profile", name: "T2-17", baseUrl: "https://api.yourpods.app",
+                                    username: "test", deviceId: "test-device",
+                                    profileType: .yourpodsPro, proProfileName: profileName)
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        defaults.set(profile.id, forKey: "activeProfileId")
+        let settings = SettingsManager.withTestAccounts(defaults: defaults)
+        manager.settingsManager = settings
+
+        let podcast = Podcast(url: "https://example.com/t2-17-settings.xml", title: "Settings")
+        var overrides = PodcastSettings()
+        overrides.skipIntroSeconds = 30
+        podcast.settings = overrides
+        context.insert(podcast)
+        manager.subscriptions = [podcast]
+
+        let cancelBox = CancelBox()
+        let client = CancelInsideProCallSyncClient(
+            cancelsIn: cancelDuringPull ? .pullPodcastSettings : nil, cancelBox: cancelBox,
+            podcastSettings: [ProPodcastSetting(podcastUrl: podcast.url,
+                                                payload: ["skipIntroSec": .int(30), "skipOutroSec": .int(20)],
+                                                settings: nil, updatedAt: nil)])
+        let orchestrator = ProSyncOrchestrator(client: client)
+
+        cancelBox.task = Task {
+            await orchestrator.syncSettings(settingsManager: settings, podcastManager: manager)
+        }
+        _ = await cancelBox.task?.value
+
+        let recorded = UserDefaults.standard.data(forKey: baseKey)
+            .flatMap { try? JSONDecoder().decode([String: [String: AnyCodableValue]].self, from: $0) }
+        let recordedKeys = recorded?[podcast.url].map { Set($0.keys) } ?? []
+        return (podcast.effectiveSettings.skipIntroSeconds, podcast.effectiveSettings.skipOutroSeconds,
+                recordedKeys, await client.recordedCalls)
+    }
+
+    /// The pull is the await between the push and the apply. A cancel that lands in it must stop before
+    /// `applyPerPodcastOverridesFromServer`, which writes the podcast's settings and the confirmed-push record.
+    func test_syncSettings_doesNotApplyServerOverrides_whenCancelledDuringPull() async throws {
+        let result = try await runPerPodcastSettingsSync(cancelDuringPull: true)
+
+        XCTAssertEqual(result.calls, ["pullPodcastSettings"], "Precondition: the pull ran, and was the call that was cancelled")
+        XCTAssertEqual(result.skipIntro, 30, "The local override must be unchanged")
+        XCTAssertNil(result.skipOutro, "The server's skipOutroSec must not be applied after the cancel")
+        XCTAssertEqual(result.recordedKeys, ["skipIntroSec"],
+                       "The confirmed-push record holds what the push committed and nothing the apply would have agreed on")
+    }
+
+    /// The control for the test above: the same sync, not cancelled, applies the pull. Without it the cancelled test
+    /// would also pass if nothing could ever be applied.
+    func test_syncSettings_appliesServerOverrides_whenNotCancelled() async throws {
+        let result = try await runPerPodcastSettingsSync(cancelDuringPull: false)
+
+        XCTAssertEqual(result.calls, ["pullPodcastSettings"])
+        XCTAssertEqual(result.skipIntro, 30)
+        XCTAssertEqual(result.skipOutro, 20, "An uncancelled pull is applied")
+        XCTAssertTrue(result.recordedKeys.contains("skipOutroSec"), "and the agreed value is recorded: \(result.recordedKeys)")
     }
 }
 
@@ -389,6 +678,81 @@ actor CancelOnPullSyncClient: SyncClient {
     func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
         onPull()
         return SubscriptionDelta(add: [], remove: [], timestamp: Int(Date().timeIntervalSince1970))
+    }
+
+    func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }
+    func getEpisodeActions(since: Int) async throws -> [EpisodeAction] { [] }
+    func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult { QueueSyncResult(items: [], droppedItems: []) }
+    func getQueue() async throws -> [QueueSyncItem] { [] }
+}
+
+/// A Pro-shaped client for contract 10. The call named by `cancelsIn` cancels the task that is calling it, then returns as
+/// a request that beat the lifecycle handler would, or throws `CancellationError` as a cancelled `URLSession` request does.
+/// Every other call just answers. `recordedCalls` lists the playback and per-podcast settings calls in order.
+actor CancelInsideProCallSyncClient: SyncClient {
+    enum Call: String, Sendable {
+        case getCurrentPlayback, syncPlayback, pullPodcastSettings
+    }
+
+    var supportsQueueSync: Bool { false }
+    var supportsSettingsSync: Bool { false }
+
+    private(set) var recordedCalls: [String] = []
+    private let cancelsIn: Call?
+    private let throwsCancellation: Bool
+    private let cancelBox: CancelBox
+    private let playbackState: ProPlaybackState?
+    private let podcastSettings: [ProPodcastSetting]
+
+    init(cancelsIn: Call?, throwsCancellation: Bool = false, cancelBox: CancelBox,
+         playbackState: ProPlaybackState? = nil, podcastSettings: [ProPodcastSetting] = []) {
+        self.cancelsIn = cancelsIn
+        self.throwsCancellation = throwsCancellation
+        self.cancelBox = cancelBox
+        self.playbackState = playbackState
+        self.podcastSettings = podcastSettings
+    }
+
+    func resetRecordedCalls() { recordedCalls.removeAll() }
+
+    private func record(_ call: Call) throws {
+        recordedCalls.append(call.rawValue)
+        guard cancelsIn == call else { return }
+        cancelBox.task?.cancel()
+        if throwsCancellation { throw CancellationError() }
+    }
+
+    func getCurrentPlayback() async throws -> ProPlaybackState? {
+        try record(.getCurrentPlayback)
+        return playbackState
+    }
+
+    func syncPlayback(
+        podcastUrl: String,
+        episodeUrl: String,
+        episodeGuid: String?,
+        positionSec: Double?,
+        durationSec: Double?,
+        nowPlaying: Bool?,
+        completed: Bool?,
+        deviceId: String?,
+        clientUpdatedAt: Date?,
+        baseVersion: Int64?,
+        metadata: PlaybackRowMetadata?
+    ) async throws -> ProPlaybackSyncResponse? {
+        try record(.syncPlayback)
+        return nil
+    }
+
+    func pullPodcastSettings(profileName: String, since: Date?) async throws -> [ProPodcastSetting] {
+        try record(.pullPodcastSettings)
+        return podcastSettings
+    }
+
+    func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
+
+    func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
+        SubscriptionDelta(add: [], remove: [], timestamp: Int(Date().timeIntervalSince1970))
     }
 
     func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }

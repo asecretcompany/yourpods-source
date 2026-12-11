@@ -129,4 +129,12 @@ final class ListeningStatsTests: XCTestCase {
         XCTAssertEqual(stats.totalListeningSeconds, 0,
                        "Listening time should be zero when no actions match subscriptions")
     }
+
+    /// Audit 10.11: `dayKey` runs once per listening segment, on the main actor (HistoryView, Siri).
+    func test_dayKey_buildsNoFormatterPerCall() throws {
+        var root = URL(fileURLWithPath: #filePath); root.deleteLastPathComponent(); root.deleteLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("YourPods/YourPods/Services/ListeningStatsService.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(MainActorLibraryTraversalGuardTests.functionBody(named: "dayKey", in: source))
+        XCTAssertFalse(body.contains("ISO8601DateFormatter()"), "dayKey runs once per listening segment: reuse one format")
+    }
 }

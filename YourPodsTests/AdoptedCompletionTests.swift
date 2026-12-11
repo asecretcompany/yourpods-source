@@ -27,14 +27,15 @@ final class AdoptedCompletionTests: XCTestCase {
     private var podcastManager: PodcastManager!
     private var audioManager: AudioManager!
     private var playerManager: PlayerManager!
+    private var tempDir: URL!
 
     private let testProfileId = "test-adopted-completion"
     private let feedUrl = "https://example.com/feed-adopt"
     private let epUrl = "https://cdn.example.com/adopt-ep.mp3"
     private let epGuid = "adopt-guid-1"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -44,16 +45,28 @@ final class AdoptedCompletionTests: XCTestCase {
         audioManager = AudioManager()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = podcastManager
+
+        // The baseline tests read/write `playbackBaselines`. The default is scoped to a real
+        // Application Support file keyed by `activeProfileId`, which would persist across
+        // runs of this class and pollute the "precondition: no baseline yet" assertions
+        // below. A fresh UUID temp file per test avoids that — same pattern as
+        // `PlaybackCASWiringTests`.
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("adopted-completion-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        playerManager.playbackBaselines = PlaybackBaselineStore(fileURL: tempDir.appendingPathComponent("baselines.json"))
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
+        try? FileManager.default.removeItem(at: tempDir)
+        tempDir = nil
         playerManager = nil
         audioManager = nil
         podcastManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -94,6 +107,12 @@ final class AdoptedCompletionTests: XCTestCase {
             durationSeconds: 2280, positionSeconds: 100,
             podcastUrl: feedUrl, pubDate: nil
         )
+        // `currentItem`'s `positionSeconds` is the *stored* position; the playhead the adopt
+        // would move is `audioManager.currentPosition`, which is a separate property and
+        // defaults to 0. Without this line the deferral tests assert against 0 and read as
+        // failures even when the guard is working — the scenario ("we are 100s into this
+        // episode") was never actually set up.
+        audioManager.currentPosition = 100
     }
 
     // MARK: - The defect
@@ -102,7 +121,7 @@ final class AdoptedCompletionTests: XCTestCase {
         let episode = seedEpisode(isPlayed: false)
         loadPlayingItem()
 
-        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true))
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 42))
 
         XCTAssertTrue(
             episode.isPlayed,
@@ -118,7 +137,7 @@ final class AdoptedCompletionTests: XCTestCase {
         let episode = seedEpisode(isPlayed: true)
         loadPlayingItem()
 
-        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 1200, completed: false))
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 1200, completed: false, version: 42))
 
         XCTAssertFalse(episode.isPlayed,
                        "adopting an unfinished server state left the episode marked played")
@@ -129,7 +148,7 @@ final class AdoptedCompletionTests: XCTestCase {
         seedEpisode(isPlayed: false)
         loadPlayingItem()
 
-        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 1234, completed: false))
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 1234, completed: false, version: 42))
 
         XCTAssertEqual(audioManager.currentPosition, 1234, accuracy: 0.5)
     }
@@ -141,11 +160,11 @@ final class AdoptedCompletionTests: XCTestCase {
         loadPlayingItem()
 
         playerManager.applyPlaybackAdopt(.init(
-            episodeUrl: "https://cdn.example.com/some-other.mp3", position: 2280, completed: true
+            episodeUrl: "https://cdn.example.com/some-other.mp3", position: 2280, completed: true, version: 42
         ))
 
         XCTAssertFalse(episode.isPlayed)
-        XCTAssertEqual(audioManager.currentPosition, 0, accuracy: 0.5,
+        XCTAssertEqual(audioManager.currentPosition, 100, accuracy: 0.5,
                        "an adopt for an episode that is not loaded must not move the playhead")
     }
 
@@ -154,8 +173,152 @@ final class AdoptedCompletionTests: XCTestCase {
     func test_adopt_withNoLocalEpisode_stillAdoptsPositionAndDoesNotCrash() {
         loadPlayingItem()   // deliberately no seedEpisode
 
-        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 900, completed: true))
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 900, completed: true, version: 42))
 
         XCTAssertEqual(audioManager.currentPosition, 900, accuracy: 0.5)
+    }
+
+    // MARK: - A CAS conflict resolving to the server's value must defer to an active listen
+
+    /// The legacy position reconcile always deferred to active local playback; `applyPlaybackAdopt`
+    /// did not. A losing CAS conflict resolving to `.adoptServer` could yank the playhead out
+    /// from under a live listen. Deferring here is not agreeing — the baseline stays put and
+    /// the next cycle's push re-conflicts, getting another chance once the device is free.
+    func test_adopt_whileLocallyPlaying_isDeferred() {
+        let episode = seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        audioManager.isPlaying = true
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 42))
+
+        XCTAssertFalse(episode.isPlayed,
+                       "an adopt must not mark an episode played while it is actively playing on this device")
+        XCTAssertEqual(audioManager.currentPosition, 100, accuracy: 0.5,
+                       "the playhead must not move while this device is actively playing")
+    }
+
+    /// Same rationale, the other half of `performReconciliation`'s `isBusyLocally`: a load
+    /// in flight (auto-advance, a tapped episode still resolving) is on its way to a seek of
+    /// its own, and an adopt landing mid-transition would race or be overwritten by it.
+    func test_adopt_whileInEpisodeTransition_isDeferred() {
+        let episode = seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        audioManager.isAdvancingQueue = true
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 42))
+
+        XCTAssertFalse(episode.isPlayed)
+        XCTAssertEqual(audioManager.currentPosition, 100, accuracy: 0.5)
+    }
+
+    /// A player that means to play is busy: a stream-recovery backoff or a stall holds
+    /// `isPlaying` false while the player still MEANS to play, so reading only `isPlaying` and the transition
+    /// flag treated it as idle. The adopt then moved the playhead and flipped played/unplayed under a listener
+    /// who is waiting for the audio to come back. `loadedItemBusyReason` is the one predicate for "may a sync move
+    /// the loaded episode", and it already counts the intent. Deferring is not agreeing: no baseline is recorded.
+    /// The idle control right below (`test_adopt_whilePausedAndIdle_stillLands`) keeps this guard honest.
+    func test_adopt_whileStreamRecoveryMeansToPlay_isDeferred() {
+        let episode = seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        audioManager.isPlaying = false
+        audioManager.setWantsPlaybackForTest(true)
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 42))
+
+        XCTAssertFalse(episode.isPlayed,
+                       "an adopt must not mark an episode played while the player means to play (stream recovery, a stall)")
+        XCTAssertEqual(audioManager.currentPosition, 100, accuracy: 0.5,
+                       "the playhead must not move while the player means to play")
+        XCTAssertNil(playerManager.playbackBaselines.baseline(for: epUrl),
+                     "a deferred adopt is not an agreement: the baseline stays where it was")
+    }
+
+    /// Positive control: the SAME adopt, paused and not transitioning, still lands. If this
+    /// fails, the two guards above are blind and their green means nothing.
+    func test_adopt_whilePausedAndIdle_stillLands() {
+        let episode = seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        audioManager.isPlaying = false
+        audioManager.isAdvancingQueue = false
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 42))
+
+        XCTAssertTrue(episode.isPlayed)
+        XCTAssertEqual(audioManager.currentPosition, 2280, accuracy: 0.5)
+    }
+
+    // MARK: - recordAgreement must happen HERE, after both guards pass — not earlier
+
+    /// The adopt actually lands (episode matches, device idle) → the baseline must advance
+    /// to the version this `Adopt` carries. `PlaybackSyncCoordinator.apply()` no longer
+    /// records this itself (see `PlaybackSyncCoordinatorTests`) — recording it here, after
+    /// BOTH guards pass, is what keeps a discarded adopt from ever being recorded as an
+    /// agreement it never actually reached.
+    func test_adopt_whenItLands_recordsCASBaseline() {
+        seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        XCTAssertNil(playerManager.playbackBaselines.baseline(for: epUrl), "precondition: no baseline yet")
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 77))
+
+        XCTAssertEqual(playerManager.playbackBaselines.baseline(for: epUrl)?.syncedVersion, 77,
+                       "a LANDED adopt IS an agreement, at the version it carries")
+        XCTAssertEqual(playerManager.playbackBaselines.baseline(for: epUrl)?.syncedCompleted, true)
+    }
+
+    /// The exact defect scenario: the episode changed mid-flight, so the `currentItem`
+    /// guard discards the adopt. Discarding it must NOT record an agreement for a value
+    /// this device never actually took — `PlaybackBaselineStore`'s own stated invariant.
+    func test_adopt_forADifferentEpisode_recordsNoCASBaseline() {
+        let episode = seedEpisode(isPlayed: false)
+        loadPlayingItem()
+
+        playerManager.applyPlaybackAdopt(.init(
+            episodeUrl: "https://cdn.example.com/some-other.mp3", position: 2280, completed: true, version: 77
+        ))
+
+        XCTAssertFalse(episode.isPlayed)
+        XCTAssertNil(
+            playerManager.playbackBaselines.baseline(for: "https://cdn.example.com/some-other.mp3"),
+            "an adopt discarded by the currentItem guard must not be recorded as an agreement"
+        )
+    }
+
+    /// Same invariant, the busy guard: deferring must not record an agreement either —
+    /// the whole point of deferring is that the device has NOT taken this value yet.
+    func test_adopt_whileLocallyPlaying_recordsNoCASBaseline() {
+        seedEpisode(isPlayed: false)
+        loadPlayingItem()
+        audioManager.isPlaying = true
+
+        playerManager.applyPlaybackAdopt(.init(episodeUrl: epUrl, position: 2280, completed: true, version: 77))
+
+        XCTAssertNil(playerManager.playbackBaselines.baseline(for: epUrl))
+    }
+
+    // MARK: - Reconcile Case 4 shares the busy predicate with the 5c clear
+
+    /// Step 5c (`clearPlayedEpisodesFromQueue`) already defers its clear while the loaded episode is "meant to be
+    /// playing (stall or recovery)", and step 5e Case 4 ("server has nothing, the loaded item is already played")
+    /// then ran `markCurrentEpisodeAsPlayed(fromSync: true)` -> `stop()` in the same cycle, because it asked only
+    /// `isPlaying` and the transition flag. The same row, with the one input flipped, is the control: an idle
+    /// player still clears.
+    func test_reconcileCase4_keepsAPlayedItem_whileStreamRecoveryMeansToPlay() async {
+        seedEpisode(isPlayed: true)
+        loadPlayingItem()
+        audioManager.setWantsPlaybackForTest(true)
+
+        await playerManager.reconcileNowPlayingWithServer(preFetchedState: nil)
+
+        XCTAssertEqual(audioManager.currentItem?.audioUrl, epUrl,
+                       "5c defers this clear while the player means to play; 5e must not stop it in the same cycle")
+
+        // Control: the same state with no intent to play is what Case 4 clears.
+        audioManager.setWantsPlaybackForTest(false)
+
+        await playerManager.reconcileNowPlayingWithServer(preFetchedState: nil)
+
+        XCTAssertNil(audioManager.currentItem,
+                     "control: with no intent to play, a played loaded item is cleared when the server holds nothing")
     }
 }

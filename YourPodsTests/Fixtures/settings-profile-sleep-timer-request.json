@@ -1,0 +1,21 @@
+{
+  "endpoint": "PATCH /api/yourpods/settings/profile",
+  "contract": "The server's settings-keys table (the five sleepTimerAuto* rows); SYNC_CONTRACT.md §3 client rules 1 and 4, §3.9 rule 1",
+  "note": "Two whole PATCH bodies, each the {profileName, payload} envelope the route takes, carrying the five automatic sleep timer keys. Written by hand from the rows the iOS and web teams agreed on 2026-11-24, not from what the server stores. `canonical` is the full state of the five keys: a 22:30 to 06:30 window (minutes after local midnight: 1350 and 390, the end exclusive), 45 minutes, and the end-of-episode mode. Its `sleepTimerAutoEnabled` is false on purpose: `canonicalSparse` is the later body that turns the timer on and sends nothing else (§3 client rule 1: a key present overwrites, a key absent is left as stored), and a read after both shows the flag is the only key that moved. The three minute values are JSON integers written as digits, never 1350.0 (§3.9 rule 1: a writer sends an integer; a reader takes 1320.0 as 1320, a fraction, an out-of-range number, a non-number or null as absent), and iOS compares this file strictly. The server stores a payload verbatim and reads no key of it, so there is no snake_case form and the file is not in the server's casing-parity test; the server's contract test checks the text of this file, and two server round-trip tests send both bodies to the real handler. This fixture does not add PATCH /settings/profile to the casing guard: a snake_case profile_name still lands in the default profile, so the route cannot join the casing guard. That iOS 26.11.0 already sends these keys is reported by the iOS team and not verified here. Success is a 200 whose payload is the merged profile.",
+  "canonical": {
+    "profileName": "yourpodspro",
+    "payload": {
+      "sleepTimerAutoEnabled": false,
+      "sleepTimerAutoStartMinute": 1350,
+      "sleepTimerAutoEndMinute": 390,
+      "sleepTimerAutoMinutes": 45,
+      "sleepTimerAutoMode": "endOfEpisode"
+    }
+  },
+  "canonicalSparse": {
+    "profileName": "yourpodspro",
+    "payload": {
+      "sleepTimerAutoEnabled": true
+    }
+  }
+}

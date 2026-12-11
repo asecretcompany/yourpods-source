@@ -105,7 +105,21 @@ enum RemoteCommandAction: String, Codable, CaseIterable {
     case previousEpisode
     /// Skip to the next episode in the queue.
     case nextEpisode
-    
+
+    /// What next-track does until the listener picks: a skip forward on the Mac, whose ⏭ media key
+    /// reads as one, and the next episode elsewhere, where AirPods' double-tap
+    /// sends it.
+    static func defaultNextTrack(onMac: Bool) -> RemoteCommandAction { onMac ? .skipForward : .nextEpisode }
+
+    /// `defaultNextTrack(onMac:)` for the platform this build runs on.
+    static var defaultNextTrack: RemoteCommandAction {
+        #if os(macOS)
+        defaultNextTrack(onMac: true)
+        #else
+        defaultNextTrack(onMac: false)
+        #endif
+    }
+
     /// Human-readable label for the settings picker.
     ///
     /// Returned a plain `String`, so these four rows showed English while the

@@ -21,10 +21,16 @@ final class SyncStrategyBypassTests: XCTestCase {
     private var settingsManager: SettingsManager!
     private var downloadManager: DownloadManager!
     private var bgService: BackgroundRefreshService!
+    /// Held strongly for the test's lifetime — `SiriIntentHandler` stores this
+    /// as `weak`, so a caller that only passes a freshly-constructed instance as
+    /// an init argument (no other owner) gets it deallocated before `handle(_:)`
+    /// runs, and its `guard let sleepTimer` fails silently before reaching any
+    /// case body. Caught via an isolated single-driver debug run.
+    private var sleepTimerManager: SleepTimerManager!
     private let testProfileId = "test-profile-strategy"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -32,8 +38,13 @@ final class SyncStrategyBypassTests: XCTestCase {
         context = container.mainContext
 
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
+        let profile = ServerProfile(id: testProfileId, name: "Test gPodder account",
+                                    baseUrl: "https://gpodder.example.test", username: "listener",
+                                    deviceId: "test-device", profileType: .gpodder)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
         manager = PodcastManager(modelContext: context)
         audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         settingsManager = SettingsManager()
         downloadManager = DownloadManager()
         playerManager = PlayerManager(audioManager: audioManager)
@@ -41,6 +52,7 @@ final class SyncStrategyBypassTests: XCTestCase {
         playerManager.settingsManager = settingsManager
         manager.downloadManager = downloadManager
         manager.settingsManager = settingsManager
+        sleepTimerManager = SleepTimerManager()
 
         bgService = BackgroundRefreshService()
         bgService.podcastManager = manager
@@ -50,9 +62,10 @@ final class SyncStrategyBypassTests: XCTestCase {
         bgService.playerManager = playerManager
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         bgService = nil
+        sleepTimerManager = nil
         downloadManager = nil
         settingsManager = nil
         playerManager = nil
@@ -60,12 +73,13 @@ final class SyncStrategyBypassTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
         let keys = [
             "activeProfileId",
+            "serverProfiles",
             "subscriptionUrls_\(testProfileId)",
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
@@ -136,14 +150,22 @@ final class SyncStrategyBypassTests: XCTestCase {
             total: 3600,
             device: "server"
         )
-        seedActionMap([episode.guid: action])
 
         let spy = SpySyncClientForBGFG()
         manager.setSyncClient(spy, deviceId: "test-device")
         playerManager.setSyncClient(spy, deviceId: "test-device")
+        await playerManager.playbackSyncTask?.value
+        let pullsBeforeDrivenSync = await spy.episodeActionPullCount
+        seedActionMap([episode.guid: action])
+        await spy.setEpisodeActions([action])
 
         // WHEN: Background sync runs
         await bgService.performSync()
+        let pulledSubscriptions = await spy.pullSubscriptionsCalled
+        let pullsAfterDrivenSync = await spy.episodeActionPullCount
+        XCTAssertTrue(pulledSubscriptions, "The bound account must reach subscription sync")
+        XCTAssertGreaterThan(pullsAfterDrivenSync, pullsBeforeDrivenSync,
+                             "The tested background path must pull the conflict after the launch pull has finished")
 
         // THEN: Device position (200) must be preserved — NOT overwritten to 400
         XCTAssertEqual(episode.listenedSeconds, 200,
@@ -173,14 +195,22 @@ final class SyncStrategyBypassTests: XCTestCase {
             total: 3600,
             device: "server"
         )
-        seedActionMap([episode.guid: action])
 
         let spy = SpySyncClientForBGFG()
         manager.setSyncClient(spy, deviceId: "test-device")
         playerManager.setSyncClient(spy, deviceId: "test-device")
+        await playerManager.playbackSyncTask?.value
+        let pullsBeforeDrivenSync = await spy.episodeActionPullCount
+        seedActionMap([episode.guid: action])
+        await spy.setEpisodeActions([action])
 
         // WHEN: Background sync runs
         await bgService.performSync()
+        let pulledSubscriptions = await spy.pullSubscriptionsCalled
+        let pullsAfterDrivenSync = await spy.episodeActionPullCount
+        XCTAssertTrue(pulledSubscriptions, "The bound account must reach subscription sync")
+        XCTAssertGreaterThan(pullsAfterDrivenSync, pullsBeforeDrivenSync,
+                             "The tested background path must pull the conflict after the launch pull has finished")
 
         // THEN: Local position must be preserved (can't show conflict UI in background)
         XCTAssertEqual(episode.listenedSeconds, 200,
@@ -209,14 +239,22 @@ final class SyncStrategyBypassTests: XCTestCase {
             total: 3600,
             device: "server"
         )
-        seedActionMap([episode.guid: action])
 
         let spy = SpySyncClientForBGFG()
         manager.setSyncClient(spy, deviceId: "test-device")
         playerManager.setSyncClient(spy, deviceId: "test-device")
+        await playerManager.playbackSyncTask?.value
+        let pullsBeforeDrivenSync = await spy.episodeActionPullCount
+        seedActionMap([episode.guid: action])
+        await spy.setEpisodeActions([action])
 
         // WHEN: Background sync runs
         await bgService.performSync()
+        let pulledSubscriptions = await spy.pullSubscriptionsCalled
+        let pullsAfterDrivenSync = await spy.episodeActionPullCount
+        XCTAssertTrue(pulledSubscriptions, "The bound account must reach subscription sync")
+        XCTAssertGreaterThan(pullsAfterDrivenSync, pullsBeforeDrivenSync,
+                             "The tested background path must pull the conflict after the launch pull has finished")
 
         // THEN: Server position should be applied (serverWins is explicit)
         // Refetch: async path writes on SyncStore background context.
@@ -347,6 +385,111 @@ final class SyncStrategyBypassTests: XCTestCase {
         XCTAssertNotNil(queueItem, "New item should be added to queue")
         XCTAssertEqual(queueItem?.positionSeconds, 300,
                        "New queue items should always get the server position")
+    }
+
+    // MARK: - Fix 3: All refresh entry points must honor syncConflictStrategy
+
+    /// The two call sites that historically bypassed the user's strategy by
+    /// inheriting `refreshAndSync`'s `.serverWins` signature default.
+    ///
+    /// Each driver exercises the actual PRODUCTION call site — never
+    /// `refreshAndSync` fed an explicit strategy directly, which would pass
+    /// identically whether or not the call site forwards the user's setting
+    /// and would not have caught this bug. `AllRecentEpisodesView`'s `.refreshable`
+    /// closure lives inside a SwiftUI `body` and can't be driven without
+    /// rendering the view, so it's exercised through a narrow testable seam
+    /// (`AllRecentEpisodesView.performRefreshAndSync`, mirroring the
+    /// `testable...` methods on `AudioManager`) that is called by nothing else.
+    /// `SiriIntentHandler.handle(_:)` needs no seam — it's already a plain,
+    /// directly-callable method.
+    private enum RefreshCallSite: CustomStringConvertible {
+        case allRecentEpisodesRefresh
+        case siriCheckForNewEpisodes
+
+        var description: String {
+            switch self {
+            case .allRecentEpisodesRefresh: "AllRecentEpisodesView.refreshable"
+            case .siriCheckForNewEpisodes: "SiriIntentHandler.checkForNewEpisodes"
+            }
+        }
+    }
+
+    private func drive(_ site: RefreshCallSite) async {
+        switch site {
+        case .allRecentEpisodesRefresh:
+            await AllRecentEpisodesView.performRefreshAndSync(
+                podcastManager: manager,
+                playerManager: playerManager,
+                downloadManager: downloadManager,
+                settingsManager: settingsManager
+            )
+        case .siriCheckForNewEpisodes:
+            let handler = SiriIntentHandler(
+                audio: audioManager,
+                player: playerManager,
+                settings: settingsManager,
+                sleepTimer: sleepTimerManager,
+                podcastManager: manager,
+                downloadManager: downloadManager,
+                navigationState: nil,
+                chapterCoordinator: nil
+            )
+            _ = await handler.handle(.checkForNewEpisodes)
+        }
+    }
+
+    /// Both call sites preserve local 200 under device-wins and apply server 400
+    /// under server-wins. The positive control for each path prevents a no-op
+    /// after the action pull from satisfying the unchanged-position assertion.
+    func test_allRefreshEntryPoints_honorDeviceWinsStrategy() async {
+        let cases = [RefreshCallSite.allRecentEpisodesRefresh, .siriCheckForNewEpisodes].flatMap { site in
+            [(site, SyncStrategy.deviceWins, 200), (site, SyncStrategy.serverWins, 400)]
+        }
+        for (site, strategy, expectedPosition) in cases {
+            settingsManager.syncConflictStrategy = strategy
+
+            let podcast = insertPodcast(url: "https://example.com/feed-\(site)-\(strategy.rawValue)")
+            let episode = podcast.episodes.first!
+            episode.listenedSeconds = 200 // local position
+            try! context.save()
+
+            // Server (gPodder-origin) action says 400 — ahead of local.
+            let action = EpisodeAction(
+                podcast: podcast.url,
+                episode: episode.audioUrl ?? "",
+                guid: episode.guid,
+                action: "play",
+                timestamp: Int(Date().timeIntervalSince1970),
+                position: 400,
+                started: 0,
+                total: 3600,
+                device: "server"
+            )
+
+            // This path's conflict becomes available only after the independent launch pull.
+            seedActionMap([:])
+            let spy = SpySyncClientForBGFG()
+            manager.setSyncClient(spy, deviceId: "test-device")
+            playerManager.setSyncClient(spy, deviceId: "test-device")
+            await playerManager.playbackSyncTask?.value
+            let pullsBeforeDrivenSync = await spy.episodeActionPullCount
+            XCTAssertEqual(episode.listenedSeconds, 200, "the launch pull must not pre-apply the tested conflict")
+            seedActionMap([episode.guid: action])
+            await spy.setEpisodeActions([action])
+
+            await drive(site)
+            let pullsAfterDrivenSync = await spy.episodeActionPullCount
+            XCTAssertGreaterThan(pullsAfterDrivenSync, pullsBeforeDrivenSync,
+                                 "\(site.description) must pull the conflict after the launch pull has finished")
+
+            // Refetch: async path writes on SyncStore's background context.
+            let guid = episode.guid
+            let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.guid == guid })
+            let refetched = try! context.fetch(descriptor).first
+            XCTAssertEqual(refetched?.listenedSeconds, expectedPosition,
+                           "\(site.description) must apply the conflict using \(strategy.rawValue): " +
+                           "deviceWins preserves 200; the serverWins control must observably advance to 400")
+        }
     }
 }
 

@@ -1,0 +1,8 @@
+{
+  "fixture": "list-item-add-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-item-add-request.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 7a0f9449d14e152dbf9585268528c0dde7a348facb67ee724ac09451b723d322, 5257 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "c9acefd3452c8d3112f85d3a755fe4e9955dde25",
+  "server_commit_that_added_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "used_by": "SavedListFixtureWireTests (test_addItem_sendsCanonicalEpisode_withAtTopFalse_andNoAddToTop, test_addItem_nilGuid_encodesNull, test_add201_and200_decodeTheStoredItem, test_errorMapping_table): the real addListItem(listId:item:) body equals canonicalEpisode exactly (atTop false, no addToTop), and with no guid sends episodeGuid null; created and existed decode the stored item; listNotFound, listDeleted, clipNotFound and listFull map to SavedListWireError"
+}

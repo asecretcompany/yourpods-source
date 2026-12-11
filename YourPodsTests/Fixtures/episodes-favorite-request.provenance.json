@@ -1,0 +1,7 @@
+{
+  "fixture": "episodes-favorite-request.json",
+  "source": "yourpods-pro commit a43051f8b5b316aef502a176b5946d34123417f4 docs/sync-contract/fixtures/episodes-favorite-request.json, vendored with its descriptive text shortened for this repository (sha256 0b2dd5af073ae001a0b9e245d6fca528154c786f7fdc1a088cd0c4ba116f73fd, 1126 bytes)",
+  "server_main_commit_checked": "a43051f8b5b316aef502a176b5946d34123417f4",
+  "server_commit_that_last_changed_the_fixture": "1a549220a24579f0b9c205bc35b324cc1795faf3",
+  "used_by": "FavoriteMetadataFixtureTests (test_favoriteEpisodes_encodesTheFixturesCanonical, test_drain_sendsTheSnapshotsMetadata): the real client's body equals canonical, item for item"
+}

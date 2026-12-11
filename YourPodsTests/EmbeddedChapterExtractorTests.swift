@@ -1,15 +1,17 @@
 import XCTest
 import AVFoundation
+import os
 @testable import YourPods
 
 final class EmbeddedChapterExtractorTests: XCTestCase {
 
     private func makeItem(audioUrl: String,
                           localFileUrl: URL? = nil,
-                          authHeaders: [String: String]? = nil) -> QueueItem {
+                          authHeaders: [String: String]? = nil,
+                          podcastUrl: String = "https://e.g/feed") -> QueueItem {
         var item = QueueItem(id: "guid-1", title: "Ep", podcastTitle: "Pod",
                              audioUrl: audioUrl, artworkUrl: nil,
-                             durationSeconds: 1800, podcastUrl: "https://e.g/feed",
+                             durationSeconds: 1800, podcastUrl: podcastUrl,
                              pubDate: nil)
         item.localFileUrl = localFileUrl
         item.authHeaders = authHeaders
@@ -48,7 +50,7 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
         let local = URL(fileURLWithPath: "/tmp/ep.mp3")
         let item = makeItem(audioUrl: "https://e.g/ep.mp3", localFileUrl: local)
 
-        let asset = EmbeddedChapterExtractor.makeAsset(for: item)
+        let asset = EmbeddedChapterExtractor.makeAsset(for: item, resolved: nil)
 
         XCTAssertEqual(asset?.url, local, "downloaded episodes must parse from disk, not the network")
     }
@@ -56,7 +58,7 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
     func test_makeAsset_usesRemoteUrl_whenNotDownloaded() {
         let item = makeItem(audioUrl: "https://e.g/ep.mp3")
 
-        let asset = EmbeddedChapterExtractor.makeAsset(for: item)
+        let asset = EmbeddedChapterExtractor.makeAsset(for: item, resolved: nil)
 
         XCTAssertEqual(asset?.url.absoluteString, "https://e.g/ep.mp3")
     }
@@ -71,9 +73,25 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
         let item = makeItem(audioUrl: "https://e.g/ep.mp3",
                             authHeaders: ["Authorization": "Bearer tok"])
 
-        let asset = EmbeddedChapterExtractor.makeAsset(for: item)
+        let asset = EmbeddedChapterExtractor.makeAsset(for: item, resolved: nil)
 
         XCTAssertEqual(asset?.url.absoluteString, "https://e.g/ep.mp3")
+    }
+
+    func test_makeAsset_stripsTrackingPrefixes_exactlyWherePlaybackDoes() {
+        let raw = "https://dts.podtrac.com/redirect.mp3/cdn.example.com/episodes/ep1.mp3"
+        let stripped = "https://cdn.example.com/episodes/ep1.mp3"
+        var p3On = makeItem(audioUrl: raw); p3On.privacyMode = true
+        let p3Off = makeItem(audioUrl: raw)
+        var segment = makeItem(audioUrl: raw); segment.privacyMode = true; segment.startSec = 10; segment.endSec = 20
+        let cases: [(name: String, item: QueueItem, expected: String)] = [
+            ("P3 on", p3On, stripped),
+            ("P3 off", p3Off, raw),
+            ("a segment is fetched verbatim, as AudioManager does", segment, raw),
+        ]
+        for c in cases {
+            XCTAssertEqual(EmbeddedChapterExtractor.makeAsset(for: c.item, resolved: nil)?.url.absoluteString, c.expected, c.name)
+        }
     }
 
     /// EDGE: no local file and an unparseable `audioUrl`: must return nil
@@ -82,7 +100,7 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
     func test_makeAsset_returnsNil_forUnparseableUrlWithNoLocalFile() {
         let item = makeItem(audioUrl: "")
 
-        XCTAssertNil(EmbeddedChapterExtractor.makeAsset(for: item),
+        XCTAssertNil(EmbeddedChapterExtractor.makeAsset(for: item, resolved: nil),
                     "no local file and no parseable URL must not fabricate a bogus asset")
     }
 
@@ -93,7 +111,148 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
         let local = URL(fileURLWithPath: "/tmp/ep.mp3")
         let item = makeItem(audioUrl: "", localFileUrl: local)
 
-        XCTAssertEqual(EmbeddedChapterExtractor.makeAsset(for: item)?.url, local)
+        XCTAssertEqual(EmbeddedChapterExtractor.makeAsset(for: item, resolved: nil)?.url, local)
+    }
+
+    // MARK: - Where the feed's login goes
+
+    /// A feed's login goes to its own host, and with it only to where that host's redirect chain ended on the same
+    /// host. `AVURLAsset` exposes no getter for its options, so this pure function is where the decision is proved.
+    func test_remoteRead_table() {
+        let login = ["Authorization": "Basic dTpw"]
+        let feed = "https://pod.example.com/feed.xml"
+        let rows: [(String, String, [String: String]?, String?, String?, Bool)] = [
+            // name, address, login, resolved, expected URL, expected to carry the login
+            ("same host, no redirect", "https://pod.example.com/a.m4a", login, "https://pod.example.com/a.m4a",
+             "https://pod.example.com/a.m4a", true),
+            ("same host, redirects to a CDN", "https://pod.example.com/a.m4a", login, "https://cdn.example.net/a.m4a",
+             "https://cdn.example.net/a.m4a", false),
+            ("same host, not resolved", "https://pod.example.com/a.m4a", login, nil,
+             "https://pod.example.com/a.m4a", false),
+            ("other host", "https://media.example.net/a.m4a", login, nil, "https://media.example.net/a.m4a", false),
+            ("public feed", "https://pod.example.com/a.m4a", nil, nil, "https://pod.example.com/a.m4a", false),
+            ("EDGE: unparseable address", "", login, nil, nil, false),
+        ]
+        for (name, address, headers, resolved, expectedURL, carriesLogin) in rows {
+            let read = EmbeddedChapterExtractor.remoteRead(address: address, feedURL: feed, authHeaders: headers,
+                                                           resolved: resolved)
+            XCTAssertEqual(read?.url.absoluteString, expectedURL, name)
+            XCTAssertEqual(read?.headers != nil, carriesLogin, name)
+        }
+    }
+
+    private static let loginOptionsKey = "AVURLAssetHTTPHeaderFieldsKey"
+
+    /// The same decision, one level up: what `makeAsset` hands the player's asset for an item. `AVURLAsset` exposes
+    /// no getter for its options, so `build` captures them. Resolved ends are given explicitly, as `chapterAsset`
+    /// would pass them.
+    func test_makeAsset_attachesTheLoginOnlyWhereRemoteReadAllows_table() {
+        let login = ["Authorization": "Basic dTpw"]
+        let feed = "https://pod.example.com/feed.xml"
+        let trackerPrefixed = "https://dts.podtrac.com/redirect.mp3/pod.example.com/a.m4a"
+        // name, audio, P3 on, resolved end, expected URL, expected to carry the login
+        let rows: [(String, String, Bool, String?, String, Bool)] = [
+            ("same host, resolves to itself", "https://pod.example.com/a.m4a", false, "https://pod.example.com/a.m4a",
+             "https://pod.example.com/a.m4a", true),
+            ("same host, resolves to a CDN", "https://pod.example.com/a.m4a", false, "https://cdn.example.net/a.m4a",
+             "https://cdn.example.net/a.m4a", false),
+            ("same host, not resolved", "https://pod.example.com/a.m4a", false, nil,
+             "https://pod.example.com/a.m4a", false),
+            ("other host", "https://media.example.net/a.m4a", false, nil, "https://media.example.net/a.m4a", false),
+            ("other host, even with a resolved end", "https://media.example.net/a.m4a", false,
+             "https://media.example.net/a.m4a", "https://media.example.net/a.m4a", false),
+            ("P3 on: a tracker prefix in front of the feed's host routes as that host", trackerPrefixed, true,
+             "https://pod.example.com/a.m4a", "https://pod.example.com/a.m4a", true),
+            ("P3 off: the same enclosure is on the tracker's host", trackerPrefixed, false, nil, trackerPrefixed, false),
+        ]
+        for (name, audio, privacyMode, resolved, expectedURL, carriesLogin) in rows {
+            var item = makeItem(audioUrl: audio, authHeaders: login, podcastUrl: feed)
+            item.privacyMode = privacyMode
+            var built: (url: URL, options: [String: Any])?
+
+            _ = EmbeddedChapterExtractor.makeAsset(for: item, resolved: resolved) { url, options in
+                built = (url, options)
+                return AVURLAsset(url: url, options: options)
+            }
+
+            XCTAssertEqual(built?.url.absoluteString, expectedURL, name)
+            XCTAssertEqual(built?.options[Self.loginOptionsKey] as? [String: String], carriesLogin ? login : nil, name)
+        }
+    }
+
+    /// The read goes to where the resolver ended, and the resolver is asked only for a same-host protected read
+    /// (a P3-stripped address included). Reads the asset's URL, so no request is made.
+    func test_chapterAsset_readsFromWhereTheResolverEnded_table() async {
+        let login = ["Authorization": "Basic dTpw"]
+        let feed = "https://pod.example.com/feed.xml"
+        let local = URL(fileURLWithPath: "/tmp/ep.mp3")
+        let trackerPrefixed = "https://dts.podtrac.com/redirect.mp3/pod.example.com/a.m4a"
+        let cdn = "https://cdn.example.net/a.m4a"
+        var p3On = makeItem(audioUrl: trackerPrefixed, authHeaders: login, podcastUrl: feed); p3On.privacyMode = true
+        let rows: [(name: String, item: QueueItem, expectedURL: String, expectedAsked: [String])] = [
+            ("same host, protected: the read goes to the resolver's end",
+             makeItem(audioUrl: "https://pod.example.com/a.m4a", authHeaders: login, podcastUrl: feed),
+             cdn, ["https://pod.example.com/a.m4a"]),
+            ("other host, protected: never asked",
+             makeItem(audioUrl: "https://media.example.net/a.m4a", authHeaders: login, podcastUrl: feed),
+             "https://media.example.net/a.m4a", []),
+            ("downloaded, protected: never asked",
+             makeItem(audioUrl: "https://pod.example.com/a.m4a", localFileUrl: local, authHeaders: login,
+                      podcastUrl: feed), local.absoluteString, []),
+            ("same host, public: never asked",
+             makeItem(audioUrl: "https://pod.example.com/a.m4a", podcastUrl: feed),
+             "https://pod.example.com/a.m4a", []),
+            ("P3 on: asked about the stripped address", p3On, cdn, ["https://pod.example.com/a.m4a"]),
+            ("P3 off: the tracker's host is another host, never asked",
+             makeItem(audioUrl: trackerPrefixed, authHeaders: login, podcastUrl: feed), trackerPrefixed, []),
+        ]
+        for row in rows {
+            let asked = OSAllocatedUnfairLock(initialState: [(address: String, login: [String: String]?)]())
+            let extractor = EmbeddedChapterExtractor(isImageResident: { _ in true }, resolveURL: { address, headers in
+                asked.withLock { $0.append((address, headers)) }
+                return cdn
+            })
+
+            let asset = await extractor.chapterAsset(for: row.item)
+
+            XCTAssertEqual(asset?.url.absoluteString, row.expectedURL, row.name)
+            let recorded = asked.withLock { $0 }
+            XCTAssertEqual(recorded.map(\.address), row.expectedAsked, row.name)
+            XCTAssertTrue(recorded.allSatisfy { $0.login == login }, "\(row.name): resolved without the login")
+        }
+    }
+
+    /// Only a same-host read of a protected feed's audio is resolved with the login. Audio on another host, a
+    /// downloaded copy and a public feed never reach the resolver. Hosts are loopback, so the read that follows
+    /// is refused at once instead of reaching a network.
+    func test_chapters_resolvesWithTheLogin_onlyForSameHostProtectedAudio() async {
+        let login = ["Authorization": "Basic dTpw"]
+        let feed = "http://127.0.0.1:1/feed.xml"
+        let missing = URL(fileURLWithPath: "/tmp/does-not-exist-\(UUID().uuidString).mp3")
+        let rows: [(name: String, item: QueueItem, expectedCalls: [String])] = [
+            ("same host, protected",
+             makeItem(audioUrl: "http://127.0.0.1:1/ep.mp3", authHeaders: login, podcastUrl: feed),
+             ["http://127.0.0.1:1/ep.mp3"]),
+            ("other host, protected",
+             makeItem(audioUrl: "http://localhost:1/ep.mp3", authHeaders: login, podcastUrl: feed), []),
+            ("downloaded, protected",
+             makeItem(audioUrl: "http://127.0.0.1:1/ep.mp3", localFileUrl: missing, authHeaders: login,
+                      podcastUrl: feed), []),
+            ("same host, public", makeItem(audioUrl: "http://127.0.0.1:1/ep.mp3", podcastUrl: feed), []),
+        ]
+        for row in rows {
+            let calls = OSAllocatedUnfairLock(initialState: [(address: String, login: [String: String]?)]())
+            let extractor = EmbeddedChapterExtractor(isImageResident: { _ in true }, resolveURL: { address, headers in
+                calls.withLock { $0.append((address, headers)) }
+                return address
+            })
+
+            _ = await extractor.chapters(for: row.item)
+
+            let recorded = calls.withLock { $0 }
+            XCTAssertEqual(recorded.map(\.address), row.expectedCalls, row.name)
+            XCTAssertTrue(recorded.allSatisfy { $0.login == login }, "\(row.name): resolved without the login")
+        }
     }
 
     // MARK: - Auth header options (the real coverage for usesRemoteUrl_whenAuthHeadersPresent)
@@ -104,6 +263,7 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
     // compile time (verified directly: `swiftc -typecheck` against this SDK
     // fails on the bare symbol). Matches AudioManager.swift:711's identical key.
     func test_assetOptions_acrossHeaderInputs() {
+        let url = URL(string: "https://traffic.megaphone.fm/ep.mp3")!
         let cases: [(name: String, headers: [String: String]?, expected: [String: String]?)] = [
             ("headers present",           ["Authorization": "Bearer tok"], ["Authorization": "Bearer tok"]),
             ("nil headers",                nil,                             nil),
@@ -111,14 +271,44 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
         ]
 
         for c in cases {
-            let options = EmbeddedChapterExtractor.assetOptions(for: c.headers)
+            let options = EmbeddedChapterExtractor.assetOptions(for: c.headers, url: url)
             if let expected = c.expected {
                 XCTAssertEqual(options["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String],
                                expected, c.name)
             } else {
-                XCTAssertTrue(options.isEmpty, c.name)
+                XCTAssertNil(options["AVURLAssetHTTPHeaderFieldsKey"], c.name)
             }
         }
+    }
+
+    // MARK: - User-Agent on the chapter-extraction fetch
+
+    /// Chapter extraction reads the audio file itself, so it hits the podcast
+    /// host — and as an `AVURLAsset` it does not inherit CFNetwork's default
+    /// User-Agent. Unlike the header-fields key above, `AVURLAssetHTTPUserAgentKey`
+    /// *is* declared in the public headers (AVAsset.h:609), so it is used as a
+    /// symbol rather than a string literal.
+    func test_assetOptions_alwaysCarryTheFrozenUserAgent_regardlessOfHeaders() {
+        let url = URL(string: "https://traffic.megaphone.fm/ep.mp3")!
+
+        for headers in [nil, [:], ["Authorization": "Bearer tok"]] as [[String: String]?] {
+            let options = EmbeddedChapterExtractor.assetOptions(for: headers, url: url)
+            XCTAssertEqual(options[AVURLAssetHTTPUserAgentKey] as? String,
+                           HTTPUserAgent.thirdParty,
+                           "UA missing or wrong for headers \(String(describing: headers))")
+        }
+    }
+
+    func test_assetOptions_neverLeakTheBuild_toAPodcastHost() {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        XCTAssertFalse(build.isEmpty)
+
+        let options = EmbeddedChapterExtractor.assetOptions(
+            for: nil, url: URL(string: "https://dts.podtrac.com/redirect.mp3/e.g/ep.mp3")!)
+        let ua = options[AVURLAssetHTTPUserAgentKey] as? String
+
+        XCTAssertNotNil(ua)
+        XCTAssertFalse(ua!.contains("(\(build))"), "chapter-fetch UA leaked the build: \(ua!)")
     }
 
     // MARK: - Duration guard — the actual iOS 26 hang-safety mechanism
@@ -214,10 +404,29 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
 
     private func fixtureURL() throws -> URL {
         let bundle = Bundle(for: type(of: self))
-        guard let url = bundle.url(forResource: "chapters-id3", withExtension: "mp3") else {
-            throw XCTSkip("chapters-id3.mp3 fixture unavailable")
-        }
-        return url
+        // Unwrap, never skip: the fixture is bundled, so its absence is a packaging defect.
+        return try XCTUnwrap(bundle.url(forResource: "chapters-id3", withExtension: "mp3"),
+                             "chapters-id3.mp3 is missing from the test bundle")
+    }
+
+    func test_chapters_aSecondReadOfTheSameItem_isServedWithoutReadingTheFileAgain() async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("memo-\(UUID().uuidString).mp3")
+        try FileManager.default.copyItem(at: try fixtureURL(), to: copy)
+        let item = makeItem(audioUrl: "https://e.g/memo-\(UUID().uuidString).mp3", localFileUrl: copy)
+        // The art-residency check is pinned, so the shared image cache's eviction cannot decide this test.
+        let residency = OSAllocatedUnfairLock(initialState: true)
+        let extractor = EmbeddedChapterExtractor(isImageResident: { _ in residency.withLock { $0 } })
+        let first = await extractor.chapters(for: item)
+        XCTAssertEqual(first.count, 9, "precondition")
+
+        try FileManager.default.removeItem(at: copy)
+        let second = await extractor.chapters(for: item)
+        XCTAssertEqual(second.map(\.startTime), first.map(\.startTime), "the revisit read the file (and re-encoded its art) again")
+        XCTAssertEqual(second.map(\.embeddedImageKey), first.map(\.embeddedImageKey))
+
+        residency.withLock { $0 = false }
+        let afterEviction = await extractor.chapters(for: item)
+        XCTAssertTrue(afterEviction.isEmpty, "an evicted image must cost a re-read (the file is gone, so it reads nothing)")
     }
 
     func test_extractsChaptersFromID3File() async throws {
@@ -519,10 +728,8 @@ final class EmbeddedChapterExtractorTests: XCTestCase {
     // production code uses — not by inspection.
     private func mp4FixtureURL() throws -> URL {
         let bundle = Bundle(for: type(of: self))
-        guard let url = bundle.url(forResource: "chapters-mp4", withExtension: "m4a") else {
-            throw XCTSkip("chapters-mp4.m4a fixture unavailable")
-        }
-        return url
+        return try XCTUnwrap(bundle.url(forResource: "chapters-mp4", withExtension: "m4a"),
+                             "chapters-mp4.m4a is missing from the test bundle")
     }
 
     func test_extractsChaptersFromMP4File() async throws {

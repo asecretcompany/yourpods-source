@@ -1,0 +1,7 @@
+{
+  "fixture": "queue-sync-topic-row.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/queue-sync-topic-row.json, vendored byte for byte (sha256 401d83faeed888086fa1fa44f5cb49345e2b3ed7a30057da2b4483feed7ce01a)",
+  "server_main_commit_checked": "8eb7fade758cd400efa7f65a39e5941ca93fcb00",
+  "server_commit_that_added_the_fixture": "c96222c5dc0a2f4f472151b90e4e02eb7b95d05f",
+  "used_by": "QueueClipDeclarationTests.test_theDeclaredPush_isWhatTheServerReads_perTheTopicRowFixture"
+}

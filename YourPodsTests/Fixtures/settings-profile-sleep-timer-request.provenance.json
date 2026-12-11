@@ -1,0 +1,8 @@
+{
+  "fixture": "settings-profile-sleep-timer-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/settings-profile-sleep-timer-request.json at 737cde18d63f429eebdd8c61bdc1ffb0ef16c243, vendored with its descriptive text shortened for this repository (sha256 75e1dc41594472857a98bf123f1459e89a212c6cbf27f9ab27435c0c1be1e6b6, 2144 bytes)",
+  "server_main_commit_checked": "737cde18d63f429eebdd8c61bdc1ffb0ef16c243",
+  "server_commit_that_last_changed_the_fixture": "f4616dadf6ba48c428eead024772e7ed57fc2a08",
+  "server_commit_that_added_the_fixture": "f4616dadf6ba48c428eead024772e7ed57fc2a08",
+  "used_by": "ServerRequestFixtureTests.test_automaticSleepTimerSettingsPatchMatchesServerContract: the real patchProfileSettings(profileName:payload:) body equals canonical (Enabled false) and canonicalSparse (Enabled true)"
+}

@@ -13,8 +13,8 @@ final class TranscriptTypePlumbingTests: XCTestCase {
 
     private let testProfileId = "test-profile-transcript-plumbing"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -23,12 +23,12 @@ final class TranscriptTypePlumbingTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -104,7 +104,7 @@ final class TranscriptTypePlumbingTests: XCTestCase {
         let bare = ParsedEpisode(guid: "ep1", title: "Ep 1", audioUrl: "https://example.com/1.mp3")
         _ = await manager.syncStore.applyFeedResults([
             FeedFetchResult(url: feedUrl, authHeader: nil, parsed: ParsedPodcast(title: "Test Pod"), episodes: [bare])
-        ])
+        ], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
         XCTAssertNil(manager.episodes(withGuids: ["ep1"]).first?.transcriptUrl,
                      "Precondition: episode starts with no transcript")
@@ -115,7 +115,7 @@ final class TranscriptTypePlumbingTests: XCTestCase {
         withTranscript.transcriptType = "text/html"
         _ = await manager.syncStore.applyFeedResults([
             FeedFetchResult(url: feedUrl, authHeader: nil, parsed: ParsedPodcast(title: "Test Pod"), episodes: [withTranscript])
-        ])
+        ], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         let episode = manager.episodes(withGuids: ["ep1"]).first

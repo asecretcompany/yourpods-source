@@ -32,7 +32,7 @@ final class SleepTimerSheetOverlapTests: XCTestCase {
     /// the translucent sheet backdrop.
     func test_sleepTimerSheet_hasPresentationBackground() throws {
         let src = try source("YourPods/YourPods/Views/Components/NowPlayingBar.swift")
-        guard let block = window(after: "SleepTimerSheet()", in: src) else {
+        guard let block = window(after: "SleepTimerSheet(", in: src) else {
             return XCTFail("SleepTimerSheet presentation not found in NowPlayingBar")
         }
         XCTAssertTrue(block.contains(".presentationBackground"),

@@ -188,7 +188,7 @@ final class LibrarySearchServiceTests: XCTestCase {
         XCTAssertTrue(results.first!.snippet!.contains("concurrency"), "Snippet should contain the matched text")
     }
     
-    func test_descriptionSearch_stripsHTMLFromSnippet() {
+    func test_descriptionSearch_stripsHTMLFromSnippet() throws {
         let podcast = makePodcast()
         _ = makeEpisode(
             title: "Episode 42",
@@ -203,10 +203,16 @@ final class LibrarySearchServiceTests: XCTestCase {
         )
         
         XCTAssertEqual(results.count, 1)
-        if let snippet = results.first?.snippet {
-            XCTAssertFalse(snippet.contains("<"), "Snippet should not contain HTML tags")
-            XCTAssertFalse(snippet.contains(">"), "Snippet should not contain HTML tags")
-        }
+        // Hard-unwrapped: `results.count == 1` pins the hit, not the snippet.
+        // A search that stopped producing snippets at all would leave both
+        // HTML assertions unreached and this test green — the failure mode it
+        // exists to catch, one level up.
+        let snippet = try XCTUnwrap(
+            results.first?.snippet,
+            "a description match must produce a snippet — there is nothing to strip HTML from otherwise"
+        )
+        XCTAssertFalse(snippet.contains("<"), "Snippet should not contain HTML tags")
+        XCTAssertFalse(snippet.contains(">"), "Snippet should not contain HTML tags")
     }
     
     func test_descriptionSearch_titleMatchesRankAboveDescriptionMatches() {
@@ -377,5 +383,90 @@ final class LibrarySearchServiceTests: XCTestCase {
         
         XCTAssertEqual(results.count, 1, "Episode matching both title and description should appear once as a title match")
         XCTAssertEqual(results.first?.matchType, .title)
+    }
+}
+
+// MARK: - Search reads matches, not the library (views-other-9)
+
+/// The search faulted `podcast.episodes` for every subscription (one fetch per show, every episode
+/// materialised) and ran a locale-aware substring test over each title and description, on the main actor,
+/// 300 ms after every keystroke. The queries are now bounded fetches: the store finds the matches.
+final class LibrarySearchReadCostTests: XCTestCase {
+    private var container: ModelContainer!
+    private var context: ModelContext!
+
+    override func setUpWithError() throws {
+        container = try ModelContainer(for: Podcast.self, Episode.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        context = ModelContext(container)
+    }
+
+    override func tearDown() {
+        context = nil
+        container = nil
+    }
+
+    private func library(shows: Int, perShow: Int, matching: Set<Int>) throws -> [Podcast] {
+        var podcasts: [Podcast] = []
+        var number = 0
+        for show in 0..<shows {
+            let podcast = Podcast(url: "https://s\(show).example/feed", title: "Show \(show)")
+            context.insert(podcast)
+            podcasts.append(podcast)
+            for _ in 0..<perShow {
+                let title = matching.contains(number) ? "The Quokka Report \(number)" : "Ordinary episode \(number)"
+                context.insert(Episode(guid: "g\(number)", title: title, pubDate: Date(timeIntervalSince1970: Double(number)), podcast: podcast))
+                number += 1
+            }
+        }
+        try context.save()
+        return podcasts
+    }
+
+    func test_titleSearch_materialisesOnlyTheMatches() throws {
+        let podcasts = try library(shows: 5, perShow: 120, matching: [3, 250, 599])
+        var fetched = 0
+        let results = LibrarySearchService.searchEpisodes(query: "quokka", subscriptions: podcasts) { fetched += $0 }
+        XCTAssertEqual(results.map(\.episode.guid), ["g599", "g250", "g3"], "newest first")
+        XCTAssertGreaterThan(fetched, 0, "the search went through the bounded queries")
+        XCTAssertLessThanOrEqual(fetched, 3, "600 episodes in the library, 3 of them read")
+    }
+
+    func test_eligibilityIsAppliedBeforeTheResultLimit() throws {
+        let podcasts = try library(shows: 1, perShow: 80, matching: Set(0..<80))
+        let results = LibrarySearchService.searchEpisodes(query: "quokka", subscriptions: podcasts,
+                                                          maxResults: 1, eligible: { $0.guid == "g1" })
+        XCTAssertEqual(results.map(\.episode.guid), ["g1"])
+    }
+
+    func test_eligibilityScanStopsWhenItsReadBudgetEnds() throws {
+        let podcasts = try library(shows: 1, perShow: 180, matching: Set(0..<180))
+        var inspected = 0
+        var fetched = 0
+        let results = LibrarySearchService.searchEpisodes(
+            query: "quokka", subscriptions: podcasts, includeDescriptions: true, maxResults: 1,
+            eligible: { _ in inspected += 1; return false },
+            shouldContinue: { inspected < 3 }, onFetch: { fetched += $0 })
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(inspected, 3)
+        XCTAssertEqual(fetched, 50, "cancellation must stop the scan within one fetched page")
+    }
+
+    func test_unsubscribedShows_areNotSearched() throws {
+        let podcasts = try library(shows: 3, perShow: 10, matching: [2, 15, 25])
+        let results = LibrarySearchService.searchEpisodes(query: "quokka", subscriptions: Array(podcasts.prefix(2)))
+        XCTAssertEqual(Set(results.map(\.episode.guid)), ["g2", "g15"])
+    }
+
+    func test_descriptionSearch_isOnlyReadWhenTitlesLeaveRoom() throws {
+        let podcasts = try library(shows: 1, perShow: 30, matching: Set(0..<30))
+        for (index, episode) in (podcasts[0].episodes).enumerated() { episode.episodeDescription = "quokka notes \(index)" }
+        try context.save()
+        var fetched = 0
+        let full = LibrarySearchService.searchEpisodes(query: "quokka", subscriptions: podcasts, includeDescriptions: true,
+                                                       maxResults: 10) { fetched += $0 }
+        XCTAssertEqual(full.count, 10)
+        XCTAssertTrue(full.allSatisfy { $0.matchType == .title }, "title matches fill the page, so descriptions are not read")
+        XCTAssertLessThanOrEqual(fetched, 10 * 4, "a bounded page, not the whole library")
     }
 }

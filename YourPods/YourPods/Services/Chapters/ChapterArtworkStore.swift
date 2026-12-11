@@ -27,25 +27,28 @@ enum ChapterArtworkStore {
     /// 900 px, which this matches so the player renders at native resolution.
     ///
     /// **Memory budget.** `ImageCacheStore` caps `cache` at `countLimit = 50`
-    /// with no `totalCostLimit` (`CachedAsyncImage.swift:142`) — so item
-    /// count is the primary eviction backstop. A decoded 900×900 RGBA image
-    /// is ~3.24 MB, so a worst-case 30-chapter episode holds ~97 MB resident
-    /// (vs. ~43 MB at 600 px) and can evict podcast/episode artwork sharing
-    /// the same cache. The chapter `setObject` call sites below DO pass a
-    /// per-object byte `cost` (see `decodedByteCost(of:)`), so `NSCache` can
-    /// weigh a 3 MB chapter bitmap by size — not merely as one of 50 equal
-    /// slots — when it reclaims under memory pressure. Accepted because:
-    /// `cache` is a purgeable `NSCache` the system can reclaim under memory
-    /// pressure, not a hard allocation; and the widget extension — where this
-    /// repo's documented OOM crash class actually kills the process at a hard
-    /// ~30 MB budget — does not link this cache at all (`project.yml`:
-    /// `YourPodsWidgets` sources only `YourPodsWidgets/` +
-    /// `WidgetArtworkLoader.swift`, never
+    /// and, as of 26.9, a `totalCostLimit` of 50 × one worst-case 1024 px
+    /// decoded image (`CachedAsyncImage.swift:209`). Because that cost ceiling
+    /// is exactly 50 max-size images, it can never bind *before* the 50-entry
+    /// count does: `countLimit` remains the cap that actually binds for
+    /// typical sub-1024 px images, and `totalCostLimit` is a second,
+    /// independent backstop that only bites once entries approach worst-case
+    /// size. A decoded 900×900 RGBA image is ~3.24 MB, so a worst-case
+    /// 30-chapter episode holds ~97 MB resident (vs. ~43 MB at 600 px) and
+    /// can evict podcast/episode artwork sharing the same cache. The chapter
+    /// `setObject` call sites below DO pass a per-object byte `cost` (see
+    /// `ImageCacheStore.decodedByteCost(of:)`), so `NSCache` weighs a 3 MB
+    /// chapter bitmap by size against that shared budget — not merely as one
+    /// of 50 equal slots.
+    /// Accepted because: `cache` is a purgeable `NSCache` the system can
+    /// reclaim under memory pressure, not a hard allocation; and the widget
+    /// extension — where this repo's documented OOM crash class actually
+    /// kills the process at a hard ~30 MB budget — does not link this cache
+    /// at all (`project.yml`: `YourPodsWidgets` sources only
+    /// `YourPodsWidgets/` + `WidgetArtworkLoader.swift`, never
     /// `Views/Components/CachedAsyncImage.swift`). So 900 px is main-app
-    /// cache pressure on a reclaimable store, not an extension kill risk.
-    /// Do not raise `ImageCacheStore`'s `totalCostLimit` to compensate here —
-    /// that changes shared behavior for every other caller and is out of
-    /// this store's scope.
+    /// cache pressure on a reclaimable, now cost-bounded store, not an
+    /// extension kill risk.
     static let maxPixelSize = 900
 
     /// Namespaced so chapter keys can never collide with the artwork-URL keys
@@ -93,7 +96,7 @@ enum ChapterArtworkStore {
 
         let key = cacheKey(audioUrl: audioUrl, index: index)
         ImageCacheStore.shared.cache.setObject(image, forKey: key as NSString,
-                                               cost: decodedByteCost(of: image))
+                                               cost: ImageCacheStore.decodedByteCost(of: image))
         ImageCacheStore.shared.saveToDisk(image: image, key: key)
         return key
     }
@@ -107,34 +110,13 @@ enum ChapterArtworkStore {
         }
         if let disk = ImageCacheStore.shared.loadFromDisk(key: key) {
             ImageCacheStore.shared.cache.setObject(disk, forKey: key as NSString,
-                                                   cost: decodedByteCost(of: disk))
+                                                   cost: ImageCacheStore.decodedByteCost(of: disk))
             return disk
         }
         return nil
     }
 
     // MARK: - Private
-
-    /// Decoded byte size of a cached image, for `NSCache`'s `cost` accounting.
-    /// `ImageCacheStore.cache` sets a `countLimit` but no `totalCostLimit`, so
-    /// before this every chapter image entered the cache cost-less and item
-    /// count was the ONLY eviction backstop — a worst-case chaptered episode
-    /// could hold tens of ~3.24 MB 900×900 bitmaps resident in a cache shared
-    /// with podcast/episode artwork. Passing the real per-object cost is the
-    /// cheap mitigation (no cache restructuring, no spec change): it lets
-    /// `NSCache` weigh an entry by SIZE rather than treating a 3 MB chapter
-    /// bitmap as just one of 50 equal slots. `bytesPerRow * height` is the
-    /// exact decoded footprint. A nil `cgImage` — which should never happen
-    /// for an image we just built or just loaded from disk — falls back to 0,
-    /// i.e. the pre-cost behaviour, never a crash.
-    private static func decodedByteCost(of image: PlatformImage) -> Int {
-        #if canImport(UIKit)
-        guard let cg = image.cgImage else { return 0 }
-        #elseif canImport(AppKit)
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
-        #endif
-        return cg.bytesPerRow * cg.height
-    }
 
     /// Deterministic across launches — unlike `String.hashValue`, which is
     /// seeded per process and would orphan every disk-cached chapter image on

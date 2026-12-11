@@ -44,6 +44,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -62,6 +63,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -86,6 +88,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -104,6 +107,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -123,6 +127,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -143,6 +148,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: episodes,
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 
@@ -162,6 +168,7 @@ final class RecentlyUpdatedDiversityTests: XCTestCase {
         let result = RecentlyUpdatedFilter.filter(
             episodes: [ep],
             limit: 12,
+            isHidden: { _ in false },
             now: now
         )
 

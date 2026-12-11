@@ -1,0 +1,8 @@
+{
+  "fixture": "translations-sync-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/translations-sync-response.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 d4f8bd9bdfe9142d965ce5d54bc41bbd0ae42057565963b7afe5a9b8e2785a3b, 147 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "2dc33252255514fcf62329872575f994df943411",
+  "server_commit_that_added_the_fixture": "2dc33252255514fcf62329872575f994df943411",
+  "used_by": "TranslationsFixtureWireTests.test_pushReply_theServersFixture_decodesSyncedStaleDroppedErrorsAndSyncedAt: the real pushTranslations(_:) decodes the server's reply fixture"
+}

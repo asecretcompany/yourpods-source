@@ -1,0 +1,7 @@
+{
+  "fixture": "sync-conflicts-resolve-request.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/sync-conflicts-resolve-request.json, vendored with its descriptive text shortened for this repository (sha256 0e5627862c8c103c2364f3eeadca4efdb19509845117b01f9c54c5675ddba10c, 1251 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "4cada880d6b230018b70d7ce768acbdf1aa04b24",
+  "used_by": "ServerRequestFixtureTests.test_syncConflictsResolveRequest_sendsOnlyCanonicalKeysWithEqualValues"
+}

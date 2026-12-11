@@ -1,4 +1,6 @@
 import Foundation
+import OSLog
+import SwiftData
 
 // MARK: - Library Search Result
 
@@ -17,6 +19,8 @@ struct EpisodeSearchResult {
 
 /// Pure search logic for finding episodes across the user's podcast library.
 /// Stateless — all inputs are passed as parameters, making it fully testable.
+private let searchLogger = Logger(subsystem: "com.yourpods", category: "library")
+
 enum LibrarySearchService {
     
     /// Minimum query length before search fires.
@@ -24,71 +28,90 @@ enum LibrarySearchService {
     
     /// Search episodes across all subscriptions by title (and optionally description).
     ///
+    /// Bounded queries, not a walk of every subscription's `episodes`: the old loop faulted the relationship
+    /// of every podcast (one fetch each, every episode materialised) and ran a locale-aware substring test
+    /// over every title and description, on the main actor, per query. The store finds the matches now
+    /// (`localizedStandardContains` is case- and diacritic-insensitive, a superset of the old test), newest
+    /// first, a page at a time, and only the matches are read.
+    ///
     /// - Parameters:
     ///   - query: The search string (must be ≥ `minimumQueryLength` characters).
     ///   - subscriptions: The user's current podcast subscriptions.
     ///   - includeDescriptions: When true, also searches `episodeDescription`.
     ///   - maxResults: Maximum number of results to return.
+    ///   - onFetch: Called with the number of rows each fetch returned (a test seam).
     /// - Returns: Ranked search results — title matches first, then description matches.
     static func searchEpisodes(
         query: String,
         subscriptions: [Podcast],
         includeDescriptions: Bool = false,
-        maxResults: Int = 20
+        maxResults: Int = 20,
+        onFetch: ((Int) -> Void)? = nil
     ) -> [EpisodeSearchResult] {
-        guard query.count >= minimumQueryLength else { return [] }
-        
-        var titleMatches: [EpisodeSearchResult] = []
-        var descriptionMatches: [EpisodeSearchResult] = []
-        
-        // Track episodes that matched by title so we don't duplicate them as description matches
-        var titleMatchGuids: Set<String> = []
-        
-        for podcast in subscriptions {
-            let episodes = podcast.episodes
-            
-            for episode in episodes {
-                // Skip stale episodes
-                if episode.isStale { continue }
-                
-                // Title match
-                if episode.title.localizedCaseInsensitiveContains(query) {
-                    titleMatches.append(EpisodeSearchResult(
-                        episode: episode,
-                        matchType: .title,
-                        snippet: nil
-                    ))
-                    titleMatchGuids.insert(episode.guid)
-                    continue
-                }
-                
-                // Description match (only if enabled and not already matched by title)
-                if includeDescriptions,
-                   !titleMatchGuids.contains(episode.guid),
-                   let description = episode.episodeDescription,
-                   description.localizedCaseInsensitiveContains(query) {
-                    let snippet = extractSnippet(from: description, query: query)
-                    descriptionMatches.append(EpisodeSearchResult(
-                        episode: episode,
-                        matchType: .description,
-                        snippet: snippet
-                    ))
-                }
+        searchEpisodes(query: query, subscriptions: subscriptions, includeDescriptions: includeDescriptions,
+                       maxResults: maxResults, eligible: { _ in true }, onFetch: onFetch)
+    }
+
+    static func searchEpisodes(
+        query: String, subscriptions: [Podcast], includeDescriptions: Bool = false, maxResults: Int = 20,
+        eligible: (Episode) -> Bool, shouldContinue: () -> Bool = { true }, onFetch: ((Int) -> Void)? = nil
+    ) -> [EpisodeSearchResult] {
+        guard query.count >= minimumQueryLength, maxResults > 0,
+              let context = subscriptions.lazy.compactMap({ $0.modelContext }).first else { return [] }
+        let subscribedURLs = Set(subscriptions.map(\.url))
+
+        let titleMatches = newestFirst(
+            #Predicate<Episode> { !$0.isStale && $0.title.localizedStandardContains(query) },
+            in: context, subscribedURLs: subscribedURLs, limit: maxResults, eligible: eligible,
+            shouldContinue: shouldContinue, onFetch: onFetch)
+        var results = titleMatches.map { EpisodeSearchResult(episode: $0, matchType: .title, snippet: nil) }
+
+        // Descriptions are only read when the titles leave room, and never for an episode a title already matched.
+        if includeDescriptions, results.count < maxResults, shouldContinue() {
+            let descriptionMatches = newestFirst(
+                #Predicate<Episode> { !$0.isStale && !$0.title.localizedStandardContains(query)
+                    && $0.episodeDescription?.localizedStandardContains(query) == true },
+                in: context, subscribedURLs: subscribedURLs, limit: maxResults - results.count, eligible: eligible,
+                shouldContinue: shouldContinue, onFetch: onFetch)
+            results += descriptionMatches.map {
+                EpisodeSearchResult(episode: $0, matchType: .description,
+                                    snippet: $0.episodeDescription.flatMap { extractSnippet(from: $0, query: query) })
             }
         }
-        
-        // Sort each group by pubDate descending (newest first)
-        let sortByDate: (EpisodeSearchResult, EpisodeSearchResult) -> Bool = {
-            ($0.episode.pubDate ?? .distantPast) > ($1.episode.pubDate ?? .distantPast)
-        }
-        titleMatches.sort(by: sortByDate)
-        descriptionMatches.sort(by: sortByDate)
-        
-        // Title matches first, then description matches
-        let combined = titleMatches + descriptionMatches
-        return Array(combined.prefix(maxResults))
+        return results
     }
-    
+
+    /// The first `limit` episodes matching `predicate` that belong to a subscribed show, newest first. Fetched in
+    /// pages so a library with unsubscribed rows in it (other profiles') still fills the result.
+    private static func newestFirst(_ predicate: Predicate<Episode>, in context: ModelContext, subscribedURLs: Set<String>,
+                                    limit: Int, eligible: (Episode) -> Bool, shouldContinue: () -> Bool,
+                                    onFetch: ((Int) -> Void)?) -> [Episode] {
+        let pageSize = max(limit * 4, 50)
+        var found: [Episode] = []
+        var offset = 0
+        while found.count < limit, shouldContinue() {
+            var descriptor = FetchDescriptor<Episode>(predicate: predicate,
+                                                      sortBy: [SortDescriptor(\.pubDate, order: .reverse), SortDescriptor(\.guid)])
+            descriptor.fetchLimit = pageSize
+            descriptor.fetchOffset = offset
+            guard let page = try? context.fetch(descriptor) else {
+                searchLogger.error("Library episode search fetch failed")
+                break
+            }
+            onFetch?(page.count)
+            for episode in page {
+                guard shouldContinue() else { return found }
+                guard episode.podcast.map({ subscribedURLs.contains($0.url) }) == true,
+                      eligible(episode) else { continue }
+                found.append(episode)
+                if found.count == limit { break }
+            }
+            if page.count < pageSize { break }
+            offset += pageSize
+        }
+        return found
+    }
+
     /// Extracts a snippet of text around the first occurrence of `query` in `text`.
     /// Returns nil if no match is found. HTML is stripped before extraction.
     static func extractSnippet(from text: String, query: String, maxLength: Int = 120) -> String? {

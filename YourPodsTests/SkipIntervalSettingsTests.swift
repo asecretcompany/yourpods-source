@@ -9,8 +9,8 @@ import MediaPlayer
 @MainActor
 final class SkipIntervalSettingsTests: XCTestCase {
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "skipForwardSeconds")
         UserDefaults.standard.removeObject(forKey: "skipBackwardSeconds")
         UserDefaults.standard.removeObject(forKey: "skipIntroSeconds")
@@ -20,7 +20,7 @@ final class SkipIntervalSettingsTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "skipForwardSeconds")
         UserDefaults.standard.removeObject(forKey: "skipBackwardSeconds")
         UserDefaults.standard.removeObject(forKey: "skipIntroSeconds")
@@ -28,7 +28,7 @@ final class SkipIntervalSettingsTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func makeItem(
@@ -74,7 +74,8 @@ final class SkipIntervalSettingsTests: XCTestCase {
     // MARK: - playEpisode must call settingsResolver
     
     /// The resolver must be invoked during playEpisode so stale QueueItem
-    /// values are replaced with live settings.
+    /// values are replaced with live settings. If the resolver is never
+    /// called, these fail.
     func test_settingsResolver_isCalled_duringPlayEpisode() async {
         let audio = AudioManager()
         let item = makeItem()
@@ -91,67 +92,21 @@ final class SkipIntervalSettingsTests: XCTestCase {
                       "playEpisode MUST call settingsResolver to get fresh per-podcast settings")
     }
     
-    func test_settingsResolver_overridesStaleQueueItemSkipIntro() {
-        // Test the contract: if a resolver is set, AudioManager must use the
-        // resolved value when assigning skipIntroSeconds during playEpisode.
-        // playEpisode has not always called the resolver, which let the item's
-        // stale value (0) persist. Assert the contract at unit level instead:
+    /// The resolver's values win over both the item's (stale since it was queued) and the
+    /// previous episode's, on the real `playEpisode`.
+    func test_playEpisode_appliesTheResolvedSettings_overStaleOnes() async {
         let audio = AudioManager()
-        audio.skipIntroSeconds = 0  // as if from a stale QueueItem
-        
-        // Simulate what playEpisode SHOULD do: call resolver and apply
-        if let resolver = audio.settingsResolver {
-            let resolved = resolver(makeItem())
-            audio.skipIntroSeconds = resolved.skipIntro
-        }
-        // Without a resolver wired, skipIntroSeconds stays 0
-        
-        // The bug: skipIntroSeconds should be 30 (from resolver), but it's 0
-        // because playEpisode doesn't call the resolver yet.
-        // Wire a resolver to prove the test knows the API:
-        audio.settingsResolver = { _ in
-            return (skipIntro: 30, skipOutro: 0, speed: 1.0, skipForward: 30, skipBackward: 15)
-        }
-        
-        // Reset and re-do — this time with resolver set
-        audio.skipIntroSeconds = 0
-        if let resolver = audio.settingsResolver {
-            let resolved = resolver(makeItem())
-            audio.skipIntroSeconds = resolved.skipIntro
-        }
-        XCTAssertEqual(audio.skipIntroSeconds, 30,
-                       "After calling resolver, skipIntroSeconds should be updated to 30")
+        audio.networkMonitor = MockNetworkMonitor(isConnected: false)
+        audio.playbackRate = 2.5          // stale, from the previous episode
+        audio.skipOutroSeconds = 99       // stale
+        audio.settingsResolver = { _ in (skipIntro: 0, skipOutro: 20, speed: 1.0, skipForward: 30, skipBackward: 15) }
+
+        await audio.playEpisode(makeItem(skipOutro: 0, playbackSpeed: 1.5))   // positionSeconds 0, no skip-intro: no seek
+
+        XCTAssertEqual(audio.skipOutroSeconds, 20, "the resolver's skip-outro, not the item's 0 or the stale 99")
+        XCTAssertEqual(audio.playbackRate, 1.0, "the resolver's speed, not the item's 1.5 or the stale 2.5")
     }
-    
-    func test_settingsResolver_overridesStaleSkipOutro() {
-        let audio = AudioManager()
-        audio.settingsResolver = { _ in
-            return (skipIntro: 0, skipOutro: 20, speed: 1.0, skipForward: 30, skipBackward: 15)
-        }
-        
-        audio.skipOutroSeconds = 0
-        if let resolver = audio.settingsResolver {
-            let resolved = resolver(makeItem())
-            audio.skipOutroSeconds = resolved.skipOutro
-        }
-        XCTAssertEqual(audio.skipOutroSeconds, 20,
-                       "After calling resolver, skipOutroSeconds should be updated to 20")
-    }
-    
-    func test_settingsResolver_overridesStalePlaybackSpeed() {
-        let audio = AudioManager()
-        audio.settingsResolver = { _ in
-            return (skipIntro: 0, skipOutro: 0, speed: 1.5, skipForward: 30, skipBackward: 15)
-        }
-        
-        if let resolver = audio.settingsResolver {
-            let resolved = resolver(makeItem())
-            audio.playbackRate = resolved.speed
-        }
-        XCTAssertEqual(audio.playbackRate, 1.5,
-                       "After calling resolver, playbackRate should be updated to 1.5")
-    }
-    
+
     func test_settingsResolver_isCalledWithCorrectPodcastUrl() async {
         let audio = AudioManager()
         let targetItem = makeItem(id: "target-ep", podcastUrl: "https://example.com/target-feed")
@@ -164,6 +119,7 @@ final class SkipIntervalSettingsTests: XCTestCase {
         
         await audio.playEpisode(targetItem)
         
+        // If the resolver is never called, this is nil
         XCTAssertEqual(receivedPodcastUrl, "https://example.com/target-feed",
                        "settingsResolver should receive the QueueItem being played so it can look up per-podcast settings")
     }
@@ -253,22 +209,12 @@ final class SkipIntervalSettingsTests: XCTestCase {
                        "skipBackwardSeconds must persist across SettingsManager instances")
     }
     
-    // MARK: - executeRemoteAction reads from UserDefaults
-    
-    func test_executeRemoteAction_skipBack_usesSettingsValue() {
-        UserDefaults.standard.set(10, forKey: "skipBackwardSeconds")
-        let interval = UserDefaults.standard.object(forKey: "skipBackwardSeconds") as? Int ?? 15
-        XCTAssertEqual(interval, 10,
-                       "executeRemoteAction should read custom skip backward value from UserDefaults")
-    }
-    
-    func test_executeRemoteAction_skipForward_usesSettingsValue() {
-        UserDefaults.standard.set(45, forKey: "skipForwardSeconds")
-        let interval = UserDefaults.standard.object(forKey: "skipForwardSeconds") as? Int ?? 30
-        XCTAssertEqual(interval, 45,
-                       "executeRemoteAction should read custom skip forward value from UserDefaults")
-    }
-    
+    // MARK: - executeRemoteAction
+    //
+    // AirPods double-tap and the lock screen's previous/next move by `AudioManager.skipIntervals`, the loaded show's resolved
+    // pair: `SkipIntervalsResolutionTests.test_executeRemoteAction_movesByTheResolvedPair_notTheGlobal`, and the
+    // `executeRemoteAction` rows of `RemoteCommandActionTests.test_everyRemoteSeekEntryPoint_asksTheOwnerFirst`.
+
     // MARK: - Regression guard: direct play still applies skip intro
     
     func test_skipIntroApplied_directPlay_regressionGuard() async {
@@ -291,20 +237,19 @@ final class SkipIntervalSettingsTests: XCTestCase {
                        "Direct play without resolver must still apply QueueItem skip outro")
     }
     
-    // MARK: - setupRemoteCommands uses settings, not hardcoded values
-    
-    func test_setupRemoteCommands_usesHardcoded30_15_beforeFix() {
-        // This test documents the CURRENT (broken) behavior:
-        // setupRemoteCommands() always sets [30] and [15] regardless of settings.
-        // If these ever become dynamic, update this test to verify resolved values.
+    // MARK: - setupRemoteCommands seeds from the stored globals
+
+    /// Before anything plays there is no show to resolve, so the lock screen, CarPlay and headphones offer the listener's
+    /// global distances, not a hardcoded 30/15.
+    func test_setupRemoteCommands_seedsTheIntervals_fromTheStoredGlobals() {
+        UserDefaults.standard.set(45, forKey: "skipForwardSeconds")
+        UserDefaults.standard.set(10, forKey: "skipBackwardSeconds")
+
         let audio = AudioManager()
+
+        XCTAssertEqual(audio.skipIntervals, SkipIntervals(forward: 45, backward: 10))
         let commandCenter = MPRemoteCommandCenter.shared()
-        
-        // setupRemoteCommands runs in init(), so intervals are already set
-        // Currently hardcoded — this test PASSES now but should be updated later
-        XCTAssertEqual(commandCenter.skipForwardCommand.preferredIntervals, [NSNumber(value: 30)],
-                       "Before fix: forward interval is hardcoded to 30")
-        XCTAssertEqual(commandCenter.skipBackwardCommand.preferredIntervals, [NSNumber(value: 15)],
-                       "Before fix: backward interval is hardcoded to 15")
+        XCTAssertEqual(commandCenter.skipForwardCommand.preferredIntervals, [NSNumber(value: 45)])
+        XCTAssertEqual(commandCenter.skipBackwardCommand.preferredIntervals, [NSNumber(value: 10)])
     }
 }

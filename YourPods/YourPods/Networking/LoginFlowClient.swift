@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Manages the Nextcloud Login Flow v2 HTTP protocol.
 ///
@@ -27,14 +28,21 @@ actor LoginFlowClient {
         let appPassword: String
     }
 
-    private static let userAgent = "YourPods/1.0 (iOS)"
     static let pollInterval: Duration = .seconds(2)
+
+    /// The connection failures a poll waits out and retries; every other error ends the poll.
+    static let transientPollErrors: Set<URLError.Code> = [
+        .timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .dnsLookupFailed,
+    ]
     static let tokenTimeout: TimeInterval = 20 * 60 // 20 minutes
 
     private let session: URLSession
+    private let pollDelay: Duration
+    private let logger = Logger(subsystem: "com.yourpods", category: "sync")
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .shared, pollDelay: Duration = LoginFlowClient.pollInterval) {
         self.session = session
+        self.pollDelay = pollDelay
     }
 
     // MARK: - Initiate
@@ -50,7 +58,7 @@ actor LoginFlowClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.applyYourPodsUserAgent()
         request.setValue("true", forHTTPHeaderField: "OCS-APIREQUEST")
 
         let (data, response) = try await session.data(for: request)
@@ -63,6 +71,15 @@ actor LoginFlowClient {
 
         guard let pollURL = URL(string: decoded.poll.endpoint),
               let loginURL = URL(string: decoded.login) else {
+            throw LoginFlowError.invalidResponse
+        }
+
+        // Both URLs come from the server. Only a web URL may reach the browser sheet or the poll request:
+        // a `javascript:` or `file:` login URL must never be handed to the web authentication session.
+        let webSchemes: Set<String> = ["http", "https"]
+        guard let pollScheme = pollURL.scheme?.lowercased(), webSchemes.contains(pollScheme),
+              let loginScheme = loginURL.scheme?.lowercased(), webSchemes.contains(loginScheme) else {
+            logger.error("Login Flow initiate refused: non-web URL scheme (poll: \(pollURL.scheme ?? "none", privacy: .public), login: \(loginURL.scheme ?? "none", privacy: .public))")
             throw LoginFlowError.invalidResponse
         }
 
@@ -87,7 +104,7 @@ actor LoginFlowClient {
 
             var request = URLRequest(url: pollSession.pollEndpoint)
             request.httpMethod = "POST"
-            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            request.applyYourPodsUserAgent()
             request.setValue("true", forHTTPHeaderField: "OCS-APIREQUEST")
             request.setValue(
                 "application/x-www-form-urlencoded",
@@ -95,7 +112,18 @@ actor LoginFlowClient {
             )
             request.httpBody = "token=\(pollSession.pollToken)".data(using: .utf8)
 
-            let (data, response) = try await session.data(for: request)
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch let error as URLError where Self.transientPollErrors.contains(error.code) {
+                // One dropped connection must not end a sign-in the user may still be completing in the
+                // browser: wait and poll again until the token's deadline. A permanent failure (an untrusted
+                // certificate, an unknown host, a bad URL) and cancellation end the poll at once.
+                logger.warning("Login Flow poll failed (URLError \(error.code.rawValue, privacy: .public)); polling again")
+                try await Task.sleep(for: pollDelay)
+                continue
+            }
 
             if let http = response as? HTTPURLResponse, http.statusCode == 200 {
                 let result = try JSONDecoder().decode(PollResponse.self, from: data)
@@ -114,7 +142,7 @@ actor LoginFlowClient {
             }
 
             // 404 = user hasn't granted access yet — keep polling
-            try await Task.sleep(for: Self.pollInterval)
+            try await Task.sleep(for: pollDelay)
         }
 
         throw LoginFlowError.timeout
@@ -151,13 +179,13 @@ enum LoginFlowError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Invalid server URL."
+            return SyncErrorCopy.invalidServerURL
         case .serverRejected:
-            return "Server does not support automatic login. Use an app password instead."
+            return NetworkErrorCopy.loginFlowServerRejected
         case .invalidResponse:
-            return "Unexpected response from server."
+            return NetworkErrorCopy.loginFlowInvalidResponse
         case .timeout:
-            return "Login timed out. Please try again."
+            return NetworkErrorCopy.loginFlowTimeout
         }
     }
 }

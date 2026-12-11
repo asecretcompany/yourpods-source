@@ -1,0 +1,9 @@
+{
+  "endpoint": "POST /api/yourpods/settings/profile/fork",
+  "contract": "SYNC_CONTRACT.md §3 client rules 4 and 6",
+  "note": "Copies one profile's settings and its per-podcast overrides into a new profile name. camelCase only: the handler decodes with encoding/json, so snake_case `source_profile` and `new_profile` match no field, the new name is empty and the answer is a 400. That is why this file has no legacySnake and is not in the server's casing-parity test; the server's contract test posts it. The body shape is not written out in SYNC_CONTRACT (§3 rule 4 says only that the fork is Pro-gated, like the settings pull and push). It is what iOS sends: {sourceProfile, newProfile} through its camelCase encoder (YourPodsProClient.forkProfile). Both names are real fork names, not the default partition: §3 rule 6 reads an empty sourceProfile and the tier-branded names as one default partition, so a fixture that forked from the default could not show a lost sourceProfile. Success is a 201.",
+  "canonical": {
+    "sourceProfile": "home",
+    "newProfile": "commute"
+  }
+}

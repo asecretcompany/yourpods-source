@@ -9,6 +9,11 @@ import CoreData
 /// 3. mergeChanges(fromContextDidSave:) replaces refreshAllFromStore
 /// 4. Skipped playing episode action is returned, not dropped
 /// 5. Chunked GUID fetch for large arrays
+///
+/// The test class is `@MainActor` (Swift 6 mode): the main context and the models read from it
+/// never leave the main actor. `SyncStore` is an actor, so every `await store.…` call still
+/// runs on the actor's own executor, exactly as before.
+@MainActor
 final class SyncStoreFixTests: XCTestCase {
 
     private var container: ModelContainer!
@@ -41,15 +46,13 @@ final class SyncStoreFixTests: XCTestCase {
     /// This requires the main context to have a merge policy set.
     func test_mainContextSave_succeeds_whenBackgroundSavedSameRow_withMergePolicy() async throws {
         // Apply merge policy to main context (the fix)
-        let mainContext = await MainActor.run { container.mainContext }
-        await MainActor.run { mainContext.applyObjectTrumpMergePolicy() }
+        let mainContext = container.mainContext
+        mainContext.applyObjectTrumpMergePolicy()
 
         // Seed a podcast on main
-        await MainActor.run {
-            let podcast = Podcast(url: "https://example.com/feed", title: "Seed")
-            mainContext.insert(podcast)
-            try! mainContext.save()
-        }
+        let podcast = Podcast(url: "https://example.com/feed", title: "Seed")
+        mainContext.insert(podcast)
+        try! mainContext.save()
 
         // Modify on background (SyncStore)
         let store = SyncStore(container: container)
@@ -59,12 +62,10 @@ final class SyncStoreFixTests: XCTestCase {
         XCTAssertTrue(updated)
 
         // Now modify the SAME row on main and save — must not crash
-        let mainSaved = await MainActor.run {
-            let descriptor = FetchDescriptor<Podcast>()
-            let podcasts = try! mainContext.fetch(descriptor)
-            podcasts.first?.title = "Main Title"  // Same field = guaranteed conflict
-            return mainContext.safeSave()
-        }
+        let descriptor = FetchDescriptor<Podcast>()
+        let podcasts = try! mainContext.fetch(descriptor)
+        podcasts.first?.title = "Main Title"  // Same field = guaranteed conflict
+        let mainSaved = mainContext.safeSave()
         XCTAssertTrue(mainSaved, "Main context save must succeed with merge policy set — would crash without it")
     }
 
@@ -74,29 +75,28 @@ final class SyncStoreFixTests: XCTestCase {
     /// changes via NSManagedObjectContext.mergeChanges(fromContextDidSave:)
     /// without calling refreshAllObjects().
     func test_mainContext_seesBackgroundChanges_viaMergeNotification() async throws {
-        let mainContext = await MainActor.run { container.mainContext }
-        await MainActor.run { mainContext.applyObjectTrumpMergePolicy() }
+        let mainContext = container.mainContext
+        mainContext.applyObjectTrumpMergePolicy()
 
         // Seed a podcast on main
-        await MainActor.run {
-            let podcast = Podcast(url: "https://example.com/feed", title: "Original")
-            mainContext.insert(podcast)
-            try! mainContext.save()
-        }
+        let podcast = Podcast(url: "https://example.com/feed", title: "Original")
+        mainContext.insert(podcast)
+        try! mainContext.save()
 
-        // Set up the merge notification listener (this is the fix being tested)
+        // Set up the merge notification listener (this is the fix being tested). The listener is
+        // `@Sendable`, so it captures the main context's Core Data context (the one thing it needs,
+        // and a `Sendable` type) rather than the non-`Sendable` SwiftData `ModelContext`.
+        let mainNSContext = mainContext.underlyingNSContext
         let expectation = expectation(description: "merge notification received")
-        let observer = await MainActor.run {
-            NotificationCenter.default.addObserver(
-                forName: .NSManagedObjectContextDidSave,
-                object: nil,
-                queue: .main
-            ) { notification in
-                guard let savedContext = notification.object as? NSManagedObjectContext,
-                      savedContext !== mainContext.underlyingNSContext else { return }
-                mainContext.underlyingNSContext?.mergeChanges(fromContextDidSave: notification)
-                expectation.fulfill()
-            }
+        let observer = NotificationCenter.default.addObserver(
+            forName: .NSManagedObjectContextDidSave,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let savedContext = notification.object as? NSManagedObjectContext,
+                  savedContext !== mainNSContext else { return }
+            mainNSContext?.mergeChanges(fromContextDidSave: notification)
+            expectation.fulfill()
         }
         defer { NotificationCenter.default.removeObserver(observer as Any) }
 
@@ -109,11 +109,9 @@ final class SyncStoreFixTests: XCTestCase {
         await fulfillment(of: [expectation], timeout: 2.0)
 
         // Main context should see the merged title WITHOUT refreshAllFromStore()
-        let title = await MainActor.run {
-            let descriptor = FetchDescriptor<Podcast>()
-            let podcasts = try! mainContext.fetch(descriptor)
-            return podcasts.first?.title
-        }
+        let descriptor = FetchDescriptor<Podcast>()
+        let podcasts = try! mainContext.fetch(descriptor)
+        let title = podcasts.first?.title
         XCTAssertEqual(title, "Merged Title",
                         "Main context must see background changes via mergeChanges notification")
     }
@@ -126,22 +124,20 @@ final class SyncStoreFixTests: XCTestCase {
         let store = SyncStore(container: container)
 
         // Insert a podcast with an episode on the background context
-        let mainContext = await MainActor.run { container.mainContext }
-        await MainActor.run {
-            let podcast = Podcast(url: "https://example.com/feed", title: "Test Pod")
-            let episode = Episode(
-                guid: "ep-playing-123",
-                title: "Currently Playing",
-                episodeDescription: "",
-                audioUrl: "https://example.com/audio.mp3",
-                pubDate: Date(),
-                durationSeconds: 3600,
-                podcast: podcast
-            )
-            mainContext.insert(podcast)
-            mainContext.insert(episode)
-            try! mainContext.save()
-        }
+        let mainContext = container.mainContext
+        let podcast = Podcast(url: "https://example.com/feed", title: "Test Pod")
+        let episode = Episode(
+            guid: "ep-playing-123",
+            title: "Currently Playing",
+            episodeDescription: "",
+            audioUrl: "https://example.com/audio.mp3",
+            pubDate: Date(),
+            durationSeconds: 3600,
+            podcast: podcast
+        )
+        mainContext.insert(podcast)
+        mainContext.insert(episode)
+        try! mainContext.save()
 
         // Build an action map that targets the playing episode
         let actionMap: [String: EpisodeAction] = [

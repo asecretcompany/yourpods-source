@@ -1,0 +1,8 @@
+{
+  "fixture": "list-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-response.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 07d14dfe13dbdb5be52b85616c57e13f92e2ad18910626e3ca3069badeb3077b, 2071 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "server_commit_that_added_the_fixture": "542abed4d36b6af6004877c1a43388ea6227dae2",
+  "used_by": "SavedListFixtureWireTests (test_fetchList_decodesListResponse_keepsUnknownKindAndNullGuid, test_item_wireWithoutRefusedIsFalse_andAFilesRefusedSurvives, test_addItem_sendsCanonicalEpisode_withAtTopFalse_andNoAddToTop, test_addItem_nilGuid_encodesNull): the real fetchList(id:) decodes every item, plus a test-local item of unknown kind with a null guid; a wire item decodes with refused false; its 413 item is served as the stored item of the canonicalEpisode add"
+}

@@ -1,0 +1,73 @@
+{
+  "endpoint": "GET /api/yourpods/playback/current",
+  "contract": "SYNC_CONTRACT.md §1 rule 4 and the fallback marker, §1.1 (clientUpdatedAt), §1.5 server rule 7 (version), §8.3 (no favorited, no hidden)",
+  "note": "Four answers, each a 200. The row is wrapped in `state`, and `state` is null when the account has no row to offer: both shipped clients decode that wrapper (iOS ProPlaybackState, web App.tsx and Sidebar.tsx), but SYNC_CONTRACT.md does not state it, so the wrapper and the keys the contract does not name (podcastUrl, episodeGuid, durationSec, completed, title, podcastTitle, artUrl) are written from the server's API reference and those decoders, not from the contract. nowPlaying is always an explicit boolean. fallback is present only on the fallback answer (no episodeUrl asked for and no row now playing), always true there, never false. clientUpdatedAt is null on a legacy or gPodder-origin row. version is the CAS baseline. The row never carries favorited or hidden, for any tier. title, podcastTitle and artUrl are present when the server holds them, stored from a push or read from the feed, and absent otherwise; episodeGuid and durationSec are null when unknown.",
+  "responses": {
+    "nowPlaying": {
+      "status": 200,
+      "body": {
+        "state": {
+          "podcastUrl": "https://feeds.example.com/other.xml",
+          "episodeUrl": "https://cdn.example.com/ep3.mp3",
+          "episodeGuid": "guid-ep3",
+          "positionSec": 600.0,
+          "durationSec": 2400.0,
+          "nowPlaying": true,
+          "completed": false,
+          "updatedAt": "2026-06-12T10:00:00Z",
+          "clientUpdatedAt": "2026-06-12T09:59:51.077Z",
+          "version": 12,
+          "title": "Now Playing Episode",
+          "podcastTitle": "Other Show",
+          "artUrl": "https://img.example.com/other-art.jpg"
+        }
+      }
+    },
+    "fallback": {
+      "status": 200,
+      "body": {
+        "state": {
+          "podcastUrl": "https://feeds.example.com/show.xml",
+          "episodeUrl": "https://cdn.example.com/ep4.mp3",
+          "episodeGuid": "guid-ep4",
+          "positionSec": 912.0,
+          "durationSec": 3000.0,
+          "nowPlaying": false,
+          "completed": false,
+          "updatedAt": "2026-06-11T21:14:02Z",
+          "clientUpdatedAt": "2026-06-11T21:13:58.940Z",
+          "version": 5,
+          "fallback": true,
+          "title": "Part-Listened Episode",
+          "podcastTitle": "Example Show",
+          "artUrl": "https://img.example.com/art.jpg"
+        }
+      }
+    },
+    "byEpisodeUrl": {
+      "status": 200,
+      "query": "?episodeUrl=https%3A%2F%2Fcdn.example.com%2Fep5.mp3",
+      "body": {
+        "state": {
+          "podcastUrl": "https://feeds.example.com/show.xml",
+          "episodeUrl": "https://cdn.example.com/ep5.mp3",
+          "episodeGuid": "guid-ep5",
+          "positionSec": 61.5,
+          "durationSec": 1500.0,
+          "nowPlaying": false,
+          "completed": false,
+          "updatedAt": "2026-06-10T08:00:00Z",
+          "clientUpdatedAt": null,
+          "version": 1,
+          "title": "Episode Asked For",
+          "podcastTitle": "Example Show",
+          "artUrl": "https://img.example.com/art.jpg"
+        }
+      }
+    },
+    "none": {
+      "status": 200,
+      "body": { "state": null }
+    }
+  }
+}

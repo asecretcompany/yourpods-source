@@ -141,7 +141,7 @@ final class NextcloudNotesServiceTests: XCTestCase {
 
     func test_syncToNextcloud_skipsDeletedAnnotations() async {
         let deleted = makeAnnotation(noteText: "Deleted")
-        deleted.deleted = true
+        deleted.isSoftDeleted = true
 
         let result = await NextcloudNotesService.syncToNextcloud(
             annotations: [deleted],
@@ -230,5 +230,22 @@ final class NextcloudNotesServiceTests: XCTestCase {
             podcastTitle: podcastTitle,
             episodeTitle: episodeTitle
         )
+    }
+
+    // MARK: - Audit 09.6 / 09.19
+
+    func test_sanitizeFilename_dotOnlyNamesFallBack_andOtherDotsAreKept() {
+        let cases: [(input: String, expected: String)] = [
+            ("..", WireString.untitledEpisode), (".", WireString.untitledEpisode), (". .", WireString.untitledEpisode),
+            ("To be continued...", "To be continued..."), ("...And Justice", "...And Justice"), ("v1.2", "v1.2"),
+        ]
+        for c in cases { XCTAssertEqual(NextcloudNotesService.sanitizeFilename(c.input), c.expected, c.input) }
+    }
+
+    func test_listNotesRequest_asksTheServerToLeaveOutNoteBodies() throws {
+        let request = try XCTUnwrap(NextcloudNotesAPIService.listNotesRequest(base: "https://cloud.example", username: "u", password: "p"))
+        let items = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(items.contains(URLQueryItem(name: "exclude", value: "content")), "query was \(items)")
+        XCTAssertEqual(request.httpMethod, "GET")
     }
 }

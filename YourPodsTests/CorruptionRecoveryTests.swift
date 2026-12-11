@@ -20,8 +20,8 @@ final class CorruptionRecoveryTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-corruption-recovery"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -30,12 +30,12 @@ final class CorruptionRecoveryTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -45,10 +45,12 @@ final class CorruptionRecoveryTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "syncConflictCounts",
             "serverProfiles",
+            NotesLimitParking.defaultsKey,
         ]
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
     }
@@ -136,6 +138,19 @@ final class CorruptionRecoveryTests: XCTestCase {
                        "Episode action sync timestamp must be reset to 0 after store recovery")
     }
 
+    /// The Pro `/playback/recent` cursor is `lastEpisodeActionSyncToken_<profile>`: not the `lastEpisodeActionSync_` prefix
+    /// the reset above matches. Removed, never zeroed: a nil token is what requests the full pull (audit 05.1).
+    func test_storeRecovery_removesTheProDeltaCursorToken() {
+        let key = "lastEpisodeActionSyncToken_recovery-p1"
+        UserDefaults.standard.set("2026-11-01T00:00:00Z", forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+
+        YourPodsApp.clearSyncStateForStoreRecovery()
+
+        XCTAssertNil(UserDefaults.standard.string(forKey: key),
+                     "a surviving Pro cursor makes the rebuilt store's first pull a delta: its history never comes back")
+    }
+
     /// deleteStoreFiles must clear subscription URLs so loadSubscriptions starts fresh.
     func test_storeRecovery_clearsSubscriptionUrls() {
         // GIVEN: Subscription URLs exist for the active profile
@@ -153,6 +168,70 @@ final class CorruptionRecoveryTests: XCTestCase {
         // THEN: Subscription URLs should be cleared
         XCTAssertTrue(profileUrls().isEmpty,
                       "subscriptionUrls must be cleared during store recovery")
+    }
+
+    /// Recovery deletes every `Podcast` row, so every `groupId` is nil again while a group-assignment base would still
+    /// name the old folders: the next merge would read each show as ungrouped here and push the removals. Both the base
+    /// and the deliberate-empty flag go, for every profile.
+    func test_storeRecovery_clearsGroupAssignmentBaseAndFlag_forEveryProfile() {
+        let keys = ["groupAssignmentsBase_recovery-profile-a_wire", "groupAssignmentsBase_recovery-profile-b_wire-fork",
+                    "groupAssignmentsDeliberatelyEmptied_recovery-profile-a",
+                    "automaticGroupAssignments_recovery-profile-a",
+                    // A person's folder deletion waiting for its push: the folders and rows it names are gone.
+                    "groupAssignmentsDeletedGroups_recovery-profile-a"]
+        defer { for key in keys { UserDefaults.standard.removeObject(forKey: key) } }
+        for key in keys { UserDefaults.standard.set(Data("{}".utf8), forKey: key) }
+
+        YourPodsApp.clearSyncStateForStoreRecovery()
+
+        for key in keys {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key), "\(key) must be removed (not zeroed) by store recovery")
+        }
+    }
+
+    /// The park names episodes whose notes were refused for the account's episode limit. Recovery
+    /// deletes every `Annotation` row, so a surviving park would show "Some notes aren't syncing" over notes that are gone and
+    /// hold back a new note on a parked episode until some delete released it. The one blob holds every profile's park, and
+    /// goes whole: removed, never rewritten.
+    func test_storeRecovery_clearsTheNotesLimitPark_forEveryProfile() {
+        let parking = NotesLimitParking(defaults: .standard)
+        parking.park(episodeUrls: ["https://example.com/ep1.mp3"], profileId: "recovery-profile-a")
+        parking.park(episodeUrls: ["https://example.com/ep2.mp3"], profileId: "recovery-profile-b")
+        XCTAssertNotNil(UserDefaults.standard.object(forKey: NotesLimitParking.defaultsKey), "precondition: a park is stored")
+
+        YourPodsApp.clearSyncStateForStoreRecovery()
+
+        XCTAssertNil(UserDefaults.standard.object(forKey: NotesLimitParking.defaultsKey),
+                     "the notes-limit park must be removed (not zeroed) by store recovery")
+    }
+
+    /// The per-podcast settings base records what each profile's server document accepted. The overrides themselves live on
+    /// the `Podcast` rows, which recovery deletes, so a surviving base reads every rebuilt show as "cleared everything it had"
+    /// and the push-before-pull sends a `null` per key: it deletes the web's overrides. `annotationsSyncedAt_<profile>`
+    /// is a profile's notes cursor: the `Annotation` rows are gone, so a surviving cursor pulls only a delta and the notes never
+    /// come back. The cursor is per profile, so one key per wire profile goes; `lastAnnotationSyncedAt` is the retired
+    /// global cursor, which nothing reads or writes any more and which is removed so it does not linger. All of them go, for
+    /// every wire profile; removed, never zeroed.
+    func test_storeRecovery_clearsThePerPodcastSettingsBaseAndTheNotesCursor_forEveryWireProfile() {
+        let keys = ["proPodcastSettingsBase_recovery-wire-a", "proPodcastSettingsBase_recovery-wire-b",
+                    "proPodcastSettingsBasePromotions_recovery-wire-a", "proPodcastSettingsBasePromotions_recovery-wire-b",
+                    SettingsManager.annotationsCursorKey(profileId: "recovery-wire-a"),
+                    SettingsManager.annotationsCursorKey(profileId: "recovery-wire-b"),
+                    "lastAnnotationSyncedAt"]
+        defer { for key in keys { UserDefaults.standard.removeObject(forKey: key) } }
+        UserDefaults.standard.set(Data("{}".utf8), forKey: keys[0])
+        UserDefaults.standard.set(Data("{}".utf8), forKey: keys[1])
+        UserDefaults.standard.set(3, forKey: keys[2])
+        UserDefaults.standard.set(3, forKey: keys[3])
+        UserDefaults.standard.set("2026-10-22T10:00:00.000001Z", forKey: keys[4])
+        UserDefaults.standard.set("2026-10-22T11:00:00.000001Z", forKey: keys[5])
+        UserDefaults.standard.set("2026-10-22T09:00:00.000001Z", forKey: keys[6])
+
+        YourPodsApp.clearSyncStateForStoreRecovery()
+
+        for key in keys {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key), "\(key) must be removed (not zeroed) by store recovery")
+        }
     }
 
     /// After clearSyncStateForStoreRecovery, loadSubscriptions should show empty library.

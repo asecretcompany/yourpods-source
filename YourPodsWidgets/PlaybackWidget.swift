@@ -3,40 +3,31 @@ import SwiftUI
 import AppIntents
 import OSLog
 
-// MARK: - Availability-guarded accented rendering helpers (iOS 18+, deployment target iOS 17)
+// MARK: - Accented rendering helpers
+//
+// These were `#available(iOS 18.0, *)` guards with an unchanged-`self` fallback,
+// written when the deployment target was iOS 17. The floor is iOS 18, so the
+// fallback had not run in any shipped build; it was removed on 2026-08-31 along
+// with the rest of the dead guards (`DeploymentFloorGuardTests`).
+//
+// ⚠️ Never apply any of these to the *label* of a `Button(intent:)`, `Link` or
+// `Toggle` — `widgetAccentedRenderingMode` silently kills the tap region
+// (FB15152620, broke several builds). `WidgetInteractivityGuardTests` enforces it.
 
 private extension Image {
-    /// Preserve full color for artwork images in iOS 18+ accented widget mode.
-    /// Falls through unchanged on iOS 17.
-    @ViewBuilder
+    /// Preserve full color for artwork images in accented widget mode.
     func accentedFullColor() -> some View {
-        if #available(iOS 18.0, *) {
-            self.widgetAccentedRenderingMode(.fullColor)
-        } else {
-            self
-        }
+        self.widgetAccentedRenderingMode(.fullColor)
     }
 
-    /// Desaturate SF Symbols to blend with accented widget tint in iOS 18+.
-    /// Falls through unchanged on iOS 17.
-    @ViewBuilder
+    /// Desaturate SF Symbols to blend with the accented widget tint.
     func accentedDesaturated() -> some View {
-        if #available(iOS 18.0, *) {
-            self.widgetAccentedRenderingMode(.accentedDesaturated)
-        } else {
-            self
-        }
+        self.widgetAccentedRenderingMode(.accentedDesaturated)
     }
 
-    /// Desaturate placeholder icons in iOS 18+ accented widget mode.
-    /// Falls through unchanged on iOS 17.
-    @ViewBuilder
+    /// Desaturate placeholder icons in accented widget mode.
     func accentedDesat() -> some View {
-        if #available(iOS 18.0, *) {
-            self.widgetAccentedRenderingMode(.desaturated)
-        } else {
-            self
-        }
+        self.widgetAccentedRenderingMode(.desaturated)
     }
 }
 
@@ -69,37 +60,14 @@ struct PlaybackTimelineProvider: TimelineProvider {
             "⟦widget-render⟧ build=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0", privacy: .public)")
 
         let data = ComplicationDataStore.shared.read()
-        
-        if data.isPlaying, data.durationSeconds > 0 {
-            // When playing, project progress forward so the widget shows
-            // the progress bar advancing without needing constant reloads.
-            // Generate entries every 30 seconds for the next 12 minutes.
-            var entries: [PlaybackEntry] = []
-            let now = Date()
-            let intervalSeconds = 30
-            let maxEntries = 24
-            
-            for i in 0..<maxEntries {
-                let futureDate = now.addingTimeInterval(Double(i * intervalSeconds))
-                var projected = data
-                let projectedPosition = data.positionSeconds + (i * intervalSeconds)
-                projected.positionSeconds = min(projectedPosition, data.durationSeconds)
-                entries.append(PlaybackEntry(date: futureDate, data: projected))
-                
-                // Stop projecting past the end of the episode
-                if projectedPosition >= data.durationSeconds { break }
-            }
-            
-            // .atEnd: WidgetKit will request a new timeline when the last
-            // entry expires, or sooner if reloadTimelines is called.
-            let timeline = Timeline(entries: entries, policy: .atEnd)
-            completion(timeline)
-        } else {
-            // Not playing — single entry, reload only when app pushes.
-            let entry = PlaybackEntry(date: Date(), data: data)
-            let timeline = Timeline(entries: [entry], policy: .never)
-            completion(timeline)
-        }
+        let now = Date()
+
+        // One entry, whose progress runs on its own clock while playing. See
+        // `PlaybackTimelinePlan` for why this is never a projected series.
+        let entry = PlaybackEntry(date: now, data: data)
+        let policy: TimelineReloadPolicy = PlaybackTimelinePlan.refreshDate(for: data, at: now)
+            .map { .after($0) } ?? .never
+        completion(Timeline(entries: [entry], policy: policy))
     }
 }
 
@@ -136,10 +104,29 @@ private func progressFraction(_ data: ComplicationData) -> Double {
     return min(max(Double(data.positionSeconds) / Double(data.durationSeconds), 0), 1)
 }
 
+/// The progress bar: it advances on its own clock while playing, and is static otherwise.
+private struct PlaybackProgressBar: View {
+    let data: ComplicationData
+    let entryDate: Date
+
+    var body: some View {
+        if let interval = PlaybackTimelinePlan.progressInterval(for: data, at: entryDate) {
+            ProgressView(timerInterval: interval, countsDown: false) {
+                EmptyView()
+            } currentValueLabel: {
+                EmptyView()
+            }
+        } else {
+            ProgressView(value: progressFraction(data))
+        }
+    }
+}
+
 // MARK: - Small Widget View
 
 struct SmallPlaybackView: View {
     let data: ComplicationData
+    var entryDate: Date = Date()
     @Environment(\.widgetRenderingMode) var renderingMode
     
     var body: some View {
@@ -180,7 +167,7 @@ struct SmallPlaybackView: View {
                     }
                     
                     // Progress bar
-                    ProgressView(value: progressFraction(data))
+                    PlaybackProgressBar(data: data, entryDate: entryDate)
                         .tint(.green)
                         .scaleEffect(y: 0.6)
                 }
@@ -212,6 +199,8 @@ struct SmallPlaybackView: View {
 struct MediumPlaybackView: View {
     let data: ComplicationData
     var entryDate: Date = Date()
+    /// The listener's skip intervals, for the buttons' glyphs and VoiceOver labels.
+    var skip = ComplicationDataStore.shared.readSkipIntervals()
     
     var body: some View {
         if let title = data.nowPlayingTitle {
@@ -236,17 +225,14 @@ struct MediumPlaybackView: View {
                     
                     // Progress
                     VStack(spacing: 2) {
-                        ProgressView(value: progressFraction(data))
+                        PlaybackProgressBar(data: data, entryDate: entryDate)
                             .tint(.green)
-                        
+
                         HStack {
-                            if data.isPlaying, data.durationSeconds > 0 {
-                                // Live-updating elapsed time (same mechanism as Dynamic Island).
-                                // Start the interval at (entryDate - positionSeconds) so the
-                                // timer displays the current position and counts up from there.
-                                let playbackStart = entryDate.addingTimeInterval(-Double(data.positionSeconds))
-                                let playbackEnd = playbackStart.addingTimeInterval(Double(data.durationSeconds))
-                                Text(timerInterval: playbackStart...playbackEnd, countsDown: false)
+                            if let interval = PlaybackTimelinePlan.progressInterval(for: data, at: entryDate) {
+                                // Live-updating elapsed time (same mechanism as Dynamic Island),
+                                // on the same clock as the progress bar.
+                                Text(timerInterval: interval, countsDown: false)
                                     .font(.system(size: 9))
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
@@ -275,13 +261,13 @@ struct MediumPlaybackView: View {
                     // the action via .onOpenURL → LiveActivityService.handleURL.
                     HStack(spacing: 16) {
                         Button(intent: WidgetSkipBackwardIntent()) {
-                            Image(systemName: "gobackward.15")
+                            Image(systemName: skip.symbolName(.backward))
                                 .font(.title3)
                                 .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
                         .frame(minWidth: 36, minHeight: 36)
-                        .accessibilityLabel("Skip back 15 seconds")
+                        .accessibilityLabel("Skip back \(skip.backward) seconds")
 
                         Button(intent: WidgetTogglePlayIntent()) {
                             Image(systemName: data.isPlaying ? "pause.circle.fill" : "play.circle.fill")
@@ -293,13 +279,13 @@ struct MediumPlaybackView: View {
                         .accessibilityLabel(data.isPlaying ? "Pause" : "Play")
 
                         Button(intent: WidgetSkipForwardIntent()) {
-                            Image(systemName: "goforward.30")
+                            Image(systemName: skip.symbolName(.forward))
                                 .font(.title3)
                                 .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
                         .frame(minWidth: 36, minHeight: 36)
-                        .accessibilityLabel("Skip forward 30 seconds")
+                        .accessibilityLabel("Skip forward \(skip.forward) seconds")
                     }
                 }
                 
@@ -401,8 +387,9 @@ struct LargePlaybackView: View {
 private func artworkImage(path: String?, size: CGFloat?) -> some View {
     // Decode downsampled to the on-screen pixel size (~3x for retina widgets) so
     // the widget never materializes a full-resolution bitmap and blows its memory
-    // budget. nil size = full-bleed small-widget background; 600px covers it.
-    let maxPixels = size.map { Int(($0 * 3).rounded()) } ?? 600
+    // budget. nil size = full-bleed small-widget background: the largest small
+    // widget is 170pt square, so 510px covers it at 3x.
+    let maxPixels = size.map { Int(($0 * 3).rounded()) } ?? 510
     if let path, let uiImage = WidgetArtworkLoader.downsampledImage(atPath: path, maxPixelSize: maxPixels) {
         if let size {
             Image(uiImage: uiImage)
@@ -464,7 +451,7 @@ struct PlaybackContentView: View {
     var body: some View {
         switch family {
         case .systemSmall:
-            SmallPlaybackView(data: data)
+            SmallPlaybackView(data: data, entryDate: entryDate)
         case .systemMedium:
             MediumPlaybackView(data: data, entryDate: entryDate)
         case .systemLarge:

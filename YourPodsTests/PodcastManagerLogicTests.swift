@@ -14,8 +14,8 @@ final class PodcastManagerLogicTests: XCTestCase {
     /// Profile ID used by tests — set up and torn down each run.
     private let testProfileId = "test-profile-pm-logic"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         
         // Clear test data BEFORE creating the manager
         clearTestDefaults()
@@ -31,12 +31,12 @@ final class PodcastManagerLogicTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -54,6 +54,23 @@ final class PodcastManagerLogicTests: XCTestCase {
         }
     }
     
+    // MARK: - Listening-stats cache follows the profile (audit 10.3)
+
+    func test_switchActiveProfile_dropsTheListeningStatsCache_onlyWhenTheProfileChanges() {
+        let other = "test-profile-pm-logic-other"
+        defer {
+            manager.switchActiveProfile(to: testProfileId)
+            manager.clearProfileData(profileId: other)
+            ListeningStatsService.clearCache()
+        }
+        ListeningStatsService.saveToCache(.empty)
+        manager.switchActiveProfile(to: testProfileId)          // the resident profile: nothing changes
+        XCTAssertNotNil(ListeningStatsService.loadFromCache(), "re-activating the same profile keeps its cache")
+        manager.switchActiveProfile(to: other)
+        XCTAssertNil(ListeningStatsService.loadFromCache(),
+                     "another profile's listening stats must not be shown or spoken after a switch")
+    }
+
     // MARK: - Helpers
     
     /// Insert a podcast + episodes directly into SwiftData (bypasses RSS fetch).
@@ -181,6 +198,348 @@ final class PodcastManagerLogicTests: XCTestCase {
         XCTAssertEqual(episode.listenedSeconds, 1200)
     }
     
+    // MARK: - updateEpisodeProgressByGuid (watch position path)
+    //
+    // This is a repeating @MainActor path: PlayerManager.updateProgress calls it
+    // unconditionally from the WatchConnectivity "update_progress" handler, every 10—30s
+    // for a whole Watch playback session. It used to walk every subscribed podcast's
+    // episodes, faulting the library; it is now a bounded predicate fetch. These pin the
+    // behaviour that rewrite had to preserve — they are characterization tests, and they
+    // passed before the rewrite as well as after, which is the point.
+
+    func test_updateEpisodeProgressByGuid_forwardOnly_ignoresAPositionBehindTheStoredValue() {
+        let podcast = insertPodcast(url: "https://example.com/fwd")
+        let episode = podcast.episodes.first!
+        episode.listenedSeconds = 900
+
+        manager.updateEpisodeProgressByGuid(episodeGuid: episode.guid, position: 300, forwardOnly: true)
+
+        XCTAssertEqual(episode.listenedSeconds, 900,
+                       "a watch position behind the stored value must never rewind progress")
+    }
+
+    func test_updateEpisodeProgressByGuid_forwardOnly_acceptsAPositionAhead() {
+        let podcast = insertPodcast(url: "https://example.com/fwd2")
+        let episode = podcast.episodes.first!
+        episode.listenedSeconds = 300
+
+        manager.updateEpisodeProgressByGuid(episodeGuid: episode.guid, position: 900, forwardOnly: true)
+
+        XCTAssertEqual(episode.listenedSeconds, 900)
+    }
+
+    /// EDGE: the lookup is scoped to SUBSCRIBED podcasts. An episode sitting in the store
+    /// under a podcast this profile is not subscribed to must not be written to — a bare
+    /// `FetchDescriptor<Episode>` would happily find it.
+    func test_updateEpisodeProgressByGuid_ignoresEpisodeOfAnUnsubscribedPodcast() {
+        let stranger = Podcast(url: "https://example.com/not-subscribed", title: "Stranger")
+        context.insert(stranger)
+        let orphan = Episode(
+            guid: "orphan-guid",
+            title: "Orphan",
+            audioUrl: "https://example.com/orphan.mp3",
+            durationSeconds: 3600,
+            podcast: stranger
+        )
+        context.insert(orphan)
+        try! context.save()
+        // Deliberately NOT associated with the test profile, so it is absent from `subscriptions`.
+
+        manager.updateEpisodeProgressByGuid(episodeGuid: "orphan-guid", position: 555)
+
+        XCTAssertEqual(orphan.listenedSeconds, 0,
+                       "an unsubscribed podcast's episode is not a local match")
+    }
+
+    func test_updateEpisodeProgressByGuid_isANoOp_whenPositionIsUnchanged() {
+        let podcast = insertPodcast(url: "https://example.com/nochange")
+        let episode = podcast.episodes.first!
+        episode.listenedSeconds = 450
+
+        manager.updateEpisodeProgressByGuid(episodeGuid: episode.guid, position: 450)
+
+        XCTAssertEqual(episode.listenedSeconds, 450)
+    }
+
+    /// EDGE: an unknown guid must not write anything, and must not throw.
+    func test_updateEpisodeProgressByGuid_isANoOp_forAnUnknownGuid() {
+        let podcast = insertPodcast(url: "https://example.com/unknown")
+        let episode = podcast.episodes.first!
+        episode.listenedSeconds = 120
+
+        manager.updateEpisodeProgressByGuid(episodeGuid: "no-such-guid-anywhere", position: 999)
+
+        XCTAssertEqual(episode.listenedSeconds, 120)
+    }
+
+    // MARK: - playedStatus(forGuids:) — batched played lookup
+    //
+    // `PlayerManager.clearPlayedEpisodesFromQueue` used to call `isEpisodePlayed(guid:)`
+    // once per queue item: N unindexed full-table scans on the @MainActor, once per sync
+    // cycle (foreground AND BGTask). This is the one-scan replacement. These are
+    // characterization tests — they pin `isEpisodePlayed`'s semantics, which the batched
+    // version had to reproduce exactly, including the parts that look like bugs.
+
+    /// The whole contract in one table. The third row is the dangerous one: a guid with no
+    /// row must be ABSENT from the map, not `false`, because the caller reads absent as
+    /// "can't determine status — leave it queued". Collapsing that to `false` would make
+    /// "unknown" indistinguishable from "unplayed" and, one `== false` later, delete every
+    /// server-only queue item.
+    func test_playedStatus_forGuids_mirrorsIsEpisodePlayedForEveryRowState() {
+        let podcast = insertPodcast(url: "https://example.com/played-status", episodeCount: 2)
+        let episodes = podcast.episodes.sorted { $0.guid < $1.guid }
+        episodes[0].isPlayed = true
+        episodes[1].isPlayed = false
+        try! context.save()
+
+        let cases: [(guid: String, expected: Bool?)] = [
+            (episodes[0].guid, true),               // played row
+            (episodes[1].guid, false),              // unplayed row
+            ("no-such-guid-anywhere", nil),         // no row at all — MISSING, not false
+        ]
+
+        let status = manager.playedStatus(forGuids: cases.map(\.guid))
+
+        for testCase in cases {
+            XCTAssertEqual(status[testCase.guid], testCase.expected,
+                           "guid \(testCase.guid): a guid with no row must be absent from the map, not false — the caller cannot otherwise tell 'unplayed' from 'unknown'")
+            // Differential: the map, read the way the caller reads it, must agree with the
+            // function it replaced, for every row state.
+            XCTAssertEqual(status[testCase.guid] ?? false,
+                           manager.isEpisodePlayed(guid: testCase.guid),
+                           "guid \(testCase.guid): batched lookup diverged from isEpisodePlayed")
+        }
+    }
+
+    /// EDGE: an empty request yields an empty map — it must not seed a key per requested
+    /// guid, which is what a `reduce`-style implementation would do.
+    ///
+    /// Deliberately a narrower claim than "must not fetch at all": this assertion cannot
+    /// observe whether a fetch happened, and a test whose stated property its assertion
+    /// cannot measure is not evidence.
+    func test_playedStatus_forGuids_isEmpty_forAnEmptyRequest() {
+        insertPodcast(url: "https://example.com/played-status-empty")
+
+        XCTAssertTrue(manager.playedStatus(forGuids: []).isEmpty,
+                      "an empty guid list must produce an empty map")
+    }
+
+    /// EDGE: `isEpisodePlayed` is a BARE fetch — it is NOT subscription-scoped and it sees
+    /// unsubscribed / other-profile rows. The batched replacement deliberately keeps that,
+    /// because scoping it would change which queue items post-sync cleanup clears — a
+    /// behaviour change dressed as a performance fix. This pins the discrepancy so closing
+    /// it is a deliberate act with a red test, not a silent side effect. (Contrast
+    /// `subscribedEpisode(guid:)`, which IS scoped, because the loop it replaced was.)
+    func test_playedStatus_forGuids_seesUnsubscribedEpisodes_exactlyAsIsEpisodePlayedDoes() {
+        let stranger = Podcast(url: "https://example.com/not-subscribed", title: "Stranger")
+        context.insert(stranger)
+        let orphan = Episode(
+            guid: "orphan-played-guid",
+            title: "Orphan",
+            audioUrl: "https://example.com/orphan.mp3",
+            durationSeconds: 3600,
+            podcast: stranger
+        )
+        orphan.isPlayed = true
+        context.insert(orphan)
+        try! context.save()
+        // Deliberately NOT via `insertPodcast` — that helper is the only one that calls
+        // `associateWithCurrentProfile` + `loadSubscriptions`, and `PodcastManager.init`
+        // does not load subscriptions. So `manager.subscriptions` is EMPTY here, and that
+        // is the honest description of why a scoped implementation goes red: it returns
+        // `[:]` for every guid, not because this row is specifically excluded. It is a
+        // sound mutation detector either way — just not a test of scoping mechanics.
+
+        XCTAssertTrue(manager.isEpisodePlayed(guid: "orphan-played-guid"),
+                      "precondition: isEpisodePlayed is unscoped today — if this fails, the premise of the test below changed")
+        XCTAssertEqual(manager.playedStatus(forGuids: ["orphan-played-guid"])["orphan-played-guid"], true,
+                       "the batched lookup must be exactly as unscoped as isEpisodePlayed — adding subscription scoping here silently changes which queue items get cleared")
+    }
+
+    // MARK: - isEpisodeKnown (deep-link app-open path)
+    //
+    // `YourPodsApp`'s `.onOpenURL` handler asks this whether a shared `yourpods://episode`
+    // link names an episode this profile already has. It used to walk every subscribed
+    // podcast's to-many episodes relationship — one SwiftData fault per podcast, run inside
+    // the scene-create window on a cold launch from a link. These pin the answer the
+    // bounded lookup has to keep giving.
+
+    /// The four answers, in one table. The unsubscribed row is the one that carries the
+    /// test: `subscribedEpisode(guid:)` fetches with a bare `#Predicate` on `guid`, so
+    /// without the filter back through `subscriptions` it would report an episode belonging
+    /// to another profile — or to a podcast this profile unfollowed but whose rows were
+    /// never deleted — as "known", and route a shared link to a library sheet that cannot
+    /// show it. Mutation-checked: drop the scoping and this row goes red.
+    func test_isEpisodeKnown_isTrueOnlyForEpisodesOfSubscribedPodcasts() {
+        let podcast = insertPodcast(url: "https://example.com/known-guid-lookup")
+        let subscribedGuid = podcast.episodes.first!.guid
+
+        // In the store, deliberately NOT associated with the test profile, and inserted
+        // after insertPodcast()'s loadSubscriptions() so it never enters `subscriptions`.
+        let stranger = Podcast(url: "https://example.com/other-profile", title: "Other profile")
+        context.insert(stranger)
+        let orphan = Episode(
+            guid: "other-profile-guid",
+            title: "Belongs to a podcast this profile does not follow",
+            audioUrl: "https://example.com/other-profile.mp3",
+            durationSeconds: 3600,
+            podcast: stranger
+        )
+        context.insert(orphan)
+        try! context.save()
+
+        let cases: [(name: String, guid: String, expected: Bool)] = [
+            ("an episode of a subscribed podcast is known", subscribedGuid, true),
+            ("EDGE: an episode of an unsubscribed podcast is NOT known", "other-profile-guid", false),
+            ("EDGE: a guid that exists nowhere is not known", "no-such-guid-anywhere", false),
+            ("EDGE: an empty guid is not known", "", false),
+        ]
+
+        for testCase in cases {
+            XCTAssertEqual(manager.isEpisodeKnown(guid: testCase.guid), testCase.expected,
+                           testCase.name)
+        }
+    }
+
+    /// EDGE: the same guid under two podcasts, only one of them subscribed. The unsubscribed
+    /// copy is inserted FIRST on purpose, so a lookup that inspected only the first
+    /// candidate would resolve to the wrong row.
+    ///
+    /// It asserts the RESOLVED EPISODE, not merely `isEpisodeKnown == true`. A `true` here
+    /// would survive deleting the subscription scoping entirely — a bare fetch also returns
+    /// a non-nil candidate — so the boolean form of this test would be vacuous against the
+    /// mutation it is named for. The identity of the row is what actually distinguishes
+    /// "found the subscribed copy" from "found any copy".
+    func test_subscribedEpisode_findsTheSubscribedRow_whenAnUnsubscribedOneSharesTheGuid() {
+        let sharedGuid = "shared-across-profiles"
+
+        let stranger = Podcast(url: "https://example.com/shadow-feed", title: "Shadow")
+        context.insert(stranger)
+        context.insert(Episode(
+            guid: sharedGuid,
+            title: "Unsubscribed copy",
+            audioUrl: "https://example.com/shadow.mp3",
+            durationSeconds: 3600,
+            podcast: stranger
+        ))
+        try! context.save()
+
+        let podcast = insertPodcast(url: "https://example.com/owner-feed")
+        context.insert(Episode(
+            guid: sharedGuid,
+            title: "The subscribed copy",
+            audioUrl: "https://example.com/owner.mp3",
+            durationSeconds: 3600,
+            podcast: podcast
+        ))
+        try! context.save()
+
+        XCTAssertEqual(manager.subscribedEpisode(guid: sharedGuid)?.title, "The subscribed copy",
+                       "the subscribed copy must win even when an unsubscribed row with the same guid is fetched first")
+        XCTAssertTrue(manager.isEpisodeKnown(guid: sharedGuid),
+                      "and the boolean wrapper must agree with the episode it resolves")
+    }
+
+    /// rev-a4. A feed URL may contain `|` (URLComponents accepts it in a path), and a legacy GUID may be URL-shaped with
+    /// one. Splitting a donated `<feed>|<guid>` at its first `|` then names the wrong feed and misses, and the tap
+    /// resumes whatever is current. The feed part is escaped when the identifier is built and unescaped when it is
+    /// parsed; a composite whose head names no subscribed feed falls back to the legacy whole-string GUID lookup.
+    func test_subscribedEpisode_forMediaItemIdentifier_survivesPipesInTheFeedURLAndInLegacyGuids() {
+        let pipedFeed = insertPodcast(url: "https://host.example/a|b/feed.rss", title: "Piped", episodeCount: 1)
+        let percentFeed = insertPodcast(url: "https://host.example/c%7Cd%25/feed.rss", title: "Percent", episodeCount: 1)
+        let plainFeed = insertPodcast(url: "https://host.example/plain", title: "Plain", episodeCount: 1)
+        context.insert(Episode(guid: "g", title: "Piped episode", audioUrl: "https://host.example/1.mp3",
+                               durationSeconds: 60, podcast: pipedFeed))
+        context.insert(Episode(guid: "g", title: "Percent episode", audioUrl: "https://host.example/2.mp3",
+                               durationSeconds: 60, podcast: percentFeed))
+        let legacyGuid = "https://host.example/post|42"
+        context.insert(Episode(guid: legacyGuid, title: "Legacy URL guid", audioUrl: "https://host.example/3.mp3",
+                               durationSeconds: 60, podcast: plainFeed))
+        try! context.save()
+        let rows: [(String, String, String?)] = [
+            ("a pipe in the feed path", MediaItemReference.identifier(feedURL: pipedFeed.url, guid: "g"), "Piped episode"),
+            ("an escaped pipe and percent in the feed path",
+             MediaItemReference.identifier(feedURL: percentFeed.url, guid: "g"), "Percent episode"),
+            ("a legacy URL-shaped guid containing a pipe", legacyGuid, "Legacy URL guid"),
+            ("a subscribed feed whose episode is missing", MediaItemReference.identifier(feedURL: plainFeed.url, guid: "nope"), nil),
+        ]
+        for (label, identifier, expectedTitle) in rows {
+            XCTAssertEqual(manager.subscribedEpisode(forMediaItemIdentifier: identifier)?.title, expectedTitle, label)
+        }
+    }
+
+    /// hotpath-6: `loadSubscriptions()` runs from 20+ sites, every sync among them. It handed the player its
+    /// feed-privacy snapshot twice (the `subscriptions` observer and a `defer`); once is enough.
+    func test_loadSubscriptions_handsThePlayerItsFeedPrivacySnapshotOnce() {
+        let audio = AudioManager()
+        let player = PlayerManager(audioManager: audio)
+        manager.playerManager = player
+        insertPodcast(url: "https://example.com/privacy-snapshot")
+        let before = audio.feedPrivacyRehydrationCount
+        manager.loadSubscriptions()
+        XCTAssertEqual(audio.feedPrivacyRehydrationCount - before, 1)
+        withExtendedLifetime(player) {}
+    }
+
+    /// hotpath-6, end to end: a sync that reloads an unchanged library must cost the player nothing. Not a queue
+    /// persist, not a Now Playing rewrite (each bumps the artwork-load token and cancels an in-flight load).
+    func test_aNoChangeLoadSubscriptions_persistsNothingAndRewritesNoNowPlaying() async throws {
+        let suite = "PodcastManagerNoChange.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(QueueWriteCountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let audio = AudioManager(queueDefaults: defaults)
+        audio.feedCredentialPresenceResolver = { _ in .absent }
+        let player = PlayerManager(audioManager: audio)
+        manager.playerManager = player
+        let podcast = insertPodcast(url: "https://example.com/no-change-sync")
+        func queued(_ id: String) -> QueueItem {
+            QueueItem(id: id, title: id, podcastTitle: "P", audioUrl: "https://example.com/\(id).mp3",
+                      artworkUrl: nil, durationSeconds: 60, podcastUrl: podcast.url, pubDate: nil)
+        }
+        audio.currentItem = queued("current")
+        audio.appendToQueue([queued("next")])
+        await audio.feedPrivacyTask?.value
+        XCTAssertEqual(audio.currentItem?.isPrivateFeed, false, "scaffolding: the verdict is resolved")
+
+        let writes = defaults.queueWrites, token = audio.testableNowPlayingLoadToken
+        let calls = audio.feedPrivacyRehydrationCount
+        for _ in 0..<3 {
+            manager.loadSubscriptions()
+            await audio.feedPrivacyTask?.value
+        }
+
+        XCTAssertEqual(audio.feedPrivacyRehydrationCount - calls, 3, "one snapshot per load")
+        XCTAssertEqual(defaults.queueWrites, writes, "an unchanged library must not re-encode the queue")
+        XCTAssertEqual(audio.testableNowPlayingLoadToken, token, "an unchanged library must not rewrite Now Playing")
+        XCTAssertEqual(audio.currentItem?.isPrivateFeed, false)
+        withExtendedLifetime(player) {}
+    }
+
+    /// intents-7: a Control Center suggestion names `<feedURL>|<guid>`. With two subscribed feeds that share a GUID
+    /// (a show and its mirror), the exact pair must win even when the other feed ranks first; only a legacy bare
+    /// GUID, from a donation made by an older build, keeps the lowest-rank rule. A composite that matches nothing
+    /// resolves to nothing: falling back to the bare GUID would play the other feed's copy, the bug itself.
+    func test_subscribedEpisode_forMediaItemIdentifier_resolvesTheExactFeedAndGuidPair() {
+        let first = insertPodcast(url: "https://example.com/first-ranked", title: "First", episodeCount: 1)
+        let mirror = insertPodcast(url: "https://example.com/mirror", title: "Mirror", episodeCount: 1)
+        for podcast in [first, mirror] {
+            context.insert(Episode(guid: "shared-guid", title: "Copy in \(podcast.title)",
+                                   audioUrl: "https://example.com/\(podcast.url.hashValue).mp3",
+                                   durationSeconds: 60, podcast: podcast))
+        }
+        try! context.save()
+        let rows: [(String, String, String?)] = [
+            ("exact pair, the mirror", "https://example.com/mirror|shared-guid", "Copy in Mirror"),
+            ("exact pair, the first-ranked feed", "https://example.com/first-ranked|shared-guid", "Copy in First"),
+            ("legacy bare guid keeps the lowest rank", "shared-guid", "Copy in First"),
+            ("composite naming an unsubscribed feed", "https://example.com/gone|shared-guid", nil),
+            ("composite with a guid the feed lacks", "https://example.com/mirror|nope", nil),
+        ]
+        for (label, identifier, expectedTitle) in rows {
+            XCTAssertEqual(manager.subscribedEpisode(forMediaItemIdentifier: identifier)?.title, expectedTitle, label)
+        }
+    }
+
     func test_markEpisodeAsPlayed_setsIsPlayedAndFullPosition() {
         let podcast = insertPodcast(url: "https://example.com/feed1")
         let episode = podcast.episodes.first!
@@ -749,12 +1108,10 @@ final class PodcastManagerLogicTests: XCTestCase {
         // Move first item to end
         manager.reorderSubscriptions(from: IndexSet(integer: 0), to: 3, filteredList: list)
         
-        // The previously first item should no longer be first
-        let reloaded = manager.subscriptions
-        if reloaded.count == 3 {
-            XCTAssertNotEqual(reloaded[0].title, originalFirst,
-                              "First item should have moved after reorder")
-        }
+        // The first item moved to the end; the others keep their order
+        XCTAssertEqual(manager.subscriptions.count, 3)
+        XCTAssertEqual(manager.subscriptions.sorted { $0.sortOrder < $1.sortOrder }.map(\.title),
+                       [list[1].title, list[2].title, originalFirst])
     }
     
     // MARK: - getEpisodes
@@ -873,23 +1230,6 @@ final class PodcastManagerLogicTests: XCTestCase {
                       ".deviceWins should auto-resolve with no conflicts")
         XCTAssertEqual(episode.listenedSeconds, 1312,
                        "Local position must be preserved when device wins and is ahead")
-    }
-    
-    /// Compile-time verification that refreshAndSync accepts a strategy parameter.
-    /// We can't call it directly in unit tests (it hits RSS), but we verify the signature.
-    func test_refreshAndSync_signatureAcceptsStrategy() {
-        // This test verifies the method signature exists with the strategy parameter.
-        // The actual method can't be tested without mocking RSS, but the signature
-        // must compile for the SettingsView and HomeView fixes to work.
-        let _: (PlayerManager, DownloadManager, SettingsManager, SyncStrategy) async -> [SyncConflict] = { pm, dm, sm, strategy in
-            return await self.manager.refreshAndSync(
-                playerManager: pm,
-                downloadManager: dm,
-                settingsManager: sm,
-                strategy: strategy
-            )
-        }
-        // If this compiles, the fix is in place.
     }
     
     // MARK: - Auto-Queue Candidates (nil fallback to global default)
@@ -1103,5 +1443,81 @@ final class PodcastManagerLogicTests: XCTestCase {
         XCTAssertEqual(episode.listenedSeconds, 1800)
         // Description should be unchanged (save didn't corrupt it)
         XCTAssertTrue(episode.episodeDescription!.hasPrefix("Lorem ipsum"))
+    }
+
+    // MARK: - Reordering inside a filtered list (views-other-8)
+
+    func test_reslottedOrder_table() {
+        let full = ["A", "B", "C", "D", "E"]
+        let cases: [(label: String, visible: [String], from: Int, to: Int, expected: [String])] = [
+            // The audit's case: only B and D are visible, D dragged above B.
+            ("filter B,D: D above B", ["B", "D"], 1, 0, ["A", "D", "C", "B", "E"]),
+            ("filter B,D: B below D", ["B", "D"], 0, 2, ["A", "D", "C", "B", "E"]),
+            ("filter A,E: swap the ends", ["A", "E"], 1, 0, ["E", "B", "C", "D", "A"]),
+            // EDGE: the filter is the whole list, so it is a plain move.
+            ("whole list: E to the top", full, 4, 0, ["E", "A", "B", "C", "D"]),
+            ("whole list: A to the end", full, 0, 5, ["B", "C", "D", "E", "A"]),
+            // EDGE: a drop onto its own place changes nothing.
+            ("filter B,D: B onto itself", ["B", "D"], 0, 0, full),
+            ("filter B,D: B just after itself", ["B", "D"], 0, 1, full),
+            // EDGE: one visible podcast has nowhere to go.
+            ("filter C only", ["C"], 0, 1, full),
+            ("nothing visible", [], 0, 0, full),
+        ]
+        for c in cases {
+            let result = PodcastManager.reslottedOrder(full: full, visible: c.visible, from: IndexSet(integer: c.from), to: c.to)
+            XCTAssertEqual(result, c.expected, c.label)
+        }
+    }
+
+    /// EDGE: a visible URL the full list does not hold (a stale filter result) is kept, after the rest, and nothing is lost.
+    func test_reslottedOrder_keepsEveryPodcastExactlyOnce_evenForAnUnknownVisibleURL() {
+        let result = PodcastManager.reslottedOrder(full: ["A", "B", "C"], visible: ["B", "Z"], from: IndexSet(integer: 1), to: 0)
+        XCTAssertEqual(Set(result), ["A", "B", "C", "Z"])
+        XCTAssertEqual(result.count, 4)
+    }
+
+    /// The whole path: dragging inside a filter leaves the podcasts outside it where they were and gives every
+    /// podcast its own `sortOrder`, so clearing the filter shows the order the user built.
+    func test_reorderSubscriptions_insideAFilteredList_keepsTheRestOfTheCustomOrder() {
+        var podcasts: [String: Podcast] = [:]
+        for (index, title) in ["A", "B", "C", "D", "E"].enumerated() {
+            let podcast = Podcast(url: "https://example.com/\(title)", title: title)
+            podcast.sortOrder = index
+            context.insert(podcast)
+            podcasts[title] = podcast
+            manager.associateWithCurrentProfile(url: podcast.url)
+        }
+        try! context.save()
+        manager.loadSubscriptions()
+
+        manager.reorderSubscriptions(from: IndexSet(integer: 1), to: 0, filteredList: [podcasts["B"]!, podcasts["D"]!])
+
+        let custom = LibrarySort.sorted(manager.subscriptions, by: .custom).map(\.title)
+        XCTAssertEqual(custom, ["A", "D", "C", "B", "E"])
+        XCTAssertEqual(Set(manager.subscriptions.map(\.sortOrder)).count, 5, "no two podcasts share a sortOrder")
+    }
+
+    // MARK: - Removing the active profile (views-other-5)
+
+    /// Deleting the active profile from Edit Profile used to point `activeProfileId` at another profile without
+    /// wiring it: the removed profile's client kept syncing a library that is now Vault, and the episode-action
+    /// files stayed scoped to the deleted id.
+    func test_runAsVaultAfterActiveProfileRemoval_unwiresTheClient_andRepointsTheEpisodeActionScope() async throws {
+        let removedId = "removed-profile-\(UUID().uuidString)"
+        UserDefaults.standard.set(removedId, forKey: "activeProfileId")
+        let settings = SettingsManager()
+        manager.switchActiveProfile(to: removedId)
+        manager.setSyncClient(QueueFixSpy(), deviceId: "removed-device")
+        XCTAssertNotNil(manager.currentSyncClient, "precondition: the removed profile's client is wired")
+        XCTAssertEqual(manager.episodeActionSync.effectiveProfileId, removedId, "precondition: its scope is resident")
+
+        try await manager.runAsVaultAfterActiveProfileRemoval(settings: settings)
+
+        XCTAssertNil(manager.currentSyncClient, "a Vault library does not keep syncing against the removed profile's server")
+        XCTAssertNil(settings.activeProfileId)
+        XCTAssertEqual(manager.episodeActionSync.effectiveProfileId, "global",
+                       "episode actions are no longer written to the removed profile's files")
+        manager.episodeActionSync.deleteProfileFiles(forProfileId: removedId)
     }
 }

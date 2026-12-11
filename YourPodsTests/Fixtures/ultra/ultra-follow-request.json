@@ -1,0 +1,7 @@
+{
+  "endpoint": "PUT /api/yourpods/ultra/follows",
+  "contract": "SYNC_CONTRACT.md §10.5",
+  "note": "Processes new episodes of a podcast automatically. Idempotent: following again keeps the first follow's start time. Unfollow is DELETE /api/yourpods/ultra/follows?feedUrl=… with no body.",
+  "canonical": { "feedUrl": "https://feeds.example.com/show.xml" },
+  "legacySnake": { "feed_url": "https://feeds.example.com/show.xml" }
+}

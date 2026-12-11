@@ -1,0 +1,38 @@
+{
+  "message": "synced",
+  "count": 200,
+  "version": 7,
+  "queue": [
+    {
+      "id": "q-1",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep1.mp3",
+      "episodeGuid": "guid-ep1",
+      "sortOrder": 0,
+      "updatedAt": "2026-06-12T10:00:00Z",
+      "title": "Episode One",
+      "podcastTitle": "Example Show",
+      "artUrl": "https://img.example.com/art.jpg"
+    },
+    {
+      "id": "q-2",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep2.mp3",
+      "episodeGuid": "guid-ep2",
+      "sortOrder": 1,
+      "updatedAt": "2026-06-12T10:00:01Z",
+      "title": "",
+      "podcastTitle": "",
+      "artUrl": ""
+    }
+  ],
+  "droppedItems": [
+    {
+      "episodeUrl": "https://cdn.example.com/ep201.mp3",
+      "title": "Over-cap Episode",
+      "guid": "guid-ep201",
+      "reason": "capped"
+    }
+  ],
+  "timestamp": "2026-06-12T10:00:02Z"
+}

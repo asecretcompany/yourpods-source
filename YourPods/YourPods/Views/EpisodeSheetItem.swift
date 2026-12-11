@@ -27,8 +27,13 @@ struct EpisodeSheetItem: Identifiable {
     /// fresh sheet view rather than reusing a stale dismissed one.
     let id: String
 
-    init(episode: Episode) {
+    /// Set when the sheet was opened from an Up Next clip row (C1): the sheet then leads with a section for that clip, then the
+    /// episode's own page. Nil for every other way in.
+    let upNextClip: QueueItem?
+
+    init(episode: Episode, upNextClip: QueueItem? = nil) {
         self.episode = episode
+        self.upNextClip = upNextClip
         self.id = UUID().uuidString
     }
 }

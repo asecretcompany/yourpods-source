@@ -8,11 +8,11 @@
 /// position, duration}` — carries the answer instead of a pointer to it, so it needs no
 /// stored conflict row and cannot be resolved against the wrong episode.
 ///
-/// Every test drives the real `YourPodsProClient.resolveConflict(...)` through the shared
-/// encoder. `YourPodsProClientConflictTests.test_resolveConflictRequest_encodesCorrectly`
-/// is the counter-example: it builds its own `JSONEncoder`, so it asserts `episodeUrl`
-/// while the production encoder carries `.convertToSnakeCase` and sends `episode_url`.
-/// A DTO test that skips the client's encoder is not a wire test.
+/// Every test drives the real `YourPodsProClient.resolveConflict(...)` through the
+/// client's own encoder. A DTO test that builds its own `JSONEncoder` and re-encodes the
+/// model can never see a client-encoder bug — which is exactly how this endpoint's
+/// snake_case body stayed green for its entire broken life. `ProConflictWireFormatTests`
+/// pins the same request from the casing side.
 import XCTest
 @testable import YourPods
 
@@ -54,20 +54,11 @@ final class ConflictResolutionWireTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var session: URLSession!
     private var client: YourPodsProClient!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestBodies = []
         MockURLProtocol.requestPaths = []
         let config = URLSessionConfiguration.ephemeral
@@ -80,12 +71,12 @@ final class ConflictResolutionWireTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.requestBodies = []
         MockURLProtocol.requestPaths = []
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -105,16 +96,14 @@ final class ConflictResolutionWireTests: XCTestCase {
     }
 
     private func sentBody() throws -> [String: Any] {
-        guard let data = MockURLProtocol.requestBodies.first,
-              let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw XCTSkip("no request body captured")
-        }
-        return dict
+        let data = try XCTUnwrap(MockURLProtocol.requestBodies.first, "resolveConflict sent no request body")
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any], "the request body is not a JSON object")
     }
 
-    /// The shared encoder carries `.convertToSnakeCase`, so multi-word keys go out
-    /// snake_cased. Read either spelling so a future encoder change fails on the
-    /// *value*, not on a key name the assertion happened to hardcode.
+    /// Read either spelling so a future encoder change fails on the *value*, not on a
+    /// key name the assertion happened to hardcode. The client encodes camelCase; the
+    /// exact key set is pinned separately by
+    /// `test_resolve_sendsExactlyTheAuthoritativeShape_camelCased`.
     private func value(_ camel: String, _ snake: String, in body: [String: Any]) -> Any? {
         body[camel] ?? body[snake]
     }
@@ -174,13 +163,22 @@ final class ConflictResolutionWireTests: XCTestCase {
     }
 
     /// The literal key set, pinned. The server has to parse exactly these bytes, so the
-    /// spelling is contract, not an implementation detail — and `.convertToSnakeCase` on
-    /// the shared encoder means the keys are *not* the camelCase ones the contract prose
-    /// uses. Changing this test means the server changes with it.
-    func test_resolve_sendsExactlyTheAuthoritativeShape_snakeCased() async throws {
+    /// spelling is contract, not an implementation detail. Changing this test means the
+    /// server changes with it.
+    ///
+    /// **Was `…_snakeCased`.** This endpoint's Go tags are camelCase
+    /// (`json:"episodeUrl"`) and the shared `.convertToSnakeCase` encoder
+    /// sent `episode_url` — which answered `400 episodeUrl required` for every
+    /// request iOS ever sent. The client now
+    /// encodes with `YourPodsProClient.camelCaseEncoder()`. The server accepts both
+    /// casings permanently (rule 8) because older builds send snake_case forever, so
+    /// this is not a live-behaviour change; camelCase is the contract, and
+    /// `ProWireCasingAuditTests` allowlists the shared encoder only for endpoints
+    /// whose Go tags are genuinely snake_case.
+    func test_resolve_sendsExactlyTheAuthoritativeShape_camelCased() async throws {
         try await resolve()
         let body = try sentBody()
-        XCTAssertEqual(Set(body.keys), ["episode_url", "podcast_url", "position", "duration"])
+        XCTAssertEqual(Set(body.keys), ["episodeUrl", "podcastUrl", "position", "duration"])
     }
 
     func test_resolve_sendsNoResolutionString() async throws {
@@ -194,6 +192,38 @@ final class ConflictResolutionWireTests: XCTestCase {
     func test_resolve_postsToTheResolveEndpoint() async throws {
         try await resolve()
         XCTAssertEqual(MockURLProtocol.requestPaths.first, "/api/yourpods/sync-conflicts/resolve")
+    }
+
+    // MARK: - The side-naming shape
+
+    /// For a conflict the server RECORDED, the request names a side and carries nothing
+    /// else. The server's resolve handler runs its revalidation, its `409 conflict_stale` and
+    /// its compare-and-set only when no position is sent — so a `position` key, even one the
+    /// server would agree with, selects the unconditional write this shape exists to avoid.
+    ///
+    /// camelCase, like the explicit shape: the server's sync-conflicts handler reads
+    /// `episodeUrl` (or `episode_url`) and `resolution`.
+    func test_resolveBySide_sendsExactlyEpisodeUrlAndResolution_camelCased() async throws {
+        for side in [ConflictSide.local, .server] {
+            MockURLProtocol.requestBodies = []
+            MockURLProtocol.requestPaths = []
+
+            try await client.resolveConflict(episodeUrl: "https://example.com/ep1.mp3", resolution: side)
+
+            let body = try sentBody()
+            XCTAssertEqual(Set(body.keys), ["episodeUrl", "resolution"], "\(side)")
+            XCTAssertEqual(body["episodeUrl"] as? String, "https://example.com/ep1.mp3", "\(side)")
+            XCTAssertEqual(body["resolution"] as? String, side.rawValue, "\(side)")
+            XCTAssertEqual(MockURLProtocol.requestPaths.first, "/api/yourpods/sync-conflicts/resolve")
+        }
+    }
+
+    /// The server's vocabulary is `"local" | "server"` (`normalizeConflictSide`; `"device"`
+    /// is a legacy alias nothing should send). Pinned so a rename of the Swift case cannot
+    /// silently become a guaranteed 400.
+    func test_conflictSide_wireVocabulary() {
+        XCTAssertEqual(ConflictSide.local.rawValue, "local")
+        XCTAssertEqual(ConflictSide.server.rawValue, "server")
     }
 
     // MARK: - Episode identifier

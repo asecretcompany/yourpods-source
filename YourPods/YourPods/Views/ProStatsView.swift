@@ -19,12 +19,22 @@ struct ProStatsView: View {
     static let showsActivityList = true
 
     /// The navigation title for this view.
-    static let navigationTitleText = "Episode Activity"
+    static let navigationTitleText: LocalizedStringResource = "Episode Activity"
 
     /// Sort order for the episode activity list.
     enum ActivitySortOrder: String, CaseIterable {
         case recent = "Recent"
         case byPodcast = "By Podcast"
+
+        /// The picker's localized label; the raw value stays as the stable identity.
+        var title: LocalizedStringResource {
+            switch self {
+            case .recent: LocalizedStringResource("activity.sort.recent", defaultValue: "Recent",
+                                    comment: "Sort option on the Episode Activity screen: newest activity first, as one list.")
+            case .byPodcast: LocalizedStringResource("activity.sort.byPodcast", defaultValue: "By Podcast",
+                                       comment: "Sort option on the Episode Activity screen: activity grouped under one header per podcast.")
+            }
+        }
     }
 
     /// Sort episode actions by the given order.
@@ -91,7 +101,8 @@ struct ProStatsView: View {
                         StatCard(
                             icon: "headphones",
                             iconColor: .blue,
-                            title: "Listen Time",
+                            title: LocalizedStringResource("stats.card.listenTime", defaultValue: "Listen Time",
+                                                           comment: "Title of a listening-stats card showing how long the user listened in the selected period. Noun phrase."),
                             value: formatHours(resp.stats.totalListenTimeSec)
                         )
                         StatCard(
@@ -109,8 +120,9 @@ struct ProStatsView: View {
                         StatCard(
                             icon: "flame.fill",
                             iconColor: .red,
-                            title: "Streak",
-                            value: "\(resp.streak ?? 0) days"
+                            title: LocalizedStringResource("stats.card.streak", defaultValue: "Streak",
+                                                           comment: "Title of a listening-stats card showing the number of consecutive days the user listened. Use the same word as in 'Current Streak' and 'Longest Streak'."),
+                            value: streakText(resp.streak ?? 0)
                         )
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
@@ -119,10 +131,18 @@ struct ProStatsView: View {
                 // ── Skip Breakdown (Pro only) ─────────────────────────────
                 if resp.tier == "pro" {
                     Section("Time Saved") {
-                        StatRow(label: "Total Skipped", value: formatMins(resp.stats.totalSkippedSec ?? 0))
-                        StatRow(label: "Manual Skips", value: "\(resp.stats.manualSkipCount ?? 0) (\(formatMins(resp.stats.manualSkipsSec ?? 0)))")
-                        StatRow(label: "Auto-Skips", value: "\(resp.stats.autoSkipCount ?? 0) (\(formatMins(resp.stats.autoSkipsSec ?? 0)))")
-                        StatRow(label: "Chapter Skips", value: "\(resp.stats.chapterSkipCount ?? 0) (\(formatMins(resp.stats.chapterSkipsSec ?? 0)))")
+                        StatRow(label: LocalizedStringResource("stats.skips.total", defaultValue: "Total Skipped",
+                                                               comment: "Row label in the Pro skip breakdown: total listening time skipped in the period. The value beside it is a duration."),
+                                value: formatMins(resp.stats.totalSkippedSec ?? 0))
+                        StatRow(label: LocalizedStringResource("stats.skips.manual", defaultValue: "Manual Skips",
+                                                               comment: "Row label in the Pro skip breakdown: skips the user made with the skip buttons. The value beside it is a count and a duration."),
+                                value: "\(resp.stats.manualSkipCount ?? 0) (\(formatMins(resp.stats.manualSkipsSec ?? 0)))")
+                        StatRow(label: LocalizedStringResource("stats.skips.auto", defaultValue: "Auto-Skips",
+                                                               comment: "Row label in the Pro skip breakdown: intros and outros skipped automatically. The value beside it is a count and a duration."),
+                                value: "\(resp.stats.autoSkipCount ?? 0) (\(formatMins(resp.stats.autoSkipsSec ?? 0)))")
+                        StatRow(label: LocalizedStringResource("stats.skips.chapter", defaultValue: "Chapter Skips",
+                                                               comment: "Row label in the Pro skip breakdown: chapters the user skipped. The value beside it is a count and a duration."),
+                                value: "\(resp.stats.chapterSkipCount ?? 0) (\(formatMins(resp.stats.chapterSkipsSec ?? 0)))")
                     }
                 }
 
@@ -198,7 +218,7 @@ struct ProStatsView: View {
                 Section {
                     Picker("Sort", selection: $activitySortOrder) {
                         ForEach(ActivitySortOrder.allCases, id: \.self) { order in
-                            Text(order.rawValue).tag(order)
+                            Text(order.title).tag(order)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -222,6 +242,7 @@ struct ProStatsView: View {
                 }
             }
         }
+        .miniPlayerScrollInset()
         .navigationTitle(Self.navigationTitleText)
         .task { await loadStats() }
         .refreshable { await loadStats() }
@@ -234,7 +255,7 @@ struct ProStatsView: View {
 
     private func loadStats() async {
         guard let proClient = podcastManager.currentSyncClient as? YourPodsProClient else {
-            errorMessage = "Listening stats require a YourPods Sync account."
+            errorMessage = StatsErrorCopy.requiresAccount
             return
         }
 
@@ -259,15 +280,23 @@ struct ProStatsView: View {
     }
 
     private func formatMins(_ secs: Double) -> String {
-        let m = Int(secs) / 60
-        let s = Int(secs) % 60
-        return "\(m)m \(s)s"
+        // A stats figure is an unchecked wire double, and `Int(_:)` traps on one out of range: an unusable figure reads 0.
+        let whole = EpisodeActionSyncService.wholeSeconds(fromWire: secs) ?? 0
+        let minutes = whole / 60
+        let seconds = whole % 60
+        return String(localized: "format.duration.minutesSeconds", defaultValue: "\(minutes)m \(seconds)s",
+                      comment: "Compact duration under an hour with seconds, e.g. '4m 30s'. Argument 1 is minutes, argument 2 seconds; both positional so word order can change. Use the same abbreviations as the other compact durations.")
+    }
+
+    private func streakText(_ days: Int) -> String {
+        String(localized: "stats.streak.days", defaultValue: "\(days) days",
+               comment: "Value of a listening-stats card: the number of consecutive days the user listened, e.g. '7 days'. Plural rules live here.")
     }
 
     // MARK: - Accessibility
 
     private func dailyTrendAccessibilityLabel(_ trend: [DailyTrendEntry]) -> String {
-        let totalMins = Int(trend.reduce(0) { $0 + $1.listenTimeSec } / 60)
+        let totalMins = EpisodeActionSyncService.wholeSeconds(fromWire: trend.reduce(0) { $0 + $1.listenTimeSec } / 60) ?? 0
         let days = trend.count
         return String(localized: "a11y.stats.dailyTrendChart",
                       defaultValue: "Daily listening chart, \(days) days, \(totalMins) total minutes",
@@ -286,12 +315,16 @@ enum StatsPeriod: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
+    var label: LocalizedStringResource {
         switch self {
-        case .week: "This Week"
-        case .month: "This Month"
-        case .year: "This Year"
-        case .allTime: "All Time"
+        case .week: LocalizedStringResource("stats.period.week", defaultValue: "This Week",
+                                            comment: "Segment in the listening-stats period picker: statistics for the current week. Short segmented-control label.")
+        case .month: LocalizedStringResource("stats.period.month", defaultValue: "This Month",
+                                             comment: "Segment in the listening-stats period picker: statistics for the current month. Short segmented-control label.")
+        case .year: LocalizedStringResource("stats.period.year", defaultValue: "This Year",
+                                            comment: "Segment in the listening-stats period picker: statistics for the current year. Short segmented-control label.")
+        case .allTime: LocalizedStringResource("stats.period.allTime", defaultValue: "All Time",
+                                               comment: "Segment in the listening-stats period picker: statistics since the account began, with no date limit. Short segmented-control label.")
         }
     }
 
@@ -313,7 +346,7 @@ enum StatsPeriod: String, CaseIterable, Identifiable {
 private struct StatCard: View {
     let icon: String
     let iconColor: Color
-    let title: String
+    let title: LocalizedStringResource
     let value: String
 
     var body: some View {
@@ -332,7 +365,7 @@ private struct StatCard: View {
         .yourPodsGlass(role: .card, cornerRadius: 12)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "a11y.stats.card",
-                                   defaultValue: "\(title), \(value)",
+                                   defaultValue: "\(String(localized: title)), \(value)",
                                    comment: "VoiceOver label for a statistics card. Argument 1 is what is being measured, 2 the measurement — e.g. 'Episodes, 42'."))
     }
 }
@@ -341,7 +374,7 @@ private struct StatCard: View {
 
 /// A label-value row for skip breakdown sections.
 private struct StatRow: View {
-    let label: String
+    let label: LocalizedStringResource
     let value: String
 
     var body: some View {
@@ -355,7 +388,7 @@ private struct StatRow: View {
         // Combine label + value into one VoiceOver element: "Total Listen Time, 2h 30m"
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "a11y.stats.row",
-                                   defaultValue: "\(label), \(value)",
+                                   defaultValue: "\(String(localized: label)), \(value)",
                                    comment: "VoiceOver label for a statistics row. Argument 1 is what is being measured, 2 the measurement — e.g. 'Total Listen Time, 2h 30m'."))
     }
 }

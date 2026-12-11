@@ -51,6 +51,112 @@ final class EpisodeActionTests: XCTestCase {
         XCTAssertEqual(action?.timestamp, 1700000000)
     }
     
+    // MARK: - Real Server Timestamp Formats
+
+    /// Real gPodder backends return timezone-less timestamps (Nextcloud gpoddersync
+    /// emits PHP `format("Y-m-d\TH:i:s")`; the gpodder.net docs use `2009-12-12T09:00:00`).
+    /// A default `ISO8601DateFormatter` *requires* a timezone designator, so those
+    /// strings used to fall through to wall-clock `Date()` — making every stale
+    /// history row masquerade as "now" and overwrite newer local state.
+    func test_from_parsesRealServerTimestampFormats() {
+        // Fractional seconds truncate (`Int(timeIntervalSince1970)`), they do not round.
+        let cases: [(String, Int)] = [
+            ("2021-08-22T22:33:00", 1_629_671_580),          // Nextcloud gpoddersync (no TZ ⇒ UTC)
+            ("2009-12-12T09:00:00", 1_260_608_400),          // gpodder.net documented format
+            // Pins that an explicit offset parses at all, and is honoured rather than
+            // dropped. It does NOT guard the chain's ordering — see
+            // test_timestampFormatters_eachAcceptsOnlyItsOwnShape for that.
+            ("2009-12-12T09:00:00+01:00", 1_260_604_800),
+            ("2023-11-14T22:13:20Z", 1_700_000_000),         // existing Z-suffixed case
+            ("2023-11-14T22:13:20.500Z", 1_700_000_000),     // fractional seconds truncate
+        ]
+        for (wire, expected) in cases {
+            let action = EpisodeAction.from(
+                json: ["podcast": "p", "episode": "e", "action": "play", "timestamp": wire]
+            )
+            XCTAssertEqual(action?.timestamp, expected, "failed for \(wire)")
+        }
+    }
+
+    // MARK: - Formatter Contract
+
+    /// What actually makes the parse chain safe is that each formatter accepts
+    /// **only its own shape** — not the order they're tried in. Asserting that
+    /// end-to-end through `parseTimestamp` cannot work: every ordering of the
+    /// current formatters produces identical results for every real input, so an
+    /// end-to-end row would pass no matter how the chain were rearranged.
+    ///
+    /// These assertions pin the contract on the formatters directly. The
+    /// load-bearing one is `isoNoTZ` rejecting offset-bearing input: `DateFormatter`
+    /// is strict on the Foundation we test against and returns nil rather than
+    /// prefix-matching away a `+01:00`. If a future Foundation reintroduces lenient
+    /// prefix matching, this fails loudly here instead of silently drifting
+    /// timestamps by an hour in production.
+    func test_timestampFormatters_eachAcceptsOnlyItsOwnShape() {
+        // (input, expectedEpoch) — nil expectation means "must refuse to parse".
+        let noTZCases: [(String, Int?)] = [
+            ("2009-12-12T09:00:00", 1_260_608_400),   // its own shape
+            ("2009-12-12T09:00:00+01:00", nil),       // must NOT swallow the offset
+            ("2009-12-12T09:00:00-0800", nil),
+            ("2009-12-12T09:00:00Z", nil),
+            ("2009-12-12T09:00:00.500Z", nil),
+        ]
+        assertFormatterShape(
+            noTZCases, name: "isoNoTZ",
+            parse: { EpisodeAction.isoNoTZ.date(from: $0) }
+        )
+
+        let withTZCases: [(String, Int?)] = [
+            ("2023-11-14T22:13:20Z", 1_700_000_000),      // its own shape
+            ("2009-12-12T09:00:00+01:00", 1_260_604_800), // offsets are honoured, not dropped
+            ("2009-12-12T09:00:00", nil),                 // no TZ designator
+            ("2023-11-14T22:13:20.500Z", nil),            // fractional needs the other formatter
+        ]
+        assertFormatterShape(
+            withTZCases, name: "isoWithTZ",
+            parse: { EpisodeAction.isoWithTZ.date(from: $0) }
+        )
+
+        let fractionalCases: [(String, Int?)] = [
+            ("2023-11-14T22:13:20.500Z", 1_700_000_000),  // its own shape
+            ("2023-11-14T22:13:20Z", nil),                // no fractional part
+            ("2009-12-12T09:00:00", nil),
+        ]
+        assertFormatterShape(
+            fractionalCases, name: "isoWithTZFractional",
+            parse: { EpisodeAction.isoWithTZFractional.date(from: $0) }
+        )
+    }
+
+    private func assertFormatterShape(
+        _ cases: [(String, Int?)],
+        name: String,
+        parse: (String) -> Date?,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for (input, expected) in cases {
+            let parsed = parse(input).map { Int($0.timeIntervalSince1970) }
+            XCTAssertEqual(
+                parsed, expected,
+                "\(name) mis-parsed '\(input)' — expected "
+                    + (expected.map(String.init) ?? "nil (must refuse)")
+                    + ", got " + (parsed.map(String.init) ?? "nil"),
+                file: file, line: line
+            )
+        }
+    }
+
+    /// EDGE: an unparseable timestamp must sort OLDEST so it can never outrank
+    /// local state in the staleness guard, nor drag the since-cursor forward.
+    func test_from_garbledTimestamp_neverOutranksLocalState() {
+        let action = EpisodeAction.from(
+            json: ["podcast": "p", "episode": "e", "action": "play", "timestamp": "not-a-date"]
+        )
+        XCTAssertEqual(action?.timestamp, 0,
+                       "unparseable timestamps must sort OLDEST, never default to now")
+    }
+
     func test_toUploadJSON_includesRequiredFields() {
         let action = EpisodeAction(
             podcast: "https://example.com/feed",

@@ -1,0 +1,33 @@
+{
+  "queue": [
+    {
+      "id": "7f3c2a91-4b6e-4d18-9c05-2e8a1f6b3d47",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+      "episodeUrl": "https://cdn.example.com/412.mp3",
+      "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion",
+      "podcastTitle": "The Long Road",
+      "artUrl": "https://cdn.example.com/long-road.jpg",
+      "sortOrder": 1,
+      "updatedAt": "2026-10-23T16:20:00.482913Z",
+      "duration": 3600,
+      "pubDate": "2026-10-05T07:00:00Z"
+    },
+    {
+      "id": "c91e4b07-2d5a-4f63-8b1e-6a0d3c9f7e25",
+      "podcastUrl": "https://feeds.example.com/night-shift.xml",
+      "episodeUrl": "https://cdn.example.com/night-shift-88.mp3",
+      "episodeGuid": "ns-88",
+      "title": "88: Graveyard Hours",
+      "podcastTitle": "Night Shift",
+      "artUrl": "https://cdn.example.com/night-shift.jpg",
+      "sortOrder": 2,
+      "updatedAt": "2026-10-23T16:20:00.482913Z",
+      "positionSec": 610,
+      "durationSec": 2700,
+      "nowPlaying": false
+    }
+  ],
+  "version": 7,
+  "timestamp": "2026-10-23T16:21:04.118302Z"
+}

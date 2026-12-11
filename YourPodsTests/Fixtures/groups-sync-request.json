@@ -1,0 +1,12 @@
+{
+  "endpoint": "POST /api/yourpods/groups/sync?profileName=yourpodspro",
+  "contract": "SYNC_CONTRACT.md §4.1",
+  "note": "camelCase only: the handler decodes with encoding/json alone and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test. A full replace of the partition's group definitions. profileName is canonicalized: \"\", yourpodssync and yourpodspro are one partition. Send the wrapped form; the bare array is legacy and cannot carry baseVersion or allowEmpty. baseVersion is the groupsVersion of the last GET /groups or successful push (0 against an account that has never written groups); a mismatch is 409 version_conflict with the current groups in the body. iconName and colorHex may be null.",
+  "canonical": {
+    "groups": [
+      { "id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", "name": "News", "sortOrder": 0, "iconName": "newspaper", "colorHex": "#FF9500" },
+      { "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "name": "Comedy", "sortOrder": 1, "iconName": null, "colorHex": null }
+    ],
+    "baseVersion": 0
+  }
+}

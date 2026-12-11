@@ -39,6 +39,16 @@ struct GpodderActivityView: View {
     enum SortOrder: String, CaseIterable {
         case recent = "Recent"
         case podcast = "By Podcast"
+
+        /// The picker's localized label; the raw value stays as the stable identity.
+        var title: LocalizedStringResource {
+            switch self {
+            case .recent: LocalizedStringResource("activity.sort.recent", defaultValue: "Recent",
+                                    comment: "Sort option on the Episode Activity screen: newest activity first, as one list.")
+            case .podcast: LocalizedStringResource("activity.sort.byPodcast", defaultValue: "By Podcast",
+                                       comment: "Sort option on the Episode Activity screen: activity grouped under one header per podcast.")
+            }
+        }
     }
 
     private var actions: [EpisodeAction] {
@@ -81,6 +91,7 @@ struct GpodderActivityView: View {
                     }
                     .disabled(isRefreshing)
                     .accessibilityLabel(isRefreshing ? "Syncing episode activity" : "Refresh episode activity")
+                    .macTooltip(isRefreshing ? "Syncing episode activity" : "Refresh episode activity")
                 }
             }
 
@@ -88,7 +99,7 @@ struct GpodderActivityView: View {
             Section {
                 Picker("Sort", selection: $sortOrder) {
                     ForEach(SortOrder.allCases, id: \.self) { order in
-                        Text(order.rawValue).tag(order)
+                        Text(order.title).tag(order)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -111,6 +122,7 @@ struct GpodderActivityView: View {
                 }
             }
         }
+        .miniPlayerScrollInset()
         .navigationTitle("Episode Activity")
     }
 
@@ -121,12 +133,15 @@ struct GpodderActivityView: View {
             // actions in isolation advances the delta cursor for a window whose playback
             // and queue changes were never applied, so the rest of that window is not
             // re-offered on the next sync.
-            _ = await podcastManager.refreshAndSync(
+            // Under Ask the conflicts come back to the caller; dropping them would never show the sheet.
+            let strategy = settings.syncConflictStrategy
+            let conflicts = await podcastManager.refreshAndSync(
                 playerManager: playerManager,
                 downloadManager: downloadManager,
                 settingsManager: settings,
-                strategy: settings.syncConflictStrategy
+                strategy: strategy
             )
+            playerManager.deliverConflicts(conflicts, strategy: strategy)
             isRefreshing = false
         }
     }
@@ -273,7 +288,8 @@ struct EpisodeActionRow: View {
 
         // Progress
         if let position = action.position, let total = action.total, total > 0 {
-            let pct = min(100, Int(Double(position) / Double(total) * 100))
+            // Clamped before the conversion: a gPodder `position` is an unbounded wire `Int`, and `Int(_:)` traps on the product.
+            let pct = Int(min(100, max(0, Double(position) / Double(total) * 100)))
             parts.append(String(localized: "a11y.activity.percent",
                                 defaultValue: "\(pct) percent",
                                 comment: "VoiceOver: how far through an episode a sync record was made."))

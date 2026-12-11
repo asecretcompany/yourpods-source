@@ -14,6 +14,13 @@ struct WatchChapter: Identifiable, Codable {
     let title: String
     let img: String?
     let url: String?
+
+    /// `startTime` as whole seconds, or nil when it is not a usable number of seconds. It is a feed's chapter time relayed
+    /// by the phone, the Watch's `Int` is 32 bits, and `Int(_:)` traps on a non-finite value or one out of range.
+    var wholeStartSeconds: Int? {
+        guard startTime.isFinite, abs(startTime) <= Double(Int32.max) else { return nil }
+        return Int(startTime)
+    }
 }
 
 struct WatchEpisode: Identifiable, Codable {
@@ -31,6 +38,7 @@ struct WatchEpisode: Identifiable, Codable {
     let pubDate: Date? // Episode publish date (for Recently Updated sorting)
     let podcastTitle: String? // Podcast name (for cross-podcast display)
     let podcastArtUri: String? // Podcast artwork URL (for Recently Updated)
+    let feedUrl: String? // The podcast's feed URL (to find its login); nil from an older iPhone or saved list
 
     /// Backward-compatible decoder — new optional fields default to nil
     /// when decoding payloads from older iOS app versions or persisted data.
@@ -50,12 +58,14 @@ struct WatchEpisode: Identifiable, Codable {
         pubDate = try container.decodeIfPresent(Date.self, forKey: .pubDate)
         podcastTitle = try container.decodeIfPresent(String.self, forKey: .podcastTitle)
         podcastArtUri = try container.decodeIfPresent(String.self, forKey: .podcastArtUri)
+        feedUrl = try container.decodeIfPresent(String.self, forKey: .feedUrl)
     }
 
     init(id: String, title: String, album: String, artist: String, duration: Int,
          localPath: String?, streamUrl: String?, artUri: String?,
          isAvailableOnPhone: Bool, chapters: [WatchChapter]?, position: Int,
-         pubDate: Date? = nil, podcastTitle: String? = nil, podcastArtUri: String? = nil) {
+         pubDate: Date? = nil, podcastTitle: String? = nil, podcastArtUri: String? = nil,
+         feedUrl: String? = nil) {
         self.id = id
         self.title = title
         self.album = album
@@ -70,6 +80,19 @@ struct WatchEpisode: Identifiable, Codable {
         self.pubDate = pubDate
         self.podcastTitle = podcastTitle
         self.podcastArtUri = podcastArtUri
+        self.feedUrl = feedUrl
+    }
+
+    /// Artwork to try, best first: the episode's own image, then the podcast's
+    /// (or the other way round where the podcast is the better cue, as in
+    /// Recently Updated). A view moves to the next one when a URL won't load.
+    func artworkURLs(preferPodcastArt: Bool = false) -> [URL] {
+        let ordered = preferPodcastArt ? [podcastArtUri, artUri] : [artUri, podcastArtUri]
+        var urls: [URL] = []
+        for case let string? in ordered where !string.isEmpty {
+            if let url = URL(string: string), !urls.contains(url) { urls.append(url) }
+        }
+        return urls
     }
 
     /// Copy with a different localPath, preserving every other field.
@@ -78,7 +101,7 @@ struct WatchEpisode: Identifiable, Codable {
                      duration: duration, localPath: newLocalPath, streamUrl: streamUrl,
                      artUri: artUri, isAvailableOnPhone: isAvailableOnPhone,
                      chapters: chapters, position: position, pubDate: pubDate,
-                     podcastTitle: podcastTitle, podcastArtUri: podcastArtUri)
+                     podcastTitle: podcastTitle, podcastArtUri: podcastArtUri, feedUrl: feedUrl)
     }
 }
 
@@ -103,9 +126,13 @@ enum WatchQueueMerger {
     ///   - existing: the current in-memory episode list, consulted to preserve
     ///     watch-local state (localPath, and chapters/artUri when the payload
     ///     omits them) for items that were already present.
+    ///   - completedDownloadPath: Looks up a user download by exact episode ID for a new queue row.
     /// - Returns: the merged episode list, in payload order. Items with no
     ///   `"id"` are dropped (never crash).
-    static func merge(rawQueue: [[String: Any]], existing: [WatchEpisode]) -> [WatchEpisode] {
+    static func merge(
+        rawQueue: [[String: Any]], existing: [WatchEpisode],
+        completedDownloadPath: (String) -> String? = { _ in nil }
+    ) -> [WatchEpisode] {
         var merged: [WatchEpisode] = []
         merged.reserveCapacity(rawQueue.count)
         var droppedCount = 0
@@ -117,6 +144,7 @@ enum WatchQueueMerger {
             }
 
             let existingEpisode = existing.first(where: { $0.id == payload.id })
+            let localPath = existingEpisode == nil ? completedDownloadPath(payload.id) : existingEpisode?.localPath
 
             // Parse chapters if present (decodeQueueItem passes the raw dicts
             // through — WatchWireFormat has no chapter type of its own).
@@ -146,12 +174,14 @@ enum WatchQueueMerger {
                 album: payload.album,
                 artist: payload.artist,
                 duration: payload.duration,
-                localPath: existingEpisode?.localPath, // Keep path if we had it, otherwise nil
+                localPath: localPath,
                 streamUrl: payload.url,
                 artUri: payload.artUri ?? existingEpisode?.artUri,
                 isAvailableOnPhone: payload.isAvailableOnPhone,
                 chapters: parsedChapters ?? existingEpisode?.chapters,
-                position: effectivePosition
+                position: effectivePosition,
+                podcastArtUri: payload.podcastArtUri ?? existingEpisode?.podcastArtUri,
+                feedUrl: payload.podcastUrl ?? existingEpisode?.feedUrl
             ))
         }
 
@@ -160,5 +190,41 @@ enum WatchQueueMerger {
         }
 
         return merged
+    }
+}
+
+// MARK: - WatchQueueLoadGate
+
+/// Orders the iPhone's queue against the late arrival of the saved list.
+///
+/// `loadPersistedData` decodes the saved lists on a utility queue and applies them on main, while the
+/// iPhone's context, a `refresh_queue` reply or a background refresh can reach main first. Applying the
+/// saved list then replaced the fresher queue with an older one, and nothing applied the fresh one again.
+/// The gate does not depend on which finishes first: a queue that arrives before the saved list is applied
+/// is held (the newest one), and the load takes it back and replays it over the saved list, which is also
+/// when persisting and auto-downloading, skipped until then, finally happen. Main thread only, like the
+/// session manager state it guards.
+struct WatchQueueLoadGate {
+    /// Whether the saved list has been applied in this process. The orphan GC reads this too: before it,
+    /// the in-memory lists are not "everything we know".
+    private(set) var persistedLoaded = false
+    private var heldQueue: [[String: Any]]?
+
+    /// A queue payload arrived and is being merged into the in-memory list.
+    /// - Returns: `true` when it may be persisted and acted on (auto-downloads) now; `false` when the saved
+    ///   list has not been applied yet, in which case the payload is held for `persistedApplied()`.
+    mutating func queueArrived(_ queue: [[String: Any]]) -> Bool {
+        guard !persistedLoaded else { return true }
+        heldQueue = queue
+        return false
+    }
+
+    /// The saved list has been applied to the in-memory lists.
+    /// - Returns: the newest queue that arrived before it, to be applied again now that the saved list's
+    ///   watch-local state (downloads, positions) is there to merge into; `nil` if none did.
+    mutating func persistedApplied() -> [[String: Any]]? {
+        persistedLoaded = true
+        defer { heldQueue = nil }
+        return heldQueue
     }
 }

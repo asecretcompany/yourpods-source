@@ -13,11 +13,40 @@ protocol FeedChapterProviding: Sendable {
 
 extension EmbeddedChapterExtractor: EmbeddedChapterProviding {}
 
+/// Ultra's answer about one item's chapters file: where it is, whether the listener's settings want it first, and the length Ultra
+/// measured for the audio. Equatable so the coordinator can tell a changed answer from the one it already holds.
+struct UltraChapterChoice: Sendable, Equatable {
+    let url: String
+    let preferred: Bool
+    let measuredDurationSec: Int?
+}
+
+/// Ultra's side of the chapters, so the coordinator never names the store. Witnesses take no defaulted parameters: see the
+/// note on the `FeedChapterProviding` conformance below for the silent no-op a defaulted one causes.
+@MainActor
+protocol UltraChapterSourceProviding: AnyObject {
+    /// Whether Ultra's chapters may be shown for this item right now: Ultra is on, or the item's podcast is a showcase podcast
+    /// (the sync contract), whose ready results every YourPods account reads.
+    func servesUltraChapters(for item: QueueItem) -> Bool
+    /// Nil unless Ultra is enabled (or the item's podcast is a showcase podcast) and the item's row is ready with a chapters file;
+    /// reads the results first for a ready row without them.
+    func ultraChapterChoice(for item: QueueItem) async -> UltraChapterChoice?
+    /// Ultra's chapters from the file at `url`. The store forwards to `ChapterService.shared.fetchUltraChapters` after checking it
+    /// is enabled (it logs and returns `[]` when off: Ultra may end between the choice and the fetch).
+    func ultraChapters(url: String) async -> [Chapter]
+    /// Holds the listener's one-off pick for the item's episode.
+    func chooseChapterSource(_ source: UltraSource, for item: QueueItem)
+    /// The target a thumbs row under this item's Ultra chapters rates: nil unless Ultra is on and the item's episode is held
+    /// ready with ratings open. A clip row's is its episode's. Read inside a `TrackedValue`, so every read it makes is observable.
+    func ratingTarget(forItem item: QueueItem?, kind: UltraRatingKind) -> UltraVoteTarget?
+    /// The listener's vote book, for the chapter sheet's `\.ultraVotes` (a Mac sheet window inherits no environment).
+    var voteBook: UltraVoteBook? { get }
+}
+
 // Deliberately NOT `extension ChapterService: FeedChapterProviding {}` alone:
 // `fetchAllChapters` has a defaulted `chaptersJSON` parameter, and this repo
-// has a documented bug class (see memory notes
-// `syncclient-witness-signatures-must-match` /
-// `getcurrentplayback-protocol-witness-noop`) where a defaulted parameter on
+// has a known bug class (the SyncClient witness signatures and the
+// getCurrentPlayback protocol witness no-op) where a defaulted parameter on
 // the wrapped method can stop a same-named conformance from witnessing,
 // silently falling back to a protocol-extension no-op. Naming the witness
 // method `chapters` (not `fetchAllChapters`) and forwarding every argument
@@ -71,21 +100,21 @@ final class ChapterCoordinator {
     /// like `AudioManager.onItemChanged`/`onPositionChanged`. `attach(to:)`
     /// never reads, wraps, or replaces it, in either direction:
     /// - Lock-screen chapter artwork (deliberately NOT a title-equality
-    ///   heuristic, which couples chapter artwork to the "Publish Chapter
-    ///   Titles" setting) is driven internally by a private hook installed
-    ///   by `attach(to:)` and fired from `setCurrentIndex` ALONGSIDE this
-    ///   callback — not through it.
-    /// - No production site assigns this today: the chapter-display surfaces
-    ///   (`NowPlayingBar`, `HomeView`, `EpisodeDetailSheet`, `CarPlayService`,
-    ///   `SiriIntentHandler`) all ended up READING `visibleChapters` /
-    ///   `currentChapter` directly rather than subscribing to a callback. The
-    ///   slot is kept, and kept SAFE, for whatever future consumer does want
-    ///   the boundary event: a consumer may assign this directly — including a
-    ///   bare `= { ... }` that replaces whatever was here before — whether
-    ///   before OR after `attach(to:)` runs, and either order is harmless to
-    ///   lock-screen artwork, because artwork is not routed through this
-    ///   property. (An earlier version of `attach(to:)` chained onto this
-    ///   property directly; that meant a consumer assigning it AFTER
+    ///   heuristic, which is how Pocket Casts accidentally coupled chapter
+    ///   artwork to its "Publish Chapter Titles" setting) is driven
+    ///   internally by a private hook installed by `attach(to:)` and fired
+    ///   from `setCurrentIndex` ALONGSIDE this callback — not through it.
+    /// - CarPlay is its one consumer today: `CarPlayService
+    ///   .testableWireChapterChangedHandler()` assigns it on connect (to
+    ///   refresh the chapter buttons) and `testableUnwireChapterChangedHandler()`
+    ///   sets it to nil on disconnect. The other chapter-display surfaces
+    ///   (`NowPlayingBar`, `HomeView`, `EpisodeDetailSheet`, `SiriIntentHandler`)
+    ///   READ `visibleChapters` / `currentChapter` directly. Because the slot
+    ///   holds one closure, a second consumer assigning it would silently
+    ///   replace CarPlay's handler (see below). Either order relative to
+    ///   `attach(to:)` is harmless to lock-screen artwork, because artwork is
+    ///   not routed through this property. (An earlier version of
+    ///   `attach(to:)` chained onto this property directly; that meant a consumer assigning it AFTER
     ///   `attach(to:)` — the only order that could happen in production, since
     ///   `attach` runs first, in `YourPodsApp.init()` — would silently sever
     ///   the artwork wiring with no error. See `ChapterPlaybackWiringTests
@@ -103,11 +132,28 @@ final class ChapterCoordinator {
 
     private var loadedItemId: String?
     private var state: LoadState = .idle
+    /// Whether any load for `loadedItemId` was allowed the remote embedded read (the play path), so a reload for a source change
+    /// keeps the cold-launch seed's opt-out for a restored item that is not playing, and the play path's permission once it is.
+    private var remoteEmbeddedReadAllowed = false
+
+    /// Ultra's chapters. Held weakly: the app root owns the store.
+    @ObservationIgnored private weak var ultra: (any UltraChapterSourceProviding)?
+
+    /// The audio manager `attach(to:)` wired this coordinator to, read once after a same-item reload to put the current chapter back
+    /// (`reloadForSourceChange`). Held weakly, as `attach(to:)`'s own closures hold it; nil until attached.
+    @ObservationIgnored private weak var positionSource: AudioManager?
+
+    /// Which source `chapters` holds: `.ultra`, or `.publisher` for the embedded and feed chapters. Nil while it holds none.
+    private(set) var source: UltraSource?
+    /// The provider's answer for the loaded item, as of the last resolution (or the last files change that only moved the switch).
+    private(set) var ultraChoice: UltraChapterChoice?
+    /// Whether the publisher gives the loaded item chapters. Computed once per resolution, in `apply`, never per tick.
+    private(set) var publisherHasChapters = false
 
     /// How many times a resolution that came back with ZERO chapters may be
     /// retried within a SINGLE VISIT to an item, before this visit stops
     /// retrying. Matches this repo's existing "cap retries at 3, then stop"
-    /// convention — the same cap the audio stream-error retry uses. NOT a
+    /// convention (the audio stream-error retry cap). NOT a
     /// permanent verdict: `emptyRetryCount` resets whenever the item
     /// changes away and back (see `load(for:)`'s cross-item branch), so a
     /// later visit gets its own fresh budget. Neither extreme is acceptable
@@ -144,6 +190,11 @@ final class ChapterCoordinator {
         self.feed = feed
     }
 
+    /// Points the coordinator at Ultra's chapters, or away from them. Held weakly.
+    func setUltraProvider(_ provider: (any UltraChapterSourceProviding)?) {
+        ultra = provider
+    }
+
     var currentChapter: Chapter? {
         guard let currentIndex, chapters.indices.contains(currentIndex) else { return nil }
         return chapters[currentIndex]
@@ -169,6 +220,11 @@ final class ChapterCoordinator {
     /// titles-without-images trap for free: a feed supplying titles with no
     /// `img` can't mask embedded art, because embedded wins whenever it exists.
     ///
+    /// Ultra's chapters are a third source, placed by the listener's wanted source, which the provider's choice carries:
+    /// preferred, they come FIRST and a non-empty answer wins (the embedded read never runs); an empty or failed one falls through to
+    /// the order above. Not preferred, they are the LAST resort, after the feed. The provider is asked once per resolution, and
+    /// `source` records which one `chapters` holds. Ultra's file is JSON: no step of it reads an `AVAsset`.
+    ///
     /// Same-item semantics (deliberately never blanks `chapters`):
     /// - A call while the item is CURRENTLY resolving joins that in-flight
     ///   attempt (`Task.value`) instead of starting a redundant second fetch
@@ -185,7 +241,7 @@ final class ChapterCoordinator {
     /// Cross-item semantics (a genuine switch to a DIFFERENT item):
     /// `chapters` clears synchronously, and any still-running attempt for
     /// the OUTGOING item is cancelled. The outgoing chapters aren't merely
-    /// stale for the new item, they're WRONG — the coordinator indexes the new
+    /// stale for the new item, they're WRONG — chapter tracking indexes the new
     /// item's playback position against `chapters`, so leaving A's chapters
     /// in place while B's clock runs would resolve
     /// `currentChapter`/`onChapterChanged` against the wrong episode's
@@ -210,7 +266,7 @@ final class ChapterCoordinator {
     /// same episode in quick succession).
     ///
     /// The asymmetry runs the OTHER way too, and this is a live hazard for
-    /// the playback wiring below, not just a historical note: the ORIGINATOR's own
+    /// the playback wiring, not just a historical note: the ORIGINATOR's own
     /// cancellation DOES cancel the shared fetch for every joiner. When
     /// that happens, `markAborted` resets `state` to `.idle` and a
     /// surviving joiner's `load(for:)` call simply returns with `chapters`
@@ -221,9 +277,8 @@ final class ChapterCoordinator {
     /// genuinely fresh, unbudgeted attempt (see `markAborted`) — but the
     /// surviving joiner gets nothing from the attempt it joined. This was
     /// tolerable when written, before `load(for:)` had any production
-    /// callers; it no longer is (stale comment corrected in a later
-    /// review): `attach(to:)` (below) polls position via
-    /// `pollPosition(from:)`, which calls `load(for:)` directly, so an
+    /// callers; it no longer is: `attach(to:)` (below) polls position
+    /// via `pollPosition(from:)`, which calls `load(for:)` directly, so an
     /// originator's view disappearing mid-fetch can silently starve any
     /// joiner riding along on that same attempt. This does NOT reach CarPlay:
     /// `CarPlayService`'s `seekToPreviousChapter`/`seekToNextChapter` READ
@@ -252,18 +307,22 @@ final class ChapterCoordinator {
             loadedItemId = nil
             state = .idle
             emptyRetryCount = 0
-            setChapters([])
+            remoteEmbeddedReadAllowed = false
+            clearResolution()
             return
         }
 
         if item.id == loadedItemId {
+            // Sticky for the item's visit: once any caller has allowed the remote read (Play), a later reload for a source change
+            // may read it too, even though Play itself was a no-op for an item that had already resolved.
+            if allowRemoteEmbeddedRead { remoteEmbeddedReadAllowed = true }
             switch state {
             case .loading(let task):
                 // Join, don't duplicate. No cancellation handler here —
                 // see the doc comment above for why only the originator
                 // (below) is allowed to cancel the shared task.
                 //
-                // HAZARD FOR THE PLAYBACK WIRING: if the ORIGINATOR is cancelled while
+                // HAZARD FOR TASK 17: if the ORIGINATOR is cancelled while
                 // this joiner is still awaiting, `task` aborts (see
                 // `markAborted`) and this call returns with `chapters`
                 // unchanged — this joiner gets nothing from this attempt,
@@ -292,8 +351,9 @@ final class ChapterCoordinator {
             // Genuine switch: cancel any still-running attempt for the
             // OUTGOING item and clear immediately.
             if case .loading(let oldTask) = state { oldTask.cancel() }
-            setChapters([])
+            clearResolution()
             emptyRetryCount = 0
+            remoteEmbeddedReadAllowed = allowRemoteEmbeddedRead
         }
 
         loadGeneration += 1
@@ -302,10 +362,32 @@ final class ChapterCoordinator {
 
         let embedded = self.embedded
         let feed = self.feed
+        let ultra = self.ultra
         let task = Task<Void, Never> { [weak self] in
             guard !Task.isCancelled else {
-                self?.markAborted(generation: generation)
+                self?.markAborted(generation: generation, at: "before the first step")
                 return
+            }
+            // Ultra's answer first: whether its chapters come first, and where its file is. Nil with no provider, with Ultra off
+            // and for an item with no chapters file. Its file is JSON, so nothing here reads an AVAsset.
+            let choice = await ultra?.ultraChapterChoice(for: item)
+            guard !Task.isCancelled else {
+                self?.markAborted(generation: generation, at: "after Ultra's choice")
+                return
+            }
+            if let choice, choice.preferred {
+                let ultraChapters = await ultra?.ultraChapters(url: choice.url) ?? []
+                if !ultraChapters.isEmpty {
+                    // As below: the fetch is DONE, so deliver it; `apply`'s generation check is the correctness gate.
+                    self?.logger.info("⟦CHAPTERS⟧ source=ultra count=\(ultraChapters.count) item=\(item.id)")
+                    self?.apply(ultraChapters, source: .ultra, choice: choice, item: item, generation: generation)
+                    return
+                }
+                self?.logger.debug("⟦CHAPTERS⟧ preferred Ultra chapters came back empty item=\(item.id); falling to the publisher's")
+                guard !Task.isCancelled else {
+                    self?.markAborted(generation: generation, at: "after the preferred Ultra file")
+                    return
+                }
             }
             // Skip the embedded read only when it would be a REMOTE read
             // (undownloaded) AND the caller opted out (the cold-launch seed).
@@ -323,14 +405,14 @@ final class ChapterCoordinator {
                 // generation check remains the sole correctness gate,
                 // exactly as it is for a non-cancelled call.
                 self?.logger.info("⟦CHAPTERS⟧ source=embedded count=\(embeddedChapters.count) item=\(item.id)")
-                self?.apply(embeddedChapters, generation: generation)
+                self?.apply(embeddedChapters, source: .publisher, choice: choice, item: item, generation: generation)
                 return
             }
             guard !Task.isCancelled else {
                 // Embedded came back empty AND we've since been cancelled:
                 // don't start the feed chain's network fetch for an item
                 // nobody is looking at anymore.
-                self?.markAborted(generation: generation)
+                self?.markAborted(generation: generation, at: "after the embedded read")
                 return
             }
 
@@ -340,7 +422,25 @@ final class ChapterCoordinator {
                                                     chaptersJSON: item.chaptersJSON,
                                                     description: item.episodeDescription)
             self?.logger.info("⟦CHAPTERS⟧ source=feed count=\(feedChapters.count) item=\(item.id)")
-            self?.apply(feedChapters, generation: generation)
+            if !feedChapters.isEmpty {
+                self?.apply(feedChapters, source: .publisher, choice: choice, item: item, generation: generation)
+                return
+            }
+
+            // Ultra's chapters are the last resort when the listener wanted the publisher's and the publisher has none.
+            if let choice, !choice.preferred {
+                guard !Task.isCancelled else {
+                    self?.markAborted(generation: generation, at: "after the feed")
+                    return
+                }
+                let ultraChapters = await ultra?.ultraChapters(url: choice.url) ?? []
+                if !ultraChapters.isEmpty {
+                    self?.logger.info("⟦CHAPTERS⟧ source=ultra (last resort) count=\(ultraChapters.count) item=\(item.id)")
+                    self?.apply(ultraChapters, source: .ultra, choice: choice, item: item, generation: generation)
+                    return
+                }
+            }
+            self?.apply([], source: nil, choice: choice, item: item, generation: generation)
         }
         state = .loading(task)
 
@@ -351,7 +451,11 @@ final class ChapterCoordinator {
         }
     }
 
-    private func apply(_ newChapters: [Chapter], generation: Int) {
+    /// Lands a resolution: the chapters, which source they came from (nil for none), Ultra's answer for the item, and whether the
+    /// publisher gives it chapters. The last is computed here, once per resolution, from the item's own fields: never per position
+    /// tick and never when the switch is read.
+    private func apply(_ newChapters: [Chapter], source newSource: UltraSource?, choice: UltraChapterChoice?, item: QueueItem,
+                       generation: Int) {
         // A newer load may have started (possibly for the same item id —
         // hence comparing generation, not id; see `loadGeneration`'s doc
         // comment for the orphaned-attempt case this guards against) while
@@ -388,7 +492,13 @@ final class ChapterCoordinator {
             }
             .map(\.element)
         setChapters(sorted)
+        source = newChapters.isEmpty ? nil : newSource
+        ultraChoice = choice
+        publisherHasChapters = UltraSourceResolver.publisherHasChapters(chaptersUrl: item.chaptersUrl, chaptersJSON: item.chaptersJSON,
+                                                                        description: item.episodeDescription)
+            || (newSource == .publisher && !newChapters.isEmpty)
         state = .resolved(producedChapters: !newChapters.isEmpty)
+        trackChaptersRating(for: item)
     }
 
     /// A task bailed out early because it was cancelled before producing a
@@ -404,9 +514,20 @@ final class ChapterCoordinator {
     /// So an aborted attempt neither costs a confirmed empty resolution nor
     /// is blocked by one. Guarded by generation for the same reason `apply`
     /// is: a newer load may already have moved `state` on.
-    private func markAborted(generation: Int) {
+    private func markAborted(generation: Int, at step: String) {
         guard generation == loadGeneration else { return }
+        logger.debug("⟦CHAPTERS⟧ load aborted \(step) item=\(self.loadedItemId ?? "none")")
         state = .idle
+    }
+
+    /// Empties `chapters` and the three things that describe them (the source, Ultra's answer, the publisher flag), and the thumbs'
+    /// target. Used where the item they belong to is gone: `load(for: nil)` and a cross-item switch.
+    private func clearResolution() {
+        setChapters([])
+        source = nil
+        ultraChoice = nil
+        publisherHasChapters = false
+        chaptersRating.stop()
     }
 
     /// Structural pairing for the three sites that replace `chapters`
@@ -473,6 +594,143 @@ final class ChapterCoordinator {
         setCurrentIndex(newIndex, position: position)
     }
 
+    // MARK: - Ultra's source
+
+    /// The thumbs' target under the loaded item's chapters while they are Ultra's. `apply` starts the
+    /// tracking for the item it lands and `clearResolution` stops it; a store change that opens or closes ratings, or ends Ultra,
+    /// re-runs it through Observation. The players' chapter sheets, rebuilt on every playback tick, read the stored value.
+    @ObservationIgnored private let chaptersRating = TrackedValue<UltraVoteTarget>()
+
+    var ultraRatingTarget: UltraVoteTarget? { chaptersRating.value }
+
+    /// The listener's vote book, through the provider: the players seed it on their chapter sheet and never name the store.
+    var ultraVoteBook: UltraVoteBook? { ultra?.voteBook }
+
+    /// Tracks the thumbs' target for `item` while Ultra's chapters are the ones loaded, and stops it otherwise. The closure holds the
+    /// coordinator weakly and reads the provider through `ultra`, which is not observed, so only the provider's own state is tracked.
+    private func trackChaptersRating(for item: QueueItem) {
+        guard source == .ultra else {
+            chaptersRating.stop()
+            return
+        }
+        chaptersRating.track { [weak self] in self?.ultra?.ratingTarget(forItem: item, kind: .chapters) }
+    }
+
+    /// The Ultra / Publisher switch for `item`, or nil unless it is the loaded item, Ultra has a chapters file for it and the
+    /// publisher gives it chapters too. Stored reads only, so the players may build it in their chapter sheet's closure.
+    func sourceSwitch(for item: QueueItem?) -> UltraSourceSwitchModel? {
+        guard let item, item.id == loadedItemId, ultraChoice != nil, publisherHasChapters else { return nil }
+        return UltraSourceSwitchModel(selected: source ?? .publisher, available: [.ultra, .publisher],
+                                      onChoose: { [weak self] pick in
+            Task { @MainActor in await self?.choose(pick, for: item) }
+        })
+    }
+
+    /// The listener's pick for the loaded item: held by Ultra's side (a one-off, never a setting), then the item resolves again.
+    func choose(_ source: UltraSource, for item: QueueItem) async {
+        ultra?.chooseChapterSource(source, for: item)
+        await reloadForSourceChange(for: item)
+    }
+
+    /// Resolves the loaded item again, from the top, whatever state it is in: a resolved item with chapters is re-run (the one
+    /// thing a repeated `load(for:)` never does), a running attempt is cancelled and replaced, and the empty-resolution budget starts
+    /// over. The embedded read keeps the item's last permission (`remoteEmbeddedReadAllowed`): a restored item that is not playing
+    /// still reads no remote asset.
+    func reloadForSourceChange(for item: QueueItem) async {
+        guard item.id == loadedItemId else {
+            logger.debug("⟦CHAPTERS⟧ source change skipped — item=\(item.id) is not the loaded item")
+            return
+        }
+        if case .loading(let task) = state { task.cancel() }
+        state = .idle
+        emptyRetryCount = 0
+        await load(for: item, allowRemoteEmbeddedRead: remoteEmbeddedReadAllowed)
+        reseedCurrentChapter(for: item)
+    }
+
+    /// `apply` resets the current chapter, and nothing about a reload asks for the position tick that would set it again: while
+    /// paused there may not be one for a long time, and while playing the lock-screen art would revert to the episode's for up to half a
+    /// second. So a reload reads the position once, as `pollPosition` does after a load. Only for the item the audio manager is on, and
+    /// only once attached (a coordinator that was never attached has no position to read). A single read after the load; nothing on
+    /// the tick path.
+    private func reseedCurrentChapter(for item: QueueItem) {
+        guard let positionSource else {
+            logger.debug("⟦CHAPTERS⟧ reload — not attached, no position to re-seed item=\(item.id)")
+            return
+        }
+        guard item.id == loadedItemId, positionSource.currentItem?.id == item.id else {
+            logger.debug("⟦CHAPTERS⟧ reload — the audio manager is on another item, not re-seeding item=\(item.id)")
+            return
+        }
+        updatePosition(positionSource.currentPosition)
+    }
+
+    /// Ultra's files changed (a row got results, a file moved, Ultra ended). Brings the loaded item's chapters in line when that
+    /// changes the answer, and does nothing for a change that does not: the hook fires for ANY change to the rows' file signature,
+    /// a feed read for another podcast included, and re-running the playing item's whole chain (its remote embedded read too) for
+    /// each would spend the listener's data for nothing.
+    func ultraFilesChanged(currentItem: QueueItem?) async {
+        guard let currentItem, currentItem.id == loadedItemId else {
+            logger.debug("⟦CHAPTERS⟧ Ultra files changed — not for the loaded item")
+            return
+        }
+        // The item's own load may still be running (its choice read is what wrote the files). Wait for it, then check again: the
+        // load may have been the switch to another item.
+        if case .loading(let task) = state {
+            await task.value
+            guard currentItem.id == loadedItemId else {
+                logger.debug("⟦CHAPTERS⟧ Ultra files changed — the loaded item changed while its load ran")
+                return
+            }
+        }
+        if source == .ultra {
+            // Showing Ultra's chapters: keep them while the store serves them (Ultra is on, or this is a showcase podcast), even if its
+            // rows are being read again (a client reinstall empties them and enables the store again). They go with Ultra.
+            if let ultra, ultra.servesUltraChapters(for: currentItem) {
+                // Chapter URLs are content-addressed: a regenerated result arrives as a new URL, so a moved file
+                // means new chapters. A `nil` answer is a re-read in progress and keeps what is showing.
+                let generation = loadGeneration
+                let choice = await ultra.ultraChapterChoice(for: currentItem)
+                guard generation == loadGeneration, currentItem.id == loadedItemId else {
+                    logger.debug("⟦CHAPTERS⟧ Ultra files changed — a load began while Ultra answered; its answer stands")
+                    return
+                }
+                if let url = choice?.url, url != ultraChoice?.url {
+                    logger.info("⟦CHAPTERS⟧ Ultra's chapters file moved — resolving item=\(currentItem.id)")
+                    await reloadForSourceChange(for: currentItem)
+                } else {
+                    logger.debug("⟦CHAPTERS⟧ Ultra files changed — keeping Ultra's chapters, Ultra is still enabled")
+                }
+            } else {
+                logger.info("⟦CHAPTERS⟧ Ultra ended — resolving item=\(currentItem.id) again")
+                await reloadForSourceChange(for: currentItem)
+            }
+            return
+        }
+        guard let ultra else {
+            logger.debug("⟦CHAPTERS⟧ Ultra files changed — no provider")
+            return
+        }
+        let generation = loadGeneration
+        let choice = await ultra.ultraChapterChoice(for: currentItem)
+        // A load that began while the provider answered holds a fresher answer of its own.
+        guard generation == loadGeneration, currentItem.id == loadedItemId else {
+            logger.debug("⟦CHAPTERS⟧ Ultra files changed — a load began while Ultra answered; its answer stands")
+            return
+        }
+        guard choice != ultraChoice else {
+            logger.debug("⟦CHAPTERS⟧ Ultra files changed — same answer for item=\(currentItem.id)")
+            return
+        }
+        if choice?.preferred == true || (chapters.isEmpty && choice != nil) {
+            logger.info("⟦CHAPTERS⟧ Ultra's answer changed — resolving item=\(currentItem.id) again")
+            await reloadForSourceChange(for: currentItem)
+        } else {
+            // The switch appears or goes; the chapters on show are still the right ones.
+            ultraChoice = choice
+        }
+    }
+
     // MARK: - Playback wiring
 
     /// True once `attach(to:)` has installed its callbacks. `attach(to:)` is
@@ -526,10 +784,9 @@ final class ChapterCoordinator {
     ///    `attach(to:)` has run would, with a plain
     ///    `chapterCoordinator.onChapterChanged = { ... }`, replace a wrapped
     ///    closure wholesale and silently sever lock-screen artwork with no
-    ///    error. (No production site assigns `onChapterChanged` today — the
-    ///    chapter-display surfaces read `visibleChapters`/`currentChapter`
-    ///    directly — but the slot is public and kept safe for one that might;
-    ///    see `onChapterChanged`'s own doc comment.) Firing this from a
+    ///    error. (CarPlay assigns `onChapterChanged` on connect, after
+    ///    `attach(to:)` has run — exactly that order; see `onChapterChanged`'s
+    ///    own doc comment.) Firing this from a
     ///    separate private property, at the same `setCurrentIndex` choke
     ///    point `onChapterChanged` itself fires from, makes `onChapterChanged`
     ///    assignment harmless in BOTH directions.
@@ -550,7 +807,7 @@ final class ChapterCoordinator {
     ///    this feature is verified through.
     /// 4. A one-shot COLD-LAUNCH SEED, fired only when
     ///    `audioManager.currentItem` is already set at attach time.
-    ///    `restoreQueue()` (from `PlayerManager.init`, before
+    ///    the owned queue bootstrap (before
     ///    `onItemChanged` is even assigned) restores `currentItem` by direct
     ///    property assignment, so no `onItemChanged` firing ever comes for it
     ///    and (1) would never load its chapters. This seeds them through the
@@ -565,6 +822,7 @@ final class ChapterCoordinator {
             return
         }
         isAttached = true
+        positionSource = audioManager
 
         let existingOnItemChanged = audioManager.onItemChanged
         audioManager.onItemChanged = { [weak self, weak audioManager] item in
@@ -623,37 +881,10 @@ final class ChapterCoordinator {
             self?.updatePosition(position)
         }
 
-        // Cold-launch seed. `AudioManager.restoreQueue()` (called
-        // from `PlayerManager.init`, BEFORE `audioManager.onItemChanged` is
-        // even assigned — see `PlayerManager.init`) restores `currentItem`
-        // via direct property assignment, never through
-        // `playEpisode`/`onItemChanged`. By the time THIS method runs (later
-        // still, in the app's composition root), a restored item can already
-        // be sitting in `audioManager.currentItem` with no chapters loaded
-        // and no future `onItemChanged` firing ever coming for it — the wrap
-        // above only reacts to a NEW item change, not to state that was
-        // already there when we attached. Seed it through the same
-        // load-then-updatePosition primitive the wrap above uses
-        // (`pollPosition(from:)`), so the restored episode's chapters and
-        // chapter artwork resolve before the user ever taps Play.
-        //
-        // `attach(to:)` stays synchronous on purpose (an async signature
-        // would ripple into the app's composition root, out of scope here),
-        // so this is fired into a detached `Task` rather than awaited
-        // in-line. `[weak self, weak audioManager]` matches the
-        // `onItemChanged` wrap's capture list above for the same reason: a
-        // stored/escaping closure or in-flight `Task` must never keep either
-        // object alive past its natural lifetime.
-        //
-        // `allowRemoteEmbeddedRead: false` — the restored item is NOT playing
-        // yet, so seeding must not spend the user's data. Feed chapters (already
-        // fetched) still seed; a downloaded episode still reads its embedded
-        // chapters locally; only the REMOTE embedded read of an undownloaded
-        // episode is deferred to Play. See `load(for:allowRemoteEmbeddedRead:)`.
-        if audioManager.currentItem != nil {
-            logger.debug("⟦CHAPTERS⟧ attach(to:) seeding chapters for a currentItem already set at attach time (cold launch)")
+        // Seed when the cold-launch load succeeds, including after a retry, without remote embedded reads.
+        audioManager.whenQueueReady { [weak self, weak audioManager] in
             Task { @MainActor [weak self, weak audioManager] in
-                guard let self, let audioManager else { return }
+                guard let self, let audioManager, !audioManager.queuePersistenceReadOnly else { return }
                 await self.pollPosition(from: audioManager, allowRemoteEmbeddedRead: false)
             }
         }

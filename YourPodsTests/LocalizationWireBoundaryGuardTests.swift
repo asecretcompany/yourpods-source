@@ -3,7 +3,7 @@ import XCTest
 
 /// Guards the wire/disk boundary against localization.
 ///
-/// These four files use display-derived English literals as durable
+/// These files use display-derived English literals as durable
 /// identifiers: `NextcloudNotesAPIService` matches `title` + `category` by
 /// string equality to decide PUT-update vs POST-create against a live server;
 /// `NotesExportService` builds Obsidian vault paths written with
@@ -43,6 +43,12 @@ final class LocalizationWireBoundaryGuardTests: XCTestCase {
         "Services/NextcloudNotesService.swift",
         "Services/NotesExportService.swift",
         "Services/WatchWireFormat.swift",
+        // The episode Markdown export: the note's bytes depend on the wording it is handed, never on
+        // the device's language, so none of these may call a localization API.
+        "Services/EpisodeExport/EpisodeNoteBuilder.swift",
+        "Services/EpisodeExport/EpisodeNoteText.swift",
+        "Services/EpisodeExport/EpisodeNoteHTML.swift",
+        "Services/EpisodeExport/EpisodeNoteTranscript.swift",
     ]
 
     /// This file's own name — excluded from the scan. It necessarily embeds

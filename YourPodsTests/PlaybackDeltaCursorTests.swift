@@ -53,23 +53,14 @@ final class PlaybackDeltaCursorTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var container: ModelContainer!
     private var context: ModelContext!
     private var client: YourPodsProClient!
     private var service: EpisodeActionSyncService!
     private let profileId = "test-profile-cursor"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestedURLs = []
         MockURLProtocol.body = Self.recentResponseJSON()
         UserDefaults.standard.removeObject(forKey: "lastEpisodeActionSync_\(profileId)")
@@ -103,7 +94,7 @@ final class PlaybackDeltaCursorTests: XCTestCase {
         service.setSyncStore(nil)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "lastEpisodeActionSync_\(profileId)")
         UserDefaults.standard.removeObject(forKey: "lastEpisodeActionSyncToken_\(profileId)")
         MockURLProtocol.requestedURLs = []
@@ -111,7 +102,7 @@ final class PlaybackDeltaCursorTests: XCTestCase {
         client = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -201,5 +192,89 @@ final class PlaybackDeltaCursorTests: XCTestCase {
         let forcedQuery = recentRequests[1].query ?? ""
         XCTAssertFalse(forcedQuery.contains("since="),
                        "A forced sync must ignore the stored cursor and pull all history")
+    }
+
+    // MARK: - Cursor reset (audit 05.1)
+
+    private func sentSince(_ url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "since" })?.value
+    }
+
+    /// Scenario: store recovery deletes the library, so the next pull must be the full one (no `?since=`), not a delta
+    /// from the cursor the deleted store had reached. The server never re-serves rows before an echoed cursor.
+    func test_pull_omitsSince_afterStoreRecoveryClearsSyncState() async throws {
+        _ = try await service.syncEpisodeActions(force: false)
+        service.commitCursorToken()
+        _ = try await service.syncEpisodeActions(force: false)
+        XCTAssertEqual(sentSince(recentRequests[1]), Self.serverToken, "precondition: a committed cursor is echoed")
+
+        YourPodsApp.clearSyncStateForStoreRecovery()
+        _ = try await service.syncEpisodeActions(force: false)
+
+        XCTAssertEqual(recentRequests.count, 3)
+        XCTAssertNil(sentSince(recentRequests[2]), "the rebuilt store has applied nothing: its first pull is a full sync")
+    }
+
+    /// Scenario: a profile is deleted between a pull and its commit. Neither the stored cursor nor the window still
+    /// pending in memory may survive, or a profile recreated with the same id starts from a delta.
+    func test_pull_omitsSince_afterTheProfileIsDeleted_evenWithAWindowPending() async throws {
+        _ = try await service.syncEpisodeActions(force: false)
+        service.commitCursorToken()
+        _ = try await service.syncEpisodeActions(force: false)
+        XCTAssertTrue(service.hasPendingCursorToken, "precondition: the second window is pulled and not yet committed")
+        // What `ProSyncOrchestrator.applyPulledWindowAndCommitCursor` holds across its network awaits: the window's own cursor.
+        let captured = try XCTUnwrap(service.lastPulledWindow.cursor)
+
+        service.deleteProfileFiles(forProfileId: profileId)
+        // The orchestrator resumes from a drain and commits (or escapes a withhold with) the cursor it captured.
+        XCTAssertFalse(service.commitCursorToken(matching: captured), "a window pulled before the profile was deleted is not committed")
+        for _ in 0..<EpisodeActionSyncService.maxConsecutiveWithheldCommits {
+            XCTAssertFalse(service.withholdCursorToken(matching: captured, failedChannels: ["hidden"]), "nor escaped")
+        }
+        XCTAssertNil(UserDefaults.standard.string(forKey: "lastEpisodeActionSyncToken_\(profileId)"),
+                     "the deleted profile's cursor key is not rewritten")
+        _ = try await service.syncEpisodeActions(force: false)
+
+        XCTAssertEqual(recentRequests.count, 3)
+        XCTAssertNil(sentSince(recentRequests[2]), "a recreated profile must start with a full pull")
+    }
+
+    /// The commit refuses a window whose sync no longer owns the profile: another profile is active, or the sync was cancelled.
+    /// Refusing is always safe (the window is re-delivered and the applies are idempotent); committing for a profile that is
+    /// no longer bound acknowledges rows for a library that is not the one on screen.
+    func test_commit_refusesAWindow_whenTheProfileWasSwitched_orTheSyncCancelled() async throws {
+        final class ActiveProfile: @unchecked Sendable { var id: String; init(_ id: String) { self.id = id } }
+        let active = ActiveProfile(profileId)
+        let proClient = client!
+        let bound = EpisodeActionSyncService(
+            modelContext: context,
+            subscriptionsProvider: { [] },
+            syncClientProvider: { proClient },
+            profileIdProvider: { active.id },
+            deviceIdProvider: { "test-device" },
+            outboxFileURL: FileManager.default.temporaryDirectory.appendingPathComponent("cursor-outbox-\(UUID().uuidString).json"),
+            completionOutboxFileURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("cursor-completions-\(UUID().uuidString).json")
+        )
+        bound.setSyncStore(nil)
+        let key = "lastEpisodeActionSyncToken_\(profileId)"
+        _ = try await bound.syncEpisodeActions(force: false)
+        let captured = try XCTUnwrap(bound.lastPulledWindow.cursor)
+
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return bound.commitCursorToken(matching: captured)
+        }
+        let committedWhileCancelled = await cancelled.value
+        XCTAssertFalse(committedWhileCancelled, "a cancelled sync commits nothing")
+        XCTAssertNil(UserDefaults.standard.string(forKey: key))
+
+        active.id = "another-profile"
+        XCTAssertFalse(bound.commitCursorToken(matching: captured), "the window's profile is no longer the active one")
+        XCTAssertNil(UserDefaults.standard.string(forKey: key))
+
+        active.id = profileId
+        XCTAssertTrue(bound.commitCursorToken(matching: captured), "still bound and live: the commit stands")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), Self.serverToken)
     }
 }

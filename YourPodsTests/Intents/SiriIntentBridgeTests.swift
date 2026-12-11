@@ -4,9 +4,10 @@ import XCTest
 @MainActor
 final class SiriIntentBridgeTests: XCTestCase {
 
-    override func tearDown() {
+    override func tearDown() async throws {
         SiriIntentBridge.shared.handler = nil
-        super.tearDown()
+        SiriIntentBridge.shared.authorizedHandler = nil
+        try await super.tearDown()
     }
 
     // MARK: - Unwired bridge
@@ -30,6 +31,43 @@ final class SiriIntentBridgeTests: XCTestCase {
         XCTAssertEqual(received, [.setSleepTimer(minutes: 30)])
         XCTAssertEqual(outcome.spokenDialog, "ok")
         XCTAssertFalse(outcome.isFailure)
+    }
+
+    func test_agentAuthorizationDoesNotFollowNativeContinuation() async {
+        let authority = TestAuthority()
+        let bridge = SiriIntentBridge.shared
+        let authorization = AgentCommandAuthorization { authority.permitted }
+        bridge.handler = { command in
+            authority.nativeCalls.append(command)
+            return .success(dialog: "native")
+        }
+        bridge.authorizedHandler = { command, permission in
+            authority.agentCalls.append(command)
+            authority.permissionAtDispatch = permission.isCurrent
+            // Native follow-up work can outlive the initiating agent request.
+            authority.permitted = false
+            let followUp = Task { await bridge.perform(.playQueue) }
+            let outcome = await followUp.value
+            authority.nativeContinuationSucceeded = !outcome.isFailure
+            return .success(dialog: "agent")
+        }
+
+        let original = await bridge.perform(.pause, authorization: authorization)
+        let expired = await bridge.perform(.pause, authorization: authorization)
+        XCTAssertFalse(original.isFailure)
+        XCTAssertTrue(expired.isFailure)
+        XCTAssertEqual(authority.permissionAtDispatch, true)
+        XCTAssertEqual(authority.nativeContinuationSucceeded, true)
+        XCTAssertEqual(authority.agentCalls, [.pause])
+        XCTAssertEqual(authority.nativeCalls, [.playQueue])
+    }
+
+    @MainActor private final class TestAuthority {
+        var permitted = true
+        var permissionAtDispatch: Bool?
+        var nativeContinuationSucceeded: Bool?
+        var agentCalls: [SiriIntentCommand] = []
+        var nativeCalls: [SiriIntentCommand] = []
     }
 
     // MARK: - Privacy

@@ -32,7 +32,8 @@ final class YourPodsProClientAnnotationsTests: XCTestCase {
             transcriptEndSec: nil,
             color: "blue",
             tags: ["idea"],
-            deleted: false
+            deleted: false,
+            updatedAt: Date(timeIntervalSince1970: 1_790_330_400)
         )
 
         let first = try firstAnnotation(YourPodsProClient.encodeAnnotationSyncBody([item]))
@@ -70,7 +71,8 @@ final class YourPodsProClientAnnotationsTests: XCTestCase {
             transcriptEndSec: nil,
             color: nil,
             tags: [],
-            deleted: true
+            deleted: true,
+            updatedAt: Date(timeIntervalSince1970: 1_790_330_400)
         )
 
         let first = try firstAnnotation(YourPodsProClient.encodeAnnotationSyncBody([item]))

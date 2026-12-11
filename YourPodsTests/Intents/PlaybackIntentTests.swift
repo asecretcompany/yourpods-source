@@ -7,8 +7,8 @@ final class PlaybackIntentTests: XCTestCase {
 
     private var received: [SiriIntentCommand] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         received = []
         SiriIntentBridge.shared.handler = { [weak self] command in
             self?.received.append(command)
@@ -16,9 +16,9 @@ final class PlaybackIntentTests: XCTestCase {
         }
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         SiriIntentBridge.shared.handler = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Parameterless intents send the right command (table-driven)
@@ -65,6 +65,70 @@ final class PlaybackIntentTests: XCTestCase {
         intent.podcast = PodcastEntity(snapshot: snap)
         _ = try await intent.perform()
         XCTAssertEqual(received, [.playPodcast(feedUrl: "https://feed/atp")])
+    }
+
+    @available(iOS 27, macOS 27, *)
+    func test_audioSchemaPlay_dispatchesShowAsLegacyLatestAndEpisodeByExactIdentity() async throws {
+        let show = SchemaShow(snapshot: PodcastSnapshot(feedUrl: "https://feed/atp",
+            title: "ATP", author: nil, artworkUrl: nil))
+        var showIntent = PlayAudioIntent()
+        showIntent.audioEntity = .show(show)
+        showIntent.playbackAttributes = []
+        showIntent.warmupAudioQueueResult = nil
+        showIntent.queueLocation = nil
+        _ = try await showIntent.perform()
+        XCTAssertEqual(received, [.playPodcast(feedUrl: "https://feed/atp")])
+
+        received = []
+        let episode = SchemaEpisode(snapshot: EpisodeSnapshot(guid: "episode|one",
+            podcastUrl: "https://feed/atp", title: "Episode One", podcastTitle: "ATP",
+            audioUrl: "https://audio.test/one.mp3", artworkUrl: nil,
+            durationSeconds: 120, positionSeconds: 21, isPlayed: false, pubDate: nil), show: show)
+        var episodeIntent = PlayAudioIntent()
+        episodeIntent.audioEntity = .episode(episode)
+        episodeIntent.playbackAttributes = []
+        episodeIntent.warmupAudioQueueResult = nil
+        episodeIntent.queueLocation = nil
+        _ = try await episodeIntent.perform()
+        XCTAssertEqual(received, [.playEpisode(feedUrl: "https://feed/atp", guid: "episode|one")])
+    }
+
+    @available(iOS 27, macOS 27, *)
+    func test_audioSchemaOptions_declineEveryUnsupportedValue() {
+        XCTAssertTrue(AudioSchemaOptionPolicy.accepts([], warmup: nil, location: nil))
+        let cases: [(name: String, attributes: Set<PlaybackAttributes>,
+                     warmup: WarmupAudioQueueResult?, location: QueueInsertionLocation?)] = [
+            ("shuffle", [.shuffle], nil, nil),
+            ("repeat", [.repeat], nil, nil),
+            ("both attributes", [.shuffle, .repeat], nil, nil),
+            ("warmup", [], WarmupAudioQueueResult(), nil),
+            ("next", [], nil, .next),
+            ("tail", [], nil, .tail),
+        ]
+        for entry in cases {
+            XCTAssertFalse(AudioSchemaOptionPolicy.accepts(entry.attributes,
+                warmup: entry.warmup, location: entry.location), entry.name)
+        }
+    }
+
+    @available(iOS 27, macOS 27, *)
+    func test_audioSchemaPlay_rejectsUnsupportedOptionsWithoutDispatch() async throws {
+        let show = SchemaShow(snapshot: PodcastSnapshot(feedUrl: "https://feed/atp",
+            title: "ATP", author: nil, artworkUrl: nil))
+        let cases: [(Set<PlaybackAttributes>, WarmupAudioQueueResult?, QueueInsertionLocation?)] = [
+            ([.shuffle], nil, nil), ([.repeat], nil, nil),
+            ([], WarmupAudioQueueResult(), nil), ([], nil, .next), ([], nil, .tail)
+        ]
+        for (attributes, warmup, location) in cases {
+            received = []
+            var intent = PlayAudioIntent()
+            intent.audioEntity = .show(show)
+            intent.playbackAttributes = attributes
+            intent.warmupAudioQueueResult = warmup
+            intent.queueLocation = location
+            _ = try await intent.perform()
+            XCTAssertTrue(received.isEmpty, "Unsupported options must not reach playback")
+        }
     }
 
     // MARK: - Configuration guards

@@ -1,0 +1,7 @@
+{
+  "fixture": "groups-assignments-sync-request.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/groups-assignments-sync-request.json, vendored with its descriptive text shortened for this repository (sha256 c913382d5105b055f8c7fe4df84f565ef4bb053da5e216f8aa5ed45ad9462a1d, 1413 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "4eaebe58ac4cf30e8f07947ba65f107959456285",
+  "used_by": "GroupsFixtureTests (test_syncGroupAssignments_encodesTheFixturesCanonical, test_syncGroupAssignments_ungroupLast_encodesTheFixturesCanonicalUngroupLast): the real client's body equals canonical / canonicalUngroupLast exactly, by JSON type, sent to the fixture's endpoint (ProGroupsWireFormatTests' looser copy of this check was retired)"
+}

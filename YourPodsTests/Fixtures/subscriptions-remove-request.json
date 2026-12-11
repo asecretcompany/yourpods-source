@@ -1,0 +1,11 @@
+{
+  "endpoint": "POST /api/yourpods/subscriptions/remove",
+  "contract": "The server's API reference (POST /subscriptions/remove); the sync contract has no section for it",
+  "note": "One feed URL, unsubscribed on every device of the account. The documented body is {\"podcastUrl\": \"…\"}. iOS sends the snake_case twin {\"podcast_url\": \"…\"}: its shared snake_case encoder carries ProSubscriptionRemoveRequest (YourPodsProClient.removeSubscription). The handler also reads feedUrl, url and feed (and snake_case twins), an array of URLs, an array of objects and a bare string; none of that is here, because nothing documents it and a client should send the one documented shape. The removal is a soft delete (deleted_at), so the guard seeds two subscriptions and compares both rows: the one removed and the one kept.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/alpha.xml"
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/alpha.xml"
+  }
+}

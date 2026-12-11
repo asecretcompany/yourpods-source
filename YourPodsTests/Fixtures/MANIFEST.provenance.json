@@ -1,0 +1,8 @@
+{
+  "fixture": "MANIFEST.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/MANIFEST.json at b042c82e2f58ecfffb0aea9ebd149d1d32152eb3, vendored whole except that the descriptive text of some entries was shortened for this repository, and so were the fixtures they describe, whose bytes and sha256 here are this repository's (sha256 7c7b3a57ba88322254dfa0c5e995c091f3c3d0284d77cf21d97412f40f445591, 37679 bytes as it is here)",
+  "server_main_commit_checked": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "server_commit_that_last_changed_the_fixture": "b042c82e2f58ecfffb0aea9ebd149d1d32152eb3",
+  "server_commit_that_added_the_fixture": "1d2d482985117e60bd6d902ec81db2a55992f635",
+  "used_by": "ServerFixturesHelperTests.test_everyVendoredFixtureTheManifestListsMatchesItsBytesAndHash and test_everyProvenanceRecordThatNamesTheServersFixturesFolder_hasItsFixtureInTheManifest: the byte count and sha256 of every vendored file the manifest lists, and the manifest listing every fixture whose provenance names the server's folder"
+}

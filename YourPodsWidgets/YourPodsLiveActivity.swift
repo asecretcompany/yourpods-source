@@ -4,7 +4,9 @@ import SwiftUI
 
 // MARK: - App Group shared UserDefaults
 
-let sharedDefault = UserDefaults(suiteName: "group.com.asecretcompany.yourpods")!
+// Concurrency-safety: UserDefaults is documented thread-safe, and this reference is
+// never reassigned.
+nonisolated(unsafe) let sharedDefault = UserDefaults(suiteName: "group.com.asecretcompany.yourpods")!
 
 // MARK: - ActivityAttributes (MUST be named LiveActivitiesAppAttributes for live_activities package compat)
 
@@ -59,6 +61,8 @@ struct YourPodsNowPlayingWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
+                    // The listener's skip intervals, for the glyphs and VoiceOver labels below.
+                    let skip = ComplicationDataStore.shared.readSkipIntervals()
                     VStack(spacing: 6) {
                         // Progress bar
                         ProgressView(value: progressFraction(context))
@@ -78,18 +82,20 @@ struct YourPodsNowPlayingWidget: Widget {
                         // Playback controls
                         HStack(spacing: 32) {
                             Link(destination: URL(string: "yourpods://action/skipBackward")!) {
-                                Image(systemName: "gobackward.15")
+                                Image(systemName: skip.symbolName(.backward))
                                     .font(.title3)
                                     .foregroundColor(.white)
                             }
+                            .accessibilityLabel("Skip back \(skip.backward) seconds")
                             
                             PlayPauseButton(context: context, size: 40)
                             
                             Link(destination: URL(string: "yourpods://action/skipForward")!) {
-                                Image(systemName: "goforward.30")
+                                Image(systemName: skip.symbolName(.forward))
                                     .font(.title3)
                                     .foregroundColor(.white)
                             }
+                            .accessibilityLabel("Skip forward \(skip.forward) seconds")
                         }
                     }
                     .padding(.horizontal, 8)
@@ -113,6 +119,8 @@ struct YourPodsNowPlayingWidget: Widget {
 
 struct LockScreenView: View {
     let context: ActivityViewContext<LiveActivitiesAppAttributes>
+    /// The listener's skip intervals, for the glyphs and VoiceOver labels.
+    var skip = ComplicationDataStore.shared.readSkipIntervals()
     
     var body: some View {
         HStack(spacing: 12) {
@@ -136,9 +144,10 @@ struct LockScreenView: View {
             
             HStack(spacing: 16) {
                 Link(destination: URL(string: "yourpods://action/skipBackward")!) {
-                    Image(systemName: "gobackward.15")
+                    Image(systemName: skip.symbolName(.backward))
                         .font(.body)
                 }
+                .accessibilityLabel("Skip back \(skip.backward) seconds")
                 
                 Link(destination: URL(string: "yourpods://action/togglePlay")!) {
                     Image(systemName: isPlaying(context) ? "pause.fill" : "play.fill")
@@ -146,9 +155,10 @@ struct LockScreenView: View {
                 }
                 
                 Link(destination: URL(string: "yourpods://action/skipForward")!) {
-                    Image(systemName: "goforward.30")
+                    Image(systemName: skip.symbolName(.forward))
                         .font(.body)
                 }
+                .accessibilityLabel("Skip forward \(skip.forward) seconds")
             }
             .foregroundColor(.white)
         }

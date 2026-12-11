@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import os
 @testable import YourPods
 
 /// TDD tests for per-batch store health re-validation in EpisodeActionSyncService.
@@ -21,8 +22,8 @@ final class PerBatchHealthCheckTests: XCTestCase {
     private var context: ModelContext!
     private let testProfileId = "per-batch-health-test"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -31,11 +32,11 @@ final class PerBatchHealthCheckTests: XCTestCase {
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -49,7 +50,7 @@ final class PerBatchHealthCheckTests: XCTestCase {
     }
 
     private func makeService(
-        storeHealthCheck: @escaping () -> Bool = { true }
+        storeHealthCheck: @escaping @Sendable () -> Bool = { true }
     ) -> EpisodeActionSyncService {
         EpisodeActionSyncService(
             modelContext: context,
@@ -120,11 +121,13 @@ final class PerBatchHealthCheckTests: XCTestCase {
             seedActions(for: episodes, podcastUrl: url, service: makeService())
         }
 
-        var checkCount = 0
+        let checkCount = OSAllocatedUnfairLock(initialState: 0)
         // Healthy on first call (initial gate), unhealthy on second call (pre-save)
         let service = makeService(storeHealthCheck: {
-            checkCount += 1
-            return checkCount <= 1 // only first call is healthy
+            checkCount.withLock { count in
+                count += 1
+                return count <= 1 // only first call is healthy
+            }
         })
 
         // Re-seed actions on this service instance
@@ -141,7 +144,7 @@ final class PerBatchHealthCheckTests: XCTestCase {
         )
 
         // THEN: The health check was called more than once (per-batch)
-        XCTAssertGreaterThan(checkCount, 1,
+        XCTAssertGreaterThan(checkCount.withLock { $0 }, 1,
             "Health check must be called before each batch save, not just once at the top")
 
         // AND: saves were skipped after the health check failed
@@ -158,9 +161,9 @@ final class PerBatchHealthCheckTests: XCTestCase {
             seedActions(for: episodes, podcastUrl: url, service: makeService())
         }
 
-        var checkCount = 0
+        let checkCount = OSAllocatedUnfairLock(initialState: 0)
         let service = makeService(storeHealthCheck: {
-            checkCount += 1
+            checkCount.withLock { $0 += 1 }
             return true // always healthy
         })
 
@@ -177,7 +180,7 @@ final class PerBatchHealthCheckTests: XCTestCase {
         )
 
         // THEN: Health check was called more than once
-        XCTAssertGreaterThan(checkCount, 1,
+        XCTAssertGreaterThan(checkCount.withLock { $0 }, 1,
             "Health check must be called before each batch save")
 
         // AND: All saves completed
@@ -195,10 +198,12 @@ final class PerBatchHealthCheckTests: XCTestCase {
             seedActions(for: episodes, podcastUrl: url, service: makeService())
         }
 
-        var checkCount = 0
+        let checkCount = OSAllocatedUnfairLock(initialState: 0)
         let service = makeService(storeHealthCheck: {
-            checkCount += 1
-            return checkCount <= 1
+            checkCount.withLock { count in
+                count += 1
+                return count <= 1
+            }
         })
 
         let descriptor = FetchDescriptor<Podcast>()
@@ -211,7 +216,7 @@ final class PerBatchHealthCheckTests: XCTestCase {
         let (_, saveCount) = service.applyEpisodeActionsWithStats(strategy: .serverWins)
 
         // THEN
-        XCTAssertGreaterThan(checkCount, 1,
+        XCTAssertGreaterThan(checkCount.withLock { $0 }, 1,
             "Health check must be called before each batch save (sync path)")
         XCTAssertEqual(saveCount, 0,
             "No saves should complete when health check fails")

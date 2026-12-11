@@ -78,6 +78,8 @@ struct TranslationDisclosureSheet: View {
                         .foregroundColor(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
+                // A custom label: without `.plain` macOS draws its button bezel around it.
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 8)
         }

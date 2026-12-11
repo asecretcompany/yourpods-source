@@ -49,6 +49,11 @@ enum FeedMetadataMapper {
 
     /// Map RSS / iTunes 1.x / Podcasting 2.0 fields onto an Episode.
     nonisolated static func apply(_ parsed: ParsedEpisode, to episode: Episode) {
+        // Follows the feed, so a title first stored under a bad parse heals on refresh.
+        // Never blanked: an item that lost its title keeps the one we have.
+        if !parsed.title.isEmpty {
+            setIfChanged(episode, \.title, parsed.title)
+        }
         setIfChanged(episode, \.seasonNumber, parsed.seasonNumber)
         setIfChanged(episode, \.seasonName, parsed.seasonName)
         setIfChanged(episode, \.episodeNumber, parsed.episodeNumber)
@@ -58,6 +63,8 @@ enum FeedMetadataMapper {
         // Feed document order — the episodesByFeedOrder tie-breaker. Belongs here,
         // not at the call sites: it must follow a feed that reorders its items.
         setIfChanged(episode, \.feedItemIndex, parsed.feedItemIndex)
+        // Credits follow the feed: one that dropped its persons clears them.
+        setIfChanged(episode, \.personsJSON, FeedPerson.encode(parsed.persons))
 
         // Feeds may add these to existing episodes.
         if let transcriptUrl = parsed.transcriptUrl, !transcriptUrl.isEmpty {
@@ -113,5 +120,7 @@ enum FeedMetadataMapper {
         setIfChanged(podcast, \.liveItemStatus, parsed.liveItemStatus)
         setIfChanged(podcast, \.liveItemStart, parsed.liveItemStart)
         setIfChanged(podcast, \.liveItemContentLink, parsed.liveItemContentLink)
+        // Credits follow the feed: one that dropped its persons clears them.
+        setIfChanged(podcast, \.personsJSON, FeedPerson.encode(parsed.persons))
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The single owner of duration, relative-time and playback-rate rendering.
 ///
@@ -18,19 +19,28 @@ import Foundation
 /// Everything else is prose and goes through the catalog.
 enum DurationFormatting {
 
+    /// The largest clock position `timestamp(_:)` and `compact(_:)` render: `Int32.max` seconds (about 68 years), far past any episode.
+    ///
+    /// This file is compiled into the Watch and Widgets, and on the Watch (arm64_32) `Int` is 32 bits, where `Int(1e15)` traps. A
+    /// bound at `Int32.max` converts on every platform, and `Double(Int32.max)` is exact. (Never `Double(Int.max)`: it rounds up to
+    /// 2^63, and `Int(2^63)` traps.)
+    private nonisolated static let maxSeconds: TimeInterval = Double(Int32.max)
+
     /// Clock position as `m:ss`, or `h:mm:ss` past an hour.
     ///
     /// Non-finite and negative inputs collapse to `0:00`. `AVPlayer` hands out
     /// `.nan` durations on a stalled stream and `Int(TimeInterval.nan)` traps,
-    /// so the guard lives here rather than at 13 call sites.
+    /// so the guard lives here rather than at 13 call sites. A finite value too large for `Int`
+    /// (`Int(1e19)` traps, and so does `Int(1e10)` on the Watch) clamps to `maxSeconds`.
     nonisolated static func timestamp(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite else { return "0:00" }
-        let total = Int(max(0, seconds))
+        let total = Int(min(max(0, seconds), maxSeconds))
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60
         if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
+            // `\(h)`, not `%d`: `%d` reads 32 bits, and the hours are an `Int`.
+            return "\(h)" + String(format: ":%02d:%02d", m, s)
         }
         return String(format: "%d:%02d", m, s)
     }
@@ -61,7 +71,8 @@ enum DurationFormatting {
     /// formatters this replaces: 119s is `1m`, not `2m`.
     nonisolated static func compact(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite else { return compactSeconds(0) }
-        let total = Int(max(0, seconds))
+        // Clamped like `timestamp`: a feed's `itunes:duration` is untrusted, and `Int(_:)` of a huge value traps.
+        let total = Int(min(max(0, seconds), maxSeconds))
         if total >= 3600 {
             return String(localized: "format.duration.hoursMinutes",
                           defaultValue: "\(total / 3600)h \((total % 3600) / 60)m",
@@ -133,10 +144,18 @@ enum DurationFormatting {
     /// `style: .relative`, which is **unsigned** and renders a future date
     /// identically to a past one.
     nonisolated static func relative(_ date: Date, to reference: Date = .now) -> String {
+        relativeFormatter.withLockUnchecked { $0.localizedString(for: date, relativeTo: reference) }
+    }
+
+    /// One full-style formatter for `relative(_:to:)`, built once instead of per call. Internal for tests.
+    nonisolated static let relativeFormatter = OSAllocatedUnfairLock(uncheckedState: {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: reference)
-    }
+        // Cached for the process, so it must follow the user's settings rather than freeze them.
+        formatter.locale = .autoupdatingCurrent
+        formatter.calendar = .autoupdatingCurrent
+        return formatter
+    }())
 
     /// "1h 1m left" as one template.
     ///

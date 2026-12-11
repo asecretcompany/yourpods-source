@@ -115,3 +115,7 @@ YourPods.xcodeproj/
 
 # Test artifacts
 mcp_test/
+
+# App Store listing copy and generated translation reports live outside this repo
+fastlane/
+Translations/reports/

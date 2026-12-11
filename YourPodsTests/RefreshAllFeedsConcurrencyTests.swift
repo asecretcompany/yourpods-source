@@ -30,8 +30,8 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
     
     private let testProfileId = "test-profile-refresh-concurrency"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -42,12 +42,12 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -142,7 +142,7 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             episodes: parsedEpisodes
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([result])
+        let outcome = await manager.syncStore.applyFeedResults([result], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(outcome.newEpisodeGuids.count, 2, "Should create 2 new episodes")
@@ -165,7 +165,7 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             parsedDescription: "Brand new description"
         )
 
-        _ = await manager.syncStore.applyFeedResults([result])
+        _ = await manager.syncStore.applyFeedResults([result], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(podcast.title, "Brand New Title")
@@ -198,7 +198,7 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             episodes: parsedEpisodes
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([result])
+        let outcome = await manager.syncStore.applyFeedResults([result], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(outcome.newEpisodeGuids.count, 1, "Only the non-duplicate should be new")
@@ -237,7 +237,7 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             episodes: parsedEpisodes
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([result])
+        let outcome = await manager.syncStore.applyFeedResults([result], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(outcome.newEpisodeGuids.count, 0, "Existing episode should NOT be counted as new")
@@ -292,8 +292,8 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             ]
         )
 
-        // Both feeds in one call — matches how refreshAllFeeds batches Phase 2.
-        let outcome = await manager.syncStore.applyFeedResults([result1, result2])
+        // Both feeds in one call — matches how refreshAllFeeds batches its feed results.
+        let outcome = await manager.syncStore.applyFeedResults([result1, result2], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         let p1Guids = ["p1-ep1", "p1-ep2"]
@@ -327,7 +327,7 @@ final class RefreshAllFeedsConcurrencyTests: XCTestCase {
             episodes: []
         )
 
-        let outcome = await manager.syncStore.applyFeedResults([result])
+        let outcome = await manager.syncStore.applyFeedResults([result], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(outcome.urlMigrations.count, 1)

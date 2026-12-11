@@ -1,0 +1,7 @@
+{
+  "fixture": "sync-conflicts-resolve-url-rewrite-request.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/sync-conflicts-resolve-url-rewrite-request.json, vendored with its descriptive text shortened for this repository (sha256 d81e1a3ed8a6da4260dddb6aefa47f6cab30c63dc38a942a5b02de2ee0464019, 1242 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "8195d0143379932a43e6c67bdbf543630154484b",
+  "used_by": "ServerRequestFixtureTests.test_syncConflictsResolveUrlRewriteRequest_matchesCanonicalExactly"
+}

@@ -1,0 +1,8 @@
+{
+  "fixture": "annotations-delta-response.json",
+  "source": "yourpods-pro commit a43051f8b5b316aef502a176b5946d34123417f4 docs/sync-contract/fixtures/annotations-delta-response.json, vendored byte for byte (sha256 3772bad23d2a7bcf5f2d1fb2db92e34dbb0469f5f9865121ae8eff2cbc22651c, 1042 bytes, git blob f9232916d43d295ae01790e83668de49b7b5348e)",
+  "server_main_commit_checked": "a43051f8b5b316aef502a176b5946d34123417f4",
+  "server_commit_that_last_changed_the_fixture": "01b2db1cf3d70af6bef1893c37b581eaa3f24db4",
+  "server_commit_that_added_the_fixture": "5fe6a4d4631d065b732051704d8ee2411ad71bab",
+  "used_by": "AnnotationPullSinceKeyTests.test_aClipTheServerNoLongerHolds_landsAsNoClip (the real YourPodsProClient.pullAnnotations(since:) decodes the fixture body; applyDelta lands the absent clip as no clip)"
+}

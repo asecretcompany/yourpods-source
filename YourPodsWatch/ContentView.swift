@@ -19,6 +19,8 @@ struct ContentView: View {
     }
     @EnvironmentObject var sessionManager: WatchSessionManager
     @EnvironmentObject var audioManager: WatchAudioManager
+    // Observed so a queue row redraws as failures and phone transfers change.
+    @ObservedObject private var downloadManager = WatchDownloadManager.shared
 
     var body: some View {
         TabView {
@@ -35,7 +37,7 @@ struct ContentView: View {
                                     .symbolEffect(.variableColor, isActive: audioManager.isPlaying)
                                 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Now Playing")
+                                    Text("Now Playing on Watch")
                                         .font(.caption)
                                         .foregroundColor(.accentColor)
                                     Text(currentEpisode.title)
@@ -56,14 +58,14 @@ struct ContentView: View {
                 // MARK: - Now Playing on iPhone (if active)
                 if sessionManager.remoteTitle != "Not Playing" && audioManager.currentEpisode == nil {
                     Section {
-                        NavigationLink(destination: nowPlayingDestination) {
+                        NavigationLink(destination: RemotePlayerView()) {
                             HStack {
                                 Image(systemName: sessionManager.remoteIsPlaying ? "speaker.wave.2.fill" : "speaker.fill")
                                     .foregroundColor(.green)
                                     .font(.title3)
                                 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Now Playing")
+                                    Text("Now Playing on iPhone")
                                         .font(.caption)
                                         .foregroundColor(.green)
                                     Text(sessionManager.remoteTitle)
@@ -200,51 +202,61 @@ struct ContentView: View {
     }
 
 
-    /// Routes Now Playing to PlayerView when the episode is available locally
-    /// (downloaded file or streamable), otherwise falls back to RemotePlayerView
-    /// for iPhone remote control. This prevents stalled playback when the episode
-    /// is downloaded on the watch but Now Playing was only sending remote commands.
-    @ViewBuilder
-    private var nowPlayingDestination: some View {
-        if let episode = sessionManager.currentEpisode,
-           episode.localPath != nil || episode.streamUrl != nil {
-            // Play on watch — PlayerView handles local file + streaming + position resumption
-            PlayerView(episode: episode)
-        } else {
-            // No local episode data — fall back to remote control
-            RemotePlayerView()
-        }
-    }
-    
     @ViewBuilder
     private func episodeStatusView(for episode: WatchEpisode) -> some View {
-        if episode.localPath != nil {
+        let downloadState = sessionManager.downloadRowState(for: episode)
+        switch downloadState {
+        case .downloaded:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundColor(.green)
-        } else if sessionManager.isDownloading(episodeId: episode.id) {
+        case .downloading(let progress):
             ZStack {
                 Circle()
                     .stroke(Color.gray.opacity(0.3), lineWidth: 2)
                     .frame(width: 20, height: 20)
                 Circle()
-                    .trim(from: 0, to: sessionManager.downloadProgress(episodeId: episode.id))
+                    .trim(from: 0, to: progress)
                     .stroke(Color.blue, lineWidth: 2)
                     .frame(width: 20, height: 20)
                     .rotationEffect(.degrees(-90))
             }
-        } else if episode.streamUrl != nil {
-            Image(systemName: "antenna.radiowaves.left.and.right")
-                .foregroundColor(.orange)
-        } else {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundColor(.gray)
+        case .fromPhone, .needsPhone, .failed:
+            WatchDownloadStateGlyph(state: downloadState)
+        case .notDownloaded:
+            if episode.streamUrl != nil {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .foregroundColor(.orange)
+            } else {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundColor(.gray)
+            }
         }
     }
 
     private func queueStatusDescription(for episode: WatchEpisode) -> String {
-        if episode.localPath != nil { return "downloaded" }
-        if sessionManager.isDownloading(episodeId: episode.id) { return "downloading" }
-        if episode.streamUrl != nil { return "will stream" }
-        return "no audio source"
+        switch sessionManager.downloadRowState(for: episode) {
+        case .downloaded:
+            return String(localized: "a11y.episode.state.downloaded", defaultValue: "Downloaded",
+                          comment: "VoiceOver: this episode is downloaded for offline playback.")
+        case .downloading:
+            return String(localized: "a11y.watch.queueRow.downloading", defaultValue: "downloading",
+                          comment: "VoiceOver, spoken at the end of an Apple Watch queue row: the episode is being downloaded to the watch now. Lower case because it follows a comma inside a longer label. Heard, not read.")
+        case .fromPhone:
+            return String(localized: "a11y.watch.queueRow.fromPhone", defaultValue: "coming from your iPhone",
+                          comment: "VoiceOver, end of a queue row; lower case after a comma, like `a11y.watch.queueRow.downloading`. The iPhone is sending this episode's file to the Watch. Heard, not read.")
+        case .needsPhone:
+            return String(localized: "a11y.watch.queueRow.needsPhone", defaultValue: "needs your iPhone",
+                          comment: "VoiceOver, end of a queue row; same position and casing as `a11y.watch.queueRow.fromPhone`. The Watch can't download this episode itself: the feed needs a login the Watch doesn't have. Heard, not read.")
+        case .failed:
+            return String(localized: "a11y.watch.queueRow.failed", defaultValue: "couldn't download",
+                          comment: "VoiceOver, end of a queue row; same position and casing as `a11y.watch.queueRow.fromPhone`. A download to the Watch failed. Heard, not read.")
+        case .notDownloaded:
+            if episode.streamUrl != nil {
+                return String(localized: "a11y.watch.queueRow.willStream", defaultValue: "will stream",
+                              comment: "VoiceOver, spoken at the end of an Apple Watch queue row: the episode is not downloaded and will play over the network. Lower case because it follows a comma inside a longer label. Heard, not read.")
+            }
+            return String(localized: "a11y.watch.queueRow.noAudio", defaultValue: "no audio source",
+                          comment: "VoiceOver, spoken at the end of an Apple Watch queue row: the episode has neither a download nor a stream address, so it cannot play. Lower case because it follows a comma inside a longer label. Heard, not read.")
+        }
     }
 }

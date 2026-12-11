@@ -100,12 +100,12 @@ struct SyncConflictSheet: View {
             .inlineNavigationBarTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Dismiss") { dismiss() }
+                    AdaptiveToolbarButton("Dismiss", systemImage: "xmark", semantic: .close) { dismiss() }
                 }
                 // "All Local", not "All from Device": the listed conflicts can
                 // have been recorded by several different devices, so naming one
-                // is wrong for the batch in exactly the way it is wrong for
-                // the individual rows. Both buttons share one bottom bar with
+                // is wrong for the batch in exactly the way `ConflictSideLabel`
+                // describes for the rows. Both buttons share one bottom bar with
                 // a Spacer, so both have to stay short — which is also why
                 // neither is a verb plus a bare noun ("Use All Device"), a shape
                 // no Romance language reproduces without inserting an article.
@@ -137,6 +137,7 @@ struct SyncConflictSheet: View {
                         }
                         .buttonStyle(.bordered)
                         .tint(.blue)
+                        .help("All Local")
                         Button {
                             resolveAll(resolution: .server)
                         } label: {
@@ -144,6 +145,7 @@ struct SyncConflictSheet: View {
                         }
                         .buttonStyle(.bordered)
                         .tint(.purple)
+                        .help("All from Server")
                     }
                     #endif
                 }
@@ -166,97 +168,22 @@ struct SyncConflictSheet: View {
 
     private func resolveConflict(_ conflict: SyncConflict, resolution: ConflictResolution) {
         persistChoiceIfRequested(resolution)
-        let position: Int
-        switch resolution {
-        case .device:
-            position = conflict.localPosition
-        case .server:
-            position = conflict.serverPosition
-        }
-        
-        // If the resolved episode is currently playing, seek the player to the chosen position
-        playerManager.resolveConflictIfPlaying(conflict, chosenPosition: position)
-
-        // Also resolve for queue items — updates QueueItem position and pushes to server
-        playerManager.resolveQueueConflict(conflict, chosenPosition: position)
-
-        // Remove from pending list
-        playerManager.pendingConflicts.removeAll { $0.id == conflict.id }
+        playerManager.resolveConflictFromSheet(conflict, resolution: resolution)
 
         if playerManager.pendingConflicts.isEmpty && playerManager.pendingUrlRewrites.isEmpty {
             dismiss()
         }
-
-        // Resolve via PodcastManager — updates local model, actionMap, AND uploads to server
-        Task { await resolveOnServer(conflict, position: position) }
     }
 
     private func resolveAll(resolution: ConflictResolution) {
         persistChoiceIfRequested(resolution)
-        let batch = playerManager.pendingConflicts
-        var positions: [(SyncConflict, Int)] = []
-        for conflict in batch {
-            let position: Int
-            switch resolution {
-            case .device:
-                position = conflict.localPosition
-            case .server:
-                position = conflict.serverPosition
-            }
-            positions.append((conflict, position))
+        playerManager.resolveAllConflictsFromSheet(resolution: resolution)
 
-            // If the resolved episode is currently playing, seek the player to the chosen position
-            playerManager.resolveConflictIfPlaying(conflict, chosenPosition: position)
-
-            // Also resolve for queue items
-            playerManager.resolveQueueConflict(conflict, chosenPosition: position)
-        }
-
-        playerManager.pendingConflicts.removeAll()
         if playerManager.pendingUrlRewrites.isEmpty {
             dismiss()
         }
-
-        // Sequentially, not concurrently: these share the actionMap and its persist, and a
-        // single refresh after the batch is what the user needs — not one per stale row.
-        Task {
-            var sawStale = false
-            for (conflict, position) in positions {
-                if await podcastManager.resolveConflict(conflict, chosenPosition: position) == .stale {
-                    sawStale = true
-                }
-            }
-            if sawStale { await refreshAfterStaleResolution() }
-        }
     }
 
-    private func resolveOnServer(_ conflict: SyncConflict, position: Int) async {
-        if await podcastManager.resolveConflict(conflict, chosenPosition: position) == .stale {
-            await refreshAfterStaleResolution()
-        }
-    }
-
-    /// `409 conflict_stale` says the row we answered no longer described current state, so
-    /// the server pruned it instead of writing its snapshot over live values.
-    ///
-    /// Retrying is the one thing that cannot work — the row is gone, and the same request
-    /// gets the same answer forever. Re-reading is what the user needs: if the episode is
-    /// still in disagreement the current numbers come back and the sheet re-presents itself
-    /// (`ContentView` binds presentation to the list being non-empty), and if it is not,
-    /// nothing does. The local write already happened and stands: it is the user's
-    /// statement about their own device, which a server refusal does not overturn.
-    ///
-    /// `bypassStrategyGate` because the user is looking at this sheet right now — the
-    /// gate exists to stop *unprompted* delivery under Server Wins / Device Wins.
-    private func refreshAfterStaleResolution() async {
-        guard let fresh = await podcastManager.refreshServerConflicts() else { return }
-        playerManager.deliverConflicts(
-            fresh,
-            strategy: settings.syncConflictStrategy,
-            bypassStrategyGate: true
-        )
-    }
-    
     /// Clears the prompt **only once the decision has landed**. Removing it on *send* is what
     /// made a failed resolve unrecoverable: a discarded prompt is a decision the user cannot
     /// make again, so the feed stays split between local and server with nothing left to
@@ -293,11 +220,11 @@ struct SyncConflictSheet: View {
 /// written by whichever client pushes a stale `baseVersion`, so any other device opening
 /// the sheet reads someone else's position as its own.
 ///
-/// That is not a cosmetic problem. Resolution is authoritative under the sync contract, so
-/// tapping the mislabelled side writes it everywhere — the erase this workstream exists to
-/// prevent, reached through the UI instead of the merge predicate.
+/// That is not a cosmetic problem. Conflict resolution is authoritative, so tapping the
+/// mislabelled side writes it everywhere — the erase this workstream exists to prevent,
+/// reached through the UI instead of the merge predicate.
 ///
-/// The three cases match the web client's `localSideLabel` exactly, so the two clients
+/// The three cases match web's `localSideLabel` exactly, so the two clients
 /// cannot describe the same row differently.
 enum ConflictSideLabel: Equatable {
     /// The row was authored by this install.
@@ -319,8 +246,12 @@ enum ConflictSideLabel: Equatable {
 }
 
 extension SyncConflict {
+    /// A row the server recorded is labelled by its author (`ConflictSideLabel.local`). A conflict this device detected
+    /// itself (`isServerOriginated == false`) and that names no author compares this device's own state with the server's,
+    /// so its local side is this device, never "YourPods", which on a YourPods profile reads as the server.
     func localSideLabel(installId: String = InstallIdentity.installId) -> ConflictSideLabel {
-        ConflictSideLabel.local(deviceId: deviceId, installId: installId)
+        if !isServerOriginated, deviceId?.isEmpty ?? true { return .thisDevice }
+        return ConflictSideLabel.local(deviceId: deviceId, installId: installId)
     }
 }
 
@@ -344,9 +275,8 @@ enum ConflictSideDisplay: Equatable {
 extension SyncConflict {
 
     /// What to show for the server side. The flag wins over the number whatever the
-    /// number is: the sync contract lets an explicit completion land with a position
-    /// short of the duration, and "Played at 59:59" is a contradiction the sheet must
-    /// not print.
+    /// number is: the server lets an explicit completion land with a position short of the
+    /// duration, and "Played at 59:59" is a contradiction the sheet must not print.
     var serverSideDisplay: ConflictSideDisplay {
         serverCompleted ? .played : .position(serverPosition)
     }
@@ -356,7 +286,7 @@ extension SyncConflict {
     var positionsAccessibilityLabel: String {
         let local = DurationFormatting.timestamp(TimeInterval(localPosition))
         // VoiceOver gets only this sentence, so it has to name WHOSE position the first
-        // number is — the whole point of the side label is that it is not always this
+        // number is — the whole point of this label is that it is not always this
         // device's, and a user who cannot see the label has nothing else to go on.
         let side = localSideAccessibilityName
         switch serverSideDisplay {
@@ -397,7 +327,7 @@ extension SyncConflict {
 
     /// The local-side button's VoiceOver label, which has to agree with the visible one:
     /// out of context "Use this device's position" for a row another device wrote is how a
-    /// user keeps the value they meant to discard, and resolution then writes it everywhere.
+    /// user keeps the value they meant to discard, and the resolution then writes it everywhere.
     var useDeviceAccessibilityLabel: String {
         let position = DurationFormatting.timestamp(TimeInterval(localPosition))
         switch localSideLabel() {
@@ -474,6 +404,19 @@ enum ConflictResolution {
         switch self {
         case .device: return .deviceWins
         case .server: return .serverWins
+        }
+    }
+
+    /// The side of the stored row this button names on the wire.
+    ///
+    /// `.device` is the LEFT column, which always shows `localPosition` — labelled "This
+    /// Device", "Other Device" or "YourPods" by who authored the row — so it is `local` in
+    /// every case. It is never "this install's position": mapping it through `deviceId`
+    /// would write the side the user did not tap, authoritatively, on every device.
+    var wireSide: ConflictSide {
+        switch self {
+        case .device: return .local
+        case .server: return .server
         }
     }
 }

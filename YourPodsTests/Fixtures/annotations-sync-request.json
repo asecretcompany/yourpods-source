@@ -1,0 +1,54 @@
+{
+  "endpoint": "POST /api/yourpods/annotations/sync",
+  "contract": "SYNC_CONTRACT.md §1.8, §1.12",
+  "note": "iOS's note push: {annotations: [...]}, up to 200 items, each keyed by a client-minted UUID so a retry is idempotent. camelCase only: the handler decodes with encoding/json, so snake_case item keys match no field (the one exception is `updated_at`, read as a second spelling of `updatedAt`, §1.8) and iOS sends camelCase here from its camelCaseEncoder (YourPodsProClient.encodeAnnotationSyncBody). That is why this file has no legacySnake and is not in the server's casing-parity test; the server's contract test posts it. Every item carries `updatedAt` (§1.8 client rule 1: once any item does, all do). Three items, in order: a live note with every optional key and a snapshot (iOS's AnnotationSnapshotInfo, sent on the first note for an episode), a live note with the keys iOS always sends and none of the optional ones, and a tombstone (`deleted: true`) of a note the account already holds, stamped after that note's last edit so it applies (§1.8 rule 3). id, episodeUrl and podcastUrl are required on every item, and noteText on a live one (§1.12 `invalid`). The answer to this body is `synced: 3` and no `stale`, `dropped` or `refused`; the notes it returns are full state (§1.12, annotations-sync-response.json).",
+  "canonical": {
+    "annotations": [
+      {
+        "id": "5b0e7c1a-3d84-4c19-9a2e-6f1d8b7a4c03",
+        "episodeUrl": "https://cdn.example.com/note-sync-a.mp3",
+        "podcastUrl": "https://feeds.example.com/note-sync-show.xml",
+        "episodeGuid": "note-sync-a-guid",
+        "timestampSec": 125.5,
+        "noteText": "Great point about retention.",
+        "chapterTitle": "Retention",
+        "chapterStartSec": 120,
+        "transcriptText": "retention is the whole game",
+        "transcriptStartSec": 124,
+        "transcriptEndSec": 131.5,
+        "color": "blue",
+        "tags": ["idea"],
+        "deleted": false,
+        "updatedAt": "2026-10-22T10:00:00Z",
+        "snapshot": {
+          "podcastTitle": "The Example Show",
+          "episodeTitle": "Episode A",
+          "artUrl": "https://cdn.example.com/note-sync-art.jpg",
+          "description": "Episode A, described.",
+          "durationSec": 2400,
+          "transcriptUrl": "https://example.com/a/transcript.vtt"
+        }
+      },
+      {
+        "id": "c7d2a9e4-8f13-4b60-b5a7-0e91d3c2f458",
+        "episodeUrl": "https://cdn.example.com/note-sync-b.mp3",
+        "podcastUrl": "https://feeds.example.com/note-sync-show.xml",
+        "timestampSec": 40,
+        "noteText": "Come back to this.",
+        "tags": [],
+        "deleted": false,
+        "updatedAt": "2026-10-22T10:05:00.250Z"
+      },
+      {
+        "id": "e3a6b1f0-92c8-4d57-8b14-7a5c0d9e2f61",
+        "episodeUrl": "https://cdn.example.com/note-sync-c.mp3",
+        "podcastUrl": "https://feeds.example.com/note-sync-show.xml",
+        "timestampSec": 300,
+        "noteText": "Cut this line.",
+        "tags": [],
+        "deleted": true,
+        "updatedAt": "2026-10-22T10:10:00Z"
+      }
+    ]
+  }
+}

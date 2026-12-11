@@ -1,0 +1,50 @@
+action:BookmarkMomentIntent|title=Bookmark This Moment|description=Save a timestamped note on the episode you're listening to — hands-free.|openAppWhenRun=false|supportedModes=1
+action:CancelSleepTimerIntent|title=Cancel Sleep Timer|description=Cancel the active sleep timer.|openAppWhenRun=false|supportedModes=1
+action:CheckForNewEpisodesIntent|title=Check for New Episodes|description=Refresh your podcasts and sync, then report how many new episodes arrived.|openAppWhenRun=false|supportedModes=1
+action:ClearQueueIntent|title=Clear Queue|description=Remove every episode from your Up Next queue.|openAppWhenRun=false|supportedModes=1
+action:DownloadLatestIntent|title=Download Latest Episode|description=Download the latest episode of a podcast from your library.|openAppWhenRun=false|supportedModes=1
+action:DownloadQueueIntent|title=Download My Queue|description=Download every episode currently in your queue.|openAppWhenRun=false|supportedModes=1
+action:ExtendSleepTimerIntent|title=Extend Sleep Timer|description=Add time to the running sleep timer.|openAppWhenRun=false|supportedModes=1
+action:GetCurrentEpisodeIntent|title=Get Current Episode|description=Returns the episode that's currently playing, with its position, duration, and link.|openAppWhenRun=false|supportedModes=1
+action:GetListeningStatsIntent|title=Get Listening Stats|description=Returns your listening time and streaks as numbers you can use in shortcuts.|openAppWhenRun=false|supportedModes=1
+action:GetPodcastsIntent|title=Get Podcasts|description=Returns the podcasts you follow.|openAppWhenRun=false|supportedModes=1
+action:GetQueueIntent|title=Get Queue|description=Returns the episodes in your Up Next queue.|openAppWhenRun=false|supportedModes=1
+action:GetShareLinkIntent|title=Get Share Link|description=Returns a share link to the current episode at the current timestamp.|openAppWhenRun=false|supportedModes=1
+action:ImportPodcastsIntent|title=Import Podcasts|description=Review a list of podcast links in YourPods, then add the ones you want.|openAppWhenRun=true|supportedModes=2
+action:MarkPlayedAndPlayNextIntent|title=Mark Played and Play Next|description=Mark the current episode played and play the next one in your queue.|openAppWhenRun=false|supportedModes=1
+action:NextChapterIntent|title=Next Chapter|description=Skip to the next chapter of the current episode.|openAppWhenRun=false|supportedModes=1
+action:OpenPodcastIntent|title=Open Podcast|description=Open a podcast's page in YourPods.|openAppWhenRun=true|supportedModes=2
+action:OpenQueueIntent|title=Open My Queue|description=Open the Up Next queue in YourPods.|openAppWhenRun=true|supportedModes=2
+action:PausePodcastIntent|title=Pause Playback|description=Pause the currently playing episode.|openAppWhenRun=false|supportedModes=1
+action:PlayAudioIntent|title=Play Audio|description=Play a podcast or episode.|openAppWhenRun=false|supportedModes=1
+action:PlayLatestIntent|title=Play Latest Episode|description=Play the latest episode of a podcast from your library.|openAppWhenRun=false|supportedModes=1
+action:PlayPodcastIntent|title=Play Podcast|description=Play the latest episode of a podcast from your library.|openAppWhenRun=false|supportedModes=1
+action:PlayQueueIntent|title=Play My Queue|description=Resume playback or start playing your queue.|openAppWhenRun=false|supportedModes=1
+action:PreviousChapterIntent|title=Previous Chapter|description=Go back to the previous chapter of the current episode.|openAppWhenRun=false|supportedModes=1
+action:RestartEpisodeIntent|title=Restart Episode|description=Start the current episode over from the beginning.|openAppWhenRun=false|supportedModes=1
+action:ResumePlaybackIntent|title=Resume Playback|description=Resume the currently paused episode.|openAppWhenRun=false|supportedModes=1
+action:SetPlaybackSpeedIntent|title=Set Playback Speed|description=Change the playback speed.|openAppWhenRun=false|supportedModes=1
+action:SetSleepTimerIntent|title=Set Sleep Timer|description=Pause playback after a number of minutes.|openAppWhenRun=false|supportedModes=1
+action:ShareCurrentEpisodeIntent|title=Share What I'm Listening To|description=Returns a timestamped link to the current episode, ready to send.|openAppWhenRun=false|supportedModes=1
+action:SkipBackwardIntent|title=Skip Backward|description=Skip backward 15 seconds.|openAppWhenRun=false|supportedModes=1
+action:SkipForwardIntent|title=Skip Forward|description=Skip forward 30 seconds.|openAppWhenRun=false|supportedModes=1
+action:SkipToNextIntent|title=Play Next Episode|description=Skip to the next episode in the queue.|openAppWhenRun=false|supportedModes=1
+action:StopPlaybackIntent|title=Stop Playback|description=Stop playback and clear the current episode.|openAppWhenRun=false|supportedModes=1
+action:WhatsNextIntent|title=What's Next in Queue|description=Tells you the next episode in your queue and returns it.|openAppWhenRun=false|supportedModes=1
+action:WhatsPlayingIntent|title=What's Playing|description=Find out what episode is currently playing.|openAppWhenRun=false|supportedModes=1
+entity:EpisodeEntity|Episode
+entity:ListeningStatsEntity|Listening Stats
+entity:PodcastEntity|Podcast
+entity:SchemaEpisode|
+entity:SchemaShow|
+entity:WarmupAudioQueueResult|
+shortcut:CancelSleepTimerIntent|Cancel sleep timer in ${applicationName};Turn off sleep timer in ${applicationName}
+shortcut:PausePodcastIntent|Pause ${applicationName};Pause playback in ${applicationName}
+shortcut:PlayLatestIntent|Play latest episode in ${applicationName};Play newest episode in ${applicationName}
+shortcut:PlayQueueIntent|Continue playing in ${applicationName};Play ${applicationName};Play my queue in ${applicationName};Resume ${applicationName};Resume playback in ${applicationName};Start ${applicationName};Unpause ${applicationName}
+shortcut:SetPlaybackSpeedIntent|Change speed in ${applicationName};Set playback speed in ${applicationName}
+shortcut:SetSleepTimerIntent|Set sleep timer in ${applicationName};Sleep timer for ${applicationName}
+shortcut:SkipForwardIntent|Fast forward in ${applicationName};Skip forward in ${applicationName}
+shortcut:SkipToNextIntent|Next episode in ${applicationName};Skip to next in ${applicationName}
+shortcut:StopPlaybackIntent|Stop ${applicationName};Stop playing in ${applicationName}
+shortcut:WhatsPlayingIntent|What am I listening to in ${applicationName};What's playing in ${applicationName}

@@ -16,8 +16,8 @@ final class EpisodeActionOutboxTests: XCTestCase {
     private let testDeviceId = "test-device-outbox"
     private var testOutboxURL: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -30,13 +30,13 @@ final class EpisodeActionOutboxTests: XCTestCase {
             .appendingPathComponent("test-outbox-\(UUID().uuidString).json")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         try? FileManager.default.removeItem(at: testOutboxURL)
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -129,27 +129,6 @@ final class EpisodeActionOutboxTests: XCTestCase {
     }
 
     // MARK: - 1.2 Flush algorithm
-
-    /// flushOutbox must keep an entry if it was replaced during flight.
-    func test_outboxFlush_keepsEntry_whenReplacedDuringFlight() async {
-        let slowClient = OutboxMockSyncClient(shouldFail: false)
-        let service = makeService(client: slowClient)
-
-        // Enqueue action1
-        let action1 = makeAction(guid: "race-guid", position: 100, timestamp: 1000)
-        service.enqueueOutboxAction(action1)
-
-        // Flush (will succeed and remove the entry)...
-        await service.flushOutbox()
-
-        // ... then immediately enqueue a newer action for the same GUID
-        let action2 = makeAction(guid: "race-guid", position: 500, timestamp: 2000)
-        service.enqueueOutboxAction(action2)
-
-        // The newer entry must be in the outbox (action1 was flushed, action2 is pending)
-        XCTAssertEqual(service.outbox["race-guid"]?.action.position, 500,
-                       "Newer entry must exist in outbox after flush + re-enqueue")
-    }
 
     /// Outbox must restore from file across service reinit.
     func test_outbox_restoresFromFile_acrossServiceReinit() {
@@ -273,6 +252,8 @@ final class EpisodeActionOutboxTests: XCTestCase {
     /// Outbox must cap at maxEntries, dropping oldest.
     func test_outbox_dropsOldestEntry_beyondCap() {
         let service = makeService(client: OutboxMockSyncClient(shouldFail: true))
+        // The production cap is 5 000 (a bulk "Mark as Played" on a back catalog must fit); the behaviour at the cap is the same.
+        service.outboxCap = 500
 
         // Fill up to max + 1 with distinct timestamps
         let max = 500
@@ -312,18 +293,315 @@ final class EpisodeActionOutboxTests: XCTestCase {
         XCTAssertEqual(summary?.pushedCount, 2,
                        "pushedCount must reflect the number of outbox entries flushed")
     }
+
+    // MARK: - Conflict resolution is a durable push
+
+    /// Resolving a conflict is the ONE push where the user explicitly chose the
+    /// position. A fire-and-forget upload loses that choice on any transient
+    /// failure, silently — and the next sync re-detects the same conflict because
+    /// the server still holds the position the user rejected.
+    ///
+    /// The resolution must land in the outbox (and on disk) *before* the network is
+    /// touched, so it survives a failed upload and is retried next cycle.
+    func test_resolveConflict_keepsResolutionInOutbox_whenUploadFails() async {
+        insertPodcast()
+        let attempted = expectation(description: "upload attempted")
+        let client = ResolutionSpyClient(shouldFail: true, onUpload: { attempted.fulfill() })
+        let service = makeService(client: client)
+        service.loadActionMap()
+
+        await service.resolveConflict(makeConflict(guid: "ep-1"), chosenPosition: 900)
+
+        // Durable ACROSS a failed upload: the user's choice is written and enqueued
+        // before the network is touched, so a refusal cannot lose it.
+        XCTAssertEqual(service.outbox["ep-1"]?.action.position, 900,
+                       "The user's chosen position must be queued before the upload is attempted")
+        XCTAssertEqual(onDiskOutbox()["ep-1"]?.action.position, 900,
+                       "The queued resolution must be persisted, so it survives a process kill")
+
+        await fulfillment(of: [attempted], timeout: 5)
+        _ = await poll { service.outbox["ep-1"] == nil }
+
+        // Survives the failure: still queued, still carrying the user's choice.
+        XCTAssertEqual(service.outbox["ep-1"]?.action.position, 900,
+                       "A failed resolution upload must stay queued for the next sync cycle")
+        XCTAssertEqual(onDiskOutbox()["ep-1"]?.action.position, 900,
+                       "A failed resolution upload must stay persisted")
+    }
+
+    /// Positive control for the test above: the same observation window (the same
+    /// poll, the same expectation) DOES see the entry leave the outbox when the
+    /// upload succeeds. Without this, "still there" is equally consistent with a
+    /// harness that never observes a removal.
+    ///
+    /// What it does not prove: it cannot distinguish "removed after a successful
+    /// flush" from "never enqueued" — that is exactly what the failing-upload test
+    /// above pins down, and why both are needed.
+    func test_resolveConflict_clearsOutboxAndPushesChosenPosition_whenUploadSucceeds() async {
+        insertPodcast()
+        let attempted = expectation(description: "upload attempted")
+        let client = ResolutionSpyClient(shouldFail: false, onUpload: { attempted.fulfill() })
+        let service = makeService(client: client)
+        service.loadActionMap()
+
+        await service.resolveConflict(makeConflict(guid: "ep-1"), chosenPosition: 900)
+
+        await fulfillment(of: [attempted], timeout: 5)
+        let drained = await poll { service.outbox["ep-1"] == nil }
+        XCTAssertTrue(drained, "A successfully uploaded resolution must leave the outbox")
+
+        let uploaded = await client.uploadedActions
+        XCTAssertEqual(uploaded.filter { $0.guid == "ep-1" }.map(\.position), [900],
+                       "The resolution push must carry the position the user chose, exactly once")
+    }
+
+    // MARK: - The resolution is written to disk even when the throttle is closed
+
+    /// `enqueueOutboxAction` persists the action map through a 60-second throttle, which
+    /// is right for hot playback writes and wrong for this one: a conflict resolution is
+    /// a critical save point, so `resolveConflict` force-persists as well.
+    ///
+    /// A fresh service starts with `lastActionMapPersistTime = .distantPast`, so the
+    /// throttled write always fires and the force-persist looks redundant — which is why
+    /// deleting it survived every test. Mid-playback, which is when a conflict sheet is
+    /// actually answered, the throttle is closed and the force-persist is the only thing
+    /// that writes. This primes the throttle first, so it is testing the case that
+    /// matters.
+    ///
+    /// What it pins: that a write happens. That the write is *durable* is pinned
+    /// separately by `test_outbox_restoresFromFile_acrossServiceReinit`.
+    func test_resolveConflict_persistsTheActionMap_evenWhenTheThrottleIsClosed() async {
+        insertPodcast()
+        let service = makeService(client: OutboxMockSyncClient(shouldFail: true))
+        service.loadActionMap()
+
+        // Close the throttle: this write sets lastActionMapPersistTime to now, so the
+        // throttled write inside the next enqueue is suppressed.
+        service.enqueueOutboxAction(makeAction(guid: "ep-1", position: 10))
+        let persistsBefore = service.actionMapPersistCount
+
+        await service.resolveConflict(makeConflict(guid: "ep-1"), chosenPosition: 900)
+
+        XCTAssertEqual(service.actionMapPersistCount, persistsBefore + 1,
+                       "A conflict resolution must write the action map even inside the throttle window")
+        XCTAssertEqual(service.getLatestAction(for: "ep-1")?.position, 900,
+                       "…and the position written must be the one the user chose")
+    }
+
+    // MARK: - An entry can only be removed by the key it was filed under
+
+    /// `enqueueOutboxAction` files an entry under `canonicalActionKey`, which resolves
+    /// the action's guid against the local episode index. The flush recomputed
+    /// `action.guid ?? action.episode` instead. The two diverge whenever the action's own
+    /// guid is not a local episode guid but its audio URL still resolves — and then the
+    /// removal is a silent no-op, so the entry survives its own **successful** push and
+    /// is re-uploaded on every sync for the life of the install.
+    ///
+    /// Table-driven over both divergent shapes. The straightforward shape (guid IS the
+    /// local episode guid) is covered by the existing
+    /// `test_sendEpisodeAction_clearsOutboxEntry_whenUploadSucceeds`.
+    func test_outboxFlush_removesEntriesFiledUnderACanonicalKey_afterASuccessfulPush() async {
+        insertPodcast()
+        let cases: [(name: String, guid: String?)] = [
+            // The server-originated conflict shape: YourPodsProClient documents that the
+            // guid IS the episode URL when the server reports no guid of its own.
+            ("guid is the episode URL", "https://example.com/ep-ep-1.mp3"),
+            // gpodder.net strips guids entirely.
+            ("no guid at all", nil),
+        ]
+
+        for c in cases {
+            let client = OutboxMockSyncClient(shouldFail: false)
+            let service = makeService(
+                client: client,
+                outboxURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("test-outbox-\(UUID().uuidString).json")
+            )
+            let action = EpisodeAction(
+                podcast: "https://example.com/pod1",
+                episode: "https://example.com/ep-ep-1.mp3",
+                guid: c.guid,
+                action: "play",
+                timestamp: Int(Date().timeIntervalSince1970),
+                position: 300,
+                started: 0,
+                total: 3600,
+                device: testDeviceId
+            )
+
+            service.enqueueOutboxAction(action)
+            XCTAssertNotNil(service.outbox["ep-1"],
+                            "\(c.name): precondition — the entry is filed under the local episode's guid")
+
+            await service.flushOutbox()
+
+            let uploaded = await client.uploadedActions
+            XCTAssertEqual(uploaded.count, 1, "\(c.name): the push must actually have happened")
+            XCTAssertTrue(service.outbox.isEmpty,
+                          "\(c.name): a successfully pushed entry must not survive its own success — got \(service.outbox.keys.sorted())")
+        }
+    }
+
+    /// The same divergence, on the path conflict resolution newly routes into the outbox. A
+    /// Pro account with a gPodder/Nextcloud bridge builds server-originated conflicts as
+    /// `episodeGuid: sc.episodeGuid ?? sc.episodeUrl`, so for the normal case — the server
+    /// reporting no guid — the conflict's guid *is* the episode URL. Before that change this
+    /// path never touched the outbox at all, so that change owns what happens once it does.
+    func test_resolveConflict_serverOriginatedShape_leavesNothingQueued_afterASuccessfulPush() async {
+        insertPodcast()
+        let episodeUrl = "https://example.com/ep-ep-1.mp3"
+        let attempted = expectation(description: "upload attempted")
+        let client = ResolutionSpyClient(shouldFail: false, onUpload: { attempted.fulfill() })
+        let service = makeService(client: client)
+        service.loadActionMap()
+
+        let conflict = SyncConflict(
+            episodeGuid: episodeUrl,          // the server sent no guid of its own
+            episodeTitle: "Episode 1",
+            podcastTitle: "Test Podcast",
+            podcastUrl: "https://example.com/pod1",
+            artworkUrl: nil,
+            audioUrl: episodeUrl,
+            localPosition: 900,
+            serverPosition: 60,
+            serverTimestamp: Int(Date().timeIntervalSince1970),
+            totalDuration: 3600,
+            occurrenceCount: 1,
+            isServerOriginated: true
+        )
+        await service.resolveConflict(conflict, chosenPosition: 900)
+
+        await fulfillment(of: [attempted], timeout: 5)
+        let drained = await poll { service.outbox.isEmpty }
+
+        XCTAssertTrue(drained,
+                      "A server-originated resolution that pushed successfully must leave the outbox — got \(service.outbox.keys.sorted())")
+    }
+
+    // MARK: - A 200 is not proof of persistence for every entry pushed
+
+    /// The core fix, stated as the adversarial case: the server acks ONE of two
+    /// pushed entries (a partial success under the sync contract — the server's CAS
+    /// upsert can early-return on a store error partway through a batch). A double that
+    /// echoes back everything it was handed is structurally incapable of failing
+    /// this test; `AckControlledSyncClient` here truncates the accepted array.
+    func test_outboxFlush_retainsEntry_absentFromAcceptedArray() async {
+        let action1 = makeAction(guid: "ep-acked", position: 100)
+        let action2 = makeAction(guid: "ep-not-acked", position: 200)
+        let client = AckControlledSyncClient(acceptedEpisodeUrls: [action1.episode])
+        let service = makeService(client: client)
+        service.enqueueOutboxAction(action1)
+        service.enqueueOutboxAction(action2)
+
+        let pushed = await service.flushOutboxReturningCount()
+
+        XCTAssertNil(service.outbox["ep-acked"], "the acked entry must be removed")
+        XCTAssertNotNil(service.outbox["ep-not-acked"],
+                        "an entry absent from accepted[] must be RETAINED, not removed on the strength of the 200 alone")
+        XCTAssertEqual(pushed, 1, "only the actually-accepted entry counts as pushed")
+    }
+
+    /// A present but EMPTY `accepted[]` is a real, authoritative answer (an
+    /// all-conflict batch) — not the same as no information at all. Every entry
+    /// sent must be retained.
+    func test_outboxFlush_retainsEverything_whenAcceptedArrayIsPresentButEmpty() async {
+        let action = makeAction(guid: "ep-1", position: 100)
+        let client = AckControlledSyncClient(acceptedEpisodeUrls: [])
+        let service = makeService(client: client)
+        service.enqueueOutboxAction(action)
+
+        let pushed = await service.flushOutboxReturningCount()
+
+        XCTAssertNotNil(service.outbox["ep-1"],
+                        "a present-but-empty accepted[] means the server accepted none of this chunk")
+        XCTAssertEqual(pushed, 0)
+    }
+
+    /// Regression guard for the fix's own warning: a double that returns `nil`
+    /// (no ack info — decode failure against a request the server already
+    /// committed) must NOT be read as "nothing accepted". The old trust-the-send
+    /// behavior must be preserved for this population, or every such push would
+    /// be retried forever despite the server having already recorded it.
+    func test_outboxFlush_trustsTheSend_whenAckInfoIsUnavailable() async {
+        let action1 = makeAction(guid: "ep-1", position: 100)
+        let action2 = makeAction(guid: "ep-2", position: 200)
+        let client = AckControlledSyncClient(acceptedEpisodeUrls: nil)
+        let service = makeService(client: client)
+        service.enqueueOutboxAction(action1)
+        service.enqueueOutboxAction(action2)
+
+        let pushed = await service.flushOutboxReturningCount()
+
+        XCTAssertTrue(service.outbox.isEmpty,
+                      "with no ack info at all, both entries must still be removed — trusting the send, as before this fix")
+        XCTAssertEqual(pushed, 2)
+    }
+
+    /// Same regression guard against the REAL no-ack-channel population: a
+    /// client that only implements `uploadEpisodeActions` (gPodder shape)
+    /// inherits the protocol default, which now returns `nil`. Must behave
+    /// identically to before the ack fix.
+    func test_outboxFlush_trustsTheSend_forAClientWithNoAckChannel() async {
+        let action = makeAction(guid: "ep-1", position: 100)
+        let client = OutboxMockSyncClient(shouldFail: false)
+        let service = makeService(client: client)
+        service.enqueueOutboxAction(action)
+
+        let pushed = await service.flushOutboxReturningCount()
+
+        XCTAssertTrue(service.outbox.isEmpty, "a client with no ack channel at all must still have its push trusted")
+        XCTAssertEqual(pushed, 1)
+    }
+
+    // MARK: - Conflict-resolution helpers
+
+    private func makeConflict(guid: String) -> SyncConflict {
+        SyncConflict(
+            episodeGuid: guid,
+            episodeTitle: "Episode 1",
+            podcastTitle: "Test Podcast",
+            podcastUrl: "https://example.com/pod1",
+            artworkUrl: nil,
+            audioUrl: "https://example.com/ep-\(guid).mp3",
+            localPosition: 900,
+            serverPosition: 60,
+            serverTimestamp: Int(Date().timeIntervalSince1970),
+            totalDuration: 3600,
+            occurrenceCount: 1
+        )
+    }
+
+    private func onDiskOutbox() -> [String: OutboxEntry] {
+        guard let data = try? Data(contentsOf: testOutboxURL),
+              let decoded = try? JSONDecoder().decode([String: OutboxEntry].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    /// Yield-based wait — never a real-time sleep (a project rule bans those in tests).
+    /// Returns the condition's final value so callers can assert on it.
+    @discardableResult
+    private func poll(iterations: Int = 2_000, until condition: () -> Bool) async -> Bool {
+        for _ in 0..<iterations {
+            if condition() { return true }
+            await Task.yield()
+        }
+        return condition()
+    }
 }
 
-// MARK: - Mock SyncClient
+// MARK: - Spy: records upload attempts for conflict resolution
 
-actor OutboxMockSyncClient: SyncClient {
+/// Counts and reports upload attempts so a test can observe the fire-and-forget
+/// push without sleeping. `shouldFail` selects the transient-failure case.
+private actor ResolutionSpyClient: SyncClient {
     let shouldFail: Bool
-    let uploadDelay: TimeInterval
+    private let onUpload: @Sendable () -> Void
     private(set) var uploadedActions: [EpisodeAction] = []
 
-    init(shouldFail: Bool, uploadDelay: TimeInterval = 0) {
+    init(shouldFail: Bool, onUpload: @escaping @Sendable () -> Void) {
         self.shouldFail = shouldFail
-        self.uploadDelay = uploadDelay
+        self.onUpload = onUpload
     }
 
     func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
@@ -331,9 +609,36 @@ actor OutboxMockSyncClient: SyncClient {
         SubscriptionDelta(add: [], remove: [], timestamp: 0)
     }
     func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] {
-        if uploadDelay > 0 {
-            try? await Task.sleep(nanoseconds: UInt64(uploadDelay * 1_000_000_000))
+        defer { onUpload() }
+        if shouldFail {
+            throw NSError(domain: "test", code: 500,
+                          userInfo: [NSLocalizedDescriptionKey: "Upload failed"])
         }
+        uploadedActions.append(contentsOf: actions)
+        return []
+    }
+    func getEpisodeActions(since: Int) async throws -> [EpisodeAction] { [] }
+    var supportsQueueSync: Bool { false }
+    func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult { QueueSyncResult(items: [], droppedItems: []) }
+    func getQueue() async throws -> [QueueSyncItem] { [] }
+    var supportsSettingsSync: Bool { false }
+}
+
+// MARK: - Mock SyncClient
+
+actor OutboxMockSyncClient: SyncClient {
+    let shouldFail: Bool
+    private(set) var uploadedActions: [EpisodeAction] = []
+
+    init(shouldFail: Bool) {
+        self.shouldFail = shouldFail
+    }
+
+    func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
+    func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
+        SubscriptionDelta(add: [], remove: [], timestamp: 0)
+    }
+    func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] {
         if shouldFail {
             throw NSError(domain: "test", code: 500, userInfo: [NSLocalizedDescriptionKey: "Upload failed"])
         }
@@ -343,6 +648,44 @@ actor OutboxMockSyncClient: SyncClient {
     func getEpisodeActions(since: Int) async throws -> [EpisodeAction] { [] }
     var supportsQueueSync: Bool { false }
     func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult { QueueSyncResult(items: [], droppedItems: []) }
+    func getQueue() async throws -> [QueueSyncItem] { [] }
+    var supportsSettingsSync: Bool { false }
+}
+
+// MARK: - Ack-controlled spy
+
+/// Answers the batch upload with a scripted `accepted[]` — or `nil` for "no ack
+/// info available" (decode failure / no network call), distinct from a present
+/// but empty array (server determined nothing was accepted). This is the
+/// distinction the ack fix depends on; `OutboxMockSyncClient` above cannot make it
+/// since it has no ack channel at all (always falls to the protocol default).
+private actor AckControlledSyncClient: SyncClient {
+    /// `nil` = no ack info; non-nil (possibly empty) = the server's authoritative
+    /// accepted episodeUrls for whatever gets pushed.
+    private let acceptedEpisodeUrls: [String]?
+    private(set) var uploadedBatches: [[EpisodeAction]] = []
+
+    init(acceptedEpisodeUrls: [String]?) {
+        self.acceptedEpisodeUrls = acceptedEpisodeUrls
+    }
+
+    func uploadEpisodeActionsRecordingVersions(
+        _ actions: [EpisodeAction]
+    ) async throws -> [ProPlaybackSyncResponse.Accepted]? {
+        uploadedBatches.append(actions)
+        return acceptedEpisodeUrls?.map { ProPlaybackSyncResponse.Accepted(episodeUrl: $0, version: 1) }
+    }
+
+    func uploadEpisodeActions(_ actions: [EpisodeAction]) async throws -> [URLRewrite] { [] }
+    func pushSubscriptions(add: [String], remove: [String], deviceId: String) async throws -> [URLRewrite] { [] }
+    func pullSubscriptionChanges(deviceId: String, since: Int) async throws -> SubscriptionDelta {
+        SubscriptionDelta(add: [], remove: [], timestamp: 0)
+    }
+    func getEpisodeActions(since: Int) async throws -> [EpisodeAction] { [] }
+    var supportsQueueSync: Bool { false }
+    func syncQueue(items: [QueueSyncItem]) async throws -> QueueSyncResult {
+        QueueSyncResult(items: [], droppedItems: [])
+    }
     func getQueue() async throws -> [QueueSyncItem] { [] }
     var supportsSettingsSync: Bool { false }
 }

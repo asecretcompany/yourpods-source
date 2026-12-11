@@ -46,7 +46,7 @@ struct SharedPodcastPreviewSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { AdaptiveToolbarButton("Done", systemImage: "xmark", semantic: .close) { dismiss() } } }
         }
     }
 

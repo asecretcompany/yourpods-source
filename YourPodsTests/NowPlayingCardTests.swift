@@ -93,4 +93,10 @@ final class NowPlayingCardTests: XCTestCase {
         // 10/3600 = 0.28% — should be 0% or handled gracefully
         XCTAssertFalse(result.isEmpty, "Should not be empty with position and duration")
     }
+
+    /// UTIL-9 (audit 14.6): a position past an understated feed duration never reads over 100%.
+    func test_condensedMetadata_neverShowsMoreThan100Percent() {
+        let result = NowPlayingCardHelper.condensedMetadata(pubDate: nil, durationSeconds: 100, position: 120, totalDuration: 100)
+        XCTAssertEqual(result, DurationFormatting.percentListened(100))
+    }
 }

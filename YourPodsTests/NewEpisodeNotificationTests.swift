@@ -48,8 +48,8 @@ final class NewEpisodeNotificationTests: XCTestCase {
     private var mockCenter: MockNotificationCenter!
     private var settingsManager: SettingsManager!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -63,14 +63,14 @@ final class NewEpisodeNotificationTests: XCTestCase {
         settingsManager = SettingsManager(defaults: UserDefaults(suiteName: "NewEpisodeNotificationTests")!)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults(suiteName: "NewEpisodeNotificationTests")?.removePersistentDomain(forName: "NewEpisodeNotificationTests")
         settingsManager = nil
         service = nil
         mockCenter = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Helpers
@@ -296,7 +296,24 @@ final class NewEpisodeNotificationTests: XCTestCase {
         XCTAssertEqual(content?.body, "3 new episodes",
                        "Notification body should show the count for multiple episodes")
     }
-    
+
+    /// EDGE: An episode whose podcast relationship is nil falls back to a
+    /// localized placeholder title, not a raw English literal. Constructed
+    /// directly — not via `makeEpisode`, which requires a real `Podcast` —
+    /// because every other test in this file gives its episode a real
+    /// podcast with a real title, so this path is never otherwise
+    /// exercised end to end.
+    func test_missingPodcastFallsBackToLocalizedPlaceholderTitle() async {
+        let orphan = Episode(guid: "ep-orphan", title: "Some Episode", podcast: nil)
+        context.insert(orphan)
+
+        await service.postNewEpisodeNotifications([orphan])
+
+        let content = mockCenter.addedRequests.first?.content
+        XCTAssertEqual(content?.title, NewEpisodeNotificationCopy.podcastFallback,
+                       "Notification title should fall back to the localized placeholder when the episode has no podcast")
+    }
+
     // MARK: - Settings Default
     
     /// The notification setting must default to OFF (privacy-first).
@@ -304,4 +321,192 @@ final class NewEpisodeNotificationTests: XCTestCase {
         XCTAssertFalse(settingsManager.newEpisodeNotificationsEnabled,
                        "New episode notifications must default to OFF")
     }
+}
+
+/// Adapter contract tests for frozen notification envelopes. Persistence/lease settlement belongs to
+/// the pending-work drain tests; these tests prove that the system request reuses the frozen values.
+@MainActor
+final class FrozenEpisodeNotificationDeliveryTests: XCTestCase {
+    private let eventA = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    private let eventB = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+
+    private func envelope(_ ids: [UUID]? = nil) -> FrozenEpisodeNotification {
+        FrozenEpisodeNotification(
+            requestID: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
+            memberEventIDs: ids ?? [eventA, eventB],
+            podcastURL: "https://podcasts.example.test/feed.xml",
+            title: "Frozen Podcast",
+            body: "2 new episodes",
+            categoryIdentifier: NewEpisodeNotificationService.categoryIdentifier
+        )
+    }
+
+    func test_addSuccessUsesFrozenIdentifierAndContent_andReturnsExactMembers() async {
+        let center = EnvelopeNotificationCenter()
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+
+        let batch = envelope()
+        let result = await service.deliver(batch, isCurrent: { true })
+
+        XCTAssertEqual(result.acceptedEventIDs, Set(batch.memberEventIDs))
+        XCTAssertTrue(result.suppressedEventIDs.isEmpty)
+        XCTAssertTrue(result.retryableEventIDs.isEmpty)
+        let request = center.addedRequests.first
+        XCTAssertEqual(request?.identifier, "new-episode-\(batch.requestID.uuidString)")
+        XCTAssertEqual(request?.content.title, batch.title)
+        XCTAssertEqual(request?.content.body, batch.body)
+        XCTAssertEqual(request?.content.threadIdentifier, batch.podcastURL)
+        XCTAssertEqual(request?.content.categoryIdentifier, batch.categoryIdentifier)
+    }
+
+    func test_addFailureReturnsOnlyFrozenMembersAsRetryable() async {
+        let center = EnvelopeNotificationCenter()
+        center.failAdds = true
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+        let batch = envelope()
+
+        let result = await service.deliver(batch, isCurrent: { true })
+
+        XCTAssertTrue(result.acceptedEventIDs.isEmpty)
+        XCTAssertTrue(result.suppressedEventIDs.isEmpty)
+        XCTAssertEqual(result.retryableEventIDs, Set(batch.memberEventIDs))
+        let addCallCount = center.addCallCount
+        XCTAssertEqual(addCallCount, 1)
+    }
+
+    func test_pendingOrDeliveredStableIdentifierRecoversWithoutSecondAdd() async {
+        let batch = envelope()
+        let identifier = "new-episode-\(batch.requestID.uuidString)"
+        for evidence in ["pending", "delivered"] {
+            let center = EnvelopeNotificationCenter()
+            if evidence == "pending" {
+                center.pendingIDs = [identifier]
+            } else {
+                center.deliveredIDs = [identifier]
+            }
+            let service = NewEpisodeNotificationService()
+            service.notificationCenter = center
+
+            let result = await service.deliver(batch, isCurrent: { true })
+
+            XCTAssertEqual(result.acceptedEventIDs, Set(batch.memberEventIDs), evidence)
+            let addCallCount = center.addCallCount
+            XCTAssertEqual(addCallCount, 0, evidence)
+        }
+    }
+
+    func test_dismissedRequestMayRepeatButReusesExactFrozenEnvelope() async {
+        let center = EnvelopeNotificationCenter()
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+        let batch = envelope()
+
+        _ = await service.deliver(batch, isCurrent: { true })
+        center.pendingIDs = []
+        center.deliveredIDs = [] // Notification Center no longer has a record after dismissal.
+        let retry = await service.deliver(batch, isCurrent: { true })
+
+        XCTAssertEqual(retry.acceptedEventIDs, Set(batch.memberEventIDs))
+        XCTAssertEqual(center.addedRequests.map(\.identifier), [
+            "new-episode-\(batch.requestID.uuidString)", "new-episode-\(batch.requestID.uuidString)"
+        ])
+        XCTAssertEqual(center.addedRequests.map(\.content.body), [batch.body, batch.body])
+        XCTAssertEqual(center.addedRequests.map(\.content.threadIdentifier), [batch.podcastURL, batch.podcastURL])
+    }
+
+    func testPermissionDeniedSuppressesWithoutPrompting() async {
+        let center = EnvelopeNotificationCenter()
+        center.authorizationGranted = false
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+        let batch = envelope()
+
+        let result = await service.deliver(batch, isCurrent: { true })
+
+        XCTAssertEqual(result.suppressedEventIDs, Set(batch.memberEventIDs))
+        XCTAssertTrue(result.acceptedEventIDs.isEmpty)
+        XCTAssertTrue(result.retryableEventIDs.isEmpty)
+        XCTAssertEqual(center.authorizationRequestCount, 0)
+        XCTAssertEqual(center.addCallCount, 0)
+    }
+
+    func test_cancellationOrOldLeaseBeforeSendMakesNoSystemCall() async {
+        let center = EnvelopeNotificationCenter()
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+        let batch = envelope()
+
+        let result = await service.deliver(batch, isCurrent: { false })
+
+        XCTAssertEqual(result.retryableEventIDs, Set(batch.memberEventIDs))
+        let addCallCount = center.addCallCount
+        XCTAssertEqual(addCallCount, 0)
+    }
+
+    func test_policyChangePreventsNewAddButDoesNotEraseSystemEvidence() async {
+        let center = EnvelopeNotificationCenter()
+        let service = NewEpisodeNotificationService()
+        service.notificationCenter = center
+        let batch = envelope()
+
+        let deferred = await service.deliver(batch, isCurrent: { true }, mayAdd: { false })
+        XCTAssertEqual(deferred.retryableEventIDs, Set(batch.memberEventIDs))
+        center.deliveredIDs = ["new-episode-\(batch.requestID.uuidString)"]
+        let recovered = await service.deliver(batch, isCurrent: { true }, mayAdd: { false })
+        XCTAssertEqual(recovered.acceptedEventIDs, Set(batch.memberEventIDs))
+        XCTAssertEqual(center.addCallCount, 0)
+    }
+}
+
+private final class EnvelopeNotificationCenter: NotificationCenterProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [UNNotificationRequest] = []
+    private var pending: Set<String> = []
+    private var delivered: Set<String> = []
+    private var calls = 0
+    private var shouldFailAdds = false
+    private var granted = true
+    private var authorizationRequests = 0
+
+    var addedRequests: [UNNotificationRequest] { lock.withLock { requests } }
+    var addCallCount: Int { lock.withLock { calls } }
+    var pendingIDs: Set<String> {
+        get { lock.withLock { pending } }
+        set { lock.withLock { pending = newValue } }
+    }
+    var deliveredIDs: Set<String> {
+        get { lock.withLock { delivered } }
+        set { lock.withLock { delivered = newValue } }
+    }
+    var failAdds: Bool {
+        get { lock.withLock { shouldFailAdds } }
+        set { lock.withLock { shouldFailAdds = newValue } }
+    }
+    var authorizationGranted: Bool {
+        get { lock.withLock { granted } }
+        set { lock.withLock { granted = newValue } }
+    }
+    var authorizationRequestCount: Int { lock.withLock { authorizationRequests } }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        let fail = lock.withLock { calls += 1; return shouldFailAdds }
+        if fail { throw NSError(domain: "NotificationTest", code: 1) }
+        lock.withLock {
+            requests.append(request)
+            pending.remove(request.identifier)
+            pending.insert(request.identifier)
+        }
+    }
+    func pendingNotificationRequests() async -> [UNNotificationRequest] {
+        lock.withLock {
+            pending.map { UNNotificationRequest(identifier: $0, content: UNMutableNotificationContent(), trigger: nil) }
+        }
+    }
+    func deliveredNotificationIdentifiers() async -> Set<String> { lock.withLock { delivered } }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        lock.withLock { authorizationRequests += 1; return granted }
+    }
+    func isAuthorized() async -> Bool { lock.withLock { granted } }
 }

@@ -1,6 +1,6 @@
 # YourPods
 
-> YourPods is a gPodder-compatible, privacy-first, self-hosted podcast player for iOS, macOS, watchOS, and Apple Watch — built natively in Swift and SwiftUI. Sync your subscriptions and listening progress across all your devices using your own Nextcloud server. Version 26.8.0.
+> YourPods is a gPodder-compatible, privacy-first, self-hosted podcast player for iOS, macOS, watchOS, and Apple Watch — built natively in Swift and SwiftUI. Sync your subscriptions and listening progress across all your devices using your own Nextcloud server. Version 26.11.0.
 
 ## Versioning
 
@@ -8,7 +8,7 @@ Versions follow a calendar scheme, `yy.mm.vv` — year, month, and the release's
 
 ## Licensing & Cost
 
-gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and always will be. There is no account to create and no feature behind a paywall on the self-hosted path. YourPods separately offers an optional hosted account, YourPods Cloud: a free tier (subscriptions and listen positions) and a paid YourPods Pro tier (web player, cross-device Up Next handoff, notes sync). Pricing is on the App Store listing only. The app itself is GPLv3.
+From 26.11.0 the App Store app is a free download. Vault Mode (local-only) needs no account and no purchase and includes every listening feature. Syncing with your own gPodder or Nextcloud server, or gpodder.net, is a one-time Sync Unlock — never a subscription — and is included for everyone who bought the paid app before it went free, and for anyone already syncing when the change arrived. The Mac app has a separate optional one-time Mac Extras unlock (menu bar player, Live Captions, transcript search and export, Local Agent Access). Optional hosted subscriptions: YourPods Pro (syncs through YourPods servers, web player, cross-device Up Next, settings, groups and playlists) and YourPods Ultra (adds AI-enhanced transcripts, chapters, topics and summaries for chosen episodes; private and paid feeds never leave the device for Ultra). Pricing is on the App Store listing only. The app is GPLv3: anyone may build it from this source, and the purchase checks are part of that source.
 
 ## Project Info
 
@@ -17,9 +17,21 @@ gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and alw
 - [License](LICENSE): GNU General Public License v3.0
 - [Notice](NOTICE.md): Third-party attribution — OPAWG tracker prefix list (MIT), Auphonic chapter test fixtures (CC BY 3.0 AT)
 
+## What's New in 26.11.0
+
+There is no 26.10: it was folded into 26.11 and never shipped on its own, so 26.11.0 is the first update after 26.9.0.
+
+- **Free download, one-time Sync Unlock** for own-server sync (included for earlier buyers); optional one-time Mac Extras on the Mac.
+- **YourPods for Mac**: native app with library, Up Next, sync, Dock and menu bar; Mac Extras adds a menu bar player, Live Captions, transcript search/export and Local Agent Access (a trusted desktop agent reads the library and, only with per-agent grants, controls playback or edits Up Next over local MCP).
+- **On-device transcripts** (iOS 26+, Mac) with speaker names, search, export, and on-device translation.
+- **Notes in the transcript**, episode export to Markdown, selectable text and links in show notes.
+- **User-built playlists**, a download manager with a storage limit, per-show skip distances, imports from Apple Podcasts and OPML (AntennaPod, Overcast, Pocket Casts, Castro, gpodder.net).
+- **Password-protected podcasts on Apple Watch**, Top Shows, genre groups, All Screens from a long press on Home.
+- **Play from a chapter or transcript line**, show hosts (`podcast:person`), Archive on Complete on iPhone/iPad/Mac, Settings by category, and Check Feed on Apple Watch without the iPhone.
+
 ## Core Features
 
-- **Native Apple App**: Built in Swift 5.10 and SwiftUI, targeting iOS 18+, macOS 14+, watchOS 10+, and with native CarPlay integrations.
+- **Native Apple App**: Built in Swift 6 and SwiftUI, targeting iOS 18+, macOS 26+, watchOS 10+, and with native CarPlay integrations.
 - **Privacy**: No tracking, analytics, or ads. Fully self-hosted sync via Nextcloud/gPodder.
 - **P3 (Privacy Preserving Playback)**: Strips 39 tracking prefixes covering 25 analytics services from episode URLs before playback, from a bundled snapshot of the OPAWG public prefix registry plus a curated supplement. Matched by host, so a tracker changing its URL shape doesn't defeat it. Also strips `utm_*` and AdsWizz attribution parameters while leaving signed playback parameters intact. Dynamic ad-insertion URLs (Megaphone, AdsWizz) are deliberately passed through untouched — P3 is a privacy tool, not an ad blocker. Enable globally or per-podcast. Green shield icon on Now Playing when active.
 - **Episode Notes**: Timestamped notes at any point in an episode, with colours and tags, anchored optionally to a chapter or a transcript line. Browsable and filterable from the Library. Free for all users on iPhone, iPad, and Mac.
@@ -53,7 +65,10 @@ gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and alw
 - **Episode Activity**: Chronological played-episode list with progress, timestamp, and device. Sort by Recent or By Podcast.
 - **Clear Queue**: One-tap clear from Up Next overflow menu with keep-current or stop-all options.
 - **App Icon Badge**: Show unplayed episode count on the app icon.
-- **Trim Silence**: Skip silent passages during playback.
+- **Per-Show Playback Speed**: A default speed in Settings → Playback, overridable per show in its Listening Profile; changing speed in the player affects only what's playing.
+- **Trim Silence**: Pauses longer than about half a second play at three times your speed (up to 5×); ordinary gaps between phrases are left alone.
+- **Audio Effects**: Volume Boost, Voice Boost, and Normalize Loudness, per show or as a default. Not applied on Apple Watch or to live/HLS streams.
+- **Finished Threshold**: Set how close to the end an episode counts as finished (default one minute); pressing next past that point marks it played.
 - **AirPlay Picker**: Output-device picker in the mini player for AirPlay and Bluetooth routes.
 - **Pause on Disconnect**: Playback pauses when headphones are unplugged or a Bluetooth/AirPlay device drops.
 
@@ -61,6 +76,12 @@ gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and alw
 
 - **Library Episodes View**: Switch the Library between Podcasts and Episodes — one flat episode list across every subscription, honouring the All / Downloaded / Unplayed / In Progress filters, arranged Newest First, By Date, or By Show.
 - **Episode Search**: Library search covers episode titles across every subscription, with a Search Details option that extends it to episode descriptions and shows the matching snippet.
+- **Customisable Home & Tab Bar**: Reorder or hide Home's sections (including Downloaded, Unplayed, In Progress, Favorites, and podcast-group sections), choose which tabs appear, and pick any of eleven Quick Actions. iPhone and iPad.
+- **Favorite Episodes**: Star any episode; favorites survive playing, hiding, and unsubscribing, and appear as a tab, a Home section, and a Library filter.
+- **Per-Show Episode Order**: Newest First, Oldest First, Season & Episode, or Unplayed First.
+- **Multi-Select & Undo**: Mark played/unplayed or hide/unhide any set of episodes; every bulk action keeps an Undo for 30 days.
+- **Downloads Screen**: Playable downloads grouped by show, date, or size, with total size and Delete All.
+- **Library Sort**: Custom, A–Z, Recently Updated, or Most Unplayed.
 - **Episode Swipe Actions**: Assign Add to Queue, Play Next, Mark as Played, Hide, or Play Now to left and right swipe (Settings → Episode Swipe Actions).
 - **Auto-Hide Unplayed Episodes**: Optionally hide unplayed episodes older than 7–90 days, on launch and every refresh, with a per-podcast override, a per-podcast log, and Undo All for 30 days. Downloaded and part-listened episodes are exempt.
 - **Recently Updated**: Home section guarantees each podcast's newest episode a slot before a prolific show fills the rest; three-month window, configurable count (9–36, default 27), with a full All Recent Episodes list.
@@ -74,27 +95,27 @@ gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and alw
 
 ## Platform Integrations
 
-- **CarPlay**: Full queue management, Recently Updated episodes tab, Now Playing with chapter navigation, playback speed and trim-silence controls. Artwork with placeholder loading.
+- **CarPlay**: Full queue management, Recently Updated episodes tab, and a Now Playing screen with three controls you choose from eight (speed, previous/next chapter, mark played, Trim Silence, Volume Boost, favorite, sleep timer), fully localized. Artwork with placeholder loading.
 - **Apple Watch**: Standalone playback, offline episode transfer, configurable podcast sync limit, complications showing playback status, true background audio with auto-advance, Recently Updated home screen, and watch-specific Wi-Fi-only download toggle.
 - **Dynamic Island**: Real-time playback status via Live Activities on supported iPhones.
 - **Siri & App Intents**: 32 Shortcuts actions — playback control, chapter navigation, sleep timer, downloads, queue management, bookmarking the current moment, share links, and value-returning actions (Get Current Episode, Get Queue, Get Podcasts, What's Next, Get Listening Stats, Get Share Link) that chain into automations. Ten of the 32 carry "Hey Siri" voice phrases — Apple caps `AppShortcutsProvider` at 10. Podcast parameters resolve against your library with an artwork picker rather than typed text.
 - **VoiceOver**: Comprehensive accessibility support — custom rotor actions, adjustable seek bars, descriptive labels on every control, all localized.
 - **Widgets & Complications**: Now Playing Home Screen widget in small, medium, and large — artwork, titles, progress with a live elapsed clock; play/pause and skip controls on medium and large; Up Next list on large. Plus Lock Screen widgets and watch face complications showing current playback, up next, and queue count.
-- **Liquid Glass**: On iOS 26, the mini player, player controls, Home cards, search cards, and stat cards use Apple's Liquid Glass material. Glass Style setting (Settings → Appearance): Classic, Clear Glass, Glass, High Contrast Glass. Reduce Transparency and Increase Contrast override the choice. Pre-iOS 26 builds keep classic materials.
+- **Liquid Glass**: On iOS 26, the mini player, player controls, Home cards, search cards, and stat cards use Apple's Liquid Glass material. Glass Style setting (Settings → Appearance): Classic, Clear Glass, Glass, High Contrast Glass. Reduce Transparency and Increase Contrast override the choice. On iOS 27 it follows the system Liquid Glass tint slider, offering Classic, Glass, and High Contrast Glass. Pre-iOS 26 builds keep classic materials.
 
 ## Technical
 
-- **Language**: Swift 5.10
+- **Language**: Swift 6
 - **UI Framework**: SwiftUI
 - **Storage**: SwiftData
 - **Audio**: AVFoundation / AVAudioEngine
 - **Sync**: gPodder-compatible (Nextcloud gpodder-sync). Implements Open Podcast Sync protocol for subscriptions (SubscriptionDelta) and actions (EpisodeAction). Nextcloud Login Flow v2 for browser sign-in. Optional YourPods Cloud backend.
 - **Localization**: String Catalogs (`.xcstrings`), English source, localized to de/es/fr/it/nl
 - **Build System**: XcodeGen (`project.yml`) + Swift Package Manager (`Package.swift`)
-- **Dependencies**: Firebase (Auth + App Check) and RevenueCat — used only to authenticate and entitle the optional YourPods Cloud account; unused on the gPodder, Nextcloud, and Vault Mode paths
-- **Minimum Targets**: iOS 18.0, macOS 14.0, watchOS 10.0
-- **Toolchain**: Xcode 26
-- **Targets**: YourPods (iOS app), YourPodsMac (macOS app), YourPodsWatch (watchOS app), YourPodsWidgets (Now Playing widget, Live Activities, Lock Screen widgets), YourPodsComplication (watch complications), YourPodsTests (unit tests)
+- **Dependencies**: Firebase (Auth + App Check) — only to sign in to the optional hosted account; RevenueCat — purchases (Mac Extras, Pro, Ultra); StoreKit directly for the Sync Unlock; the MCP Swift SDK (modelcontextprotocol/swift-sdk) — Local Agent Access on the Mac
+- **Minimum Targets**: iOS 18.0, macOS 26.0, watchOS 10.0
+- **Toolchain**: Xcode 27 (Swift 6 language mode)
+- **Targets**: YourPods (iOS app), YourPodsMac (macOS app), YourPodsWatch (watchOS app), YourPodsWidgets (Now Playing widget, Live Activities, Lock Screen widgets), YourPodsComplication (watch complications), YourPodsMenuBarKit (Mac menu bar player), YourPodsMCP (`yourpods-mcp` helper for Local Agent Access), YourPodsAgentKit (Swift package: agent access policy, grants, transport), YourPodsTests, YourPodsMacTests, YourPodsMenuBarKitTests (unit tests)
 
 ## Architecture
 
@@ -112,10 +133,13 @@ gPodder sync, Nextcloud sync, and local Vault Mode are subscription-free and alw
 - `YourPodsWatch/` — watchOS app (standalone playback, library sync, remote player, episode browsing, sleep timer, playback speed)
 - `YourPodsWidgets/` — Now Playing widget, Live Activities, and Lock Screen widgets
 - `YourPodsComplication/` — watchOS complication widget
-- `YourPodsTests/` — Unit tests
+- `YourPods/YourPods/Mac/` — Mac-only app code: windows, menus, Dock, menu bar, Live Captions, Agent Access settings
+- `YourPodsMenuBarKit/` — The Mac menu bar player
+- `YourPodsAgentKit/` — Swift package behind Local Agent Access: access policy, grants, tool catalog, transport
+- `YourPodsMCP/` — The `yourpods-mcp` helper a desktop agent launches (local MCP over stdio)
+- `YourPodsTests/` — Unit tests; `YourPodsMacTests/` and `YourPodsMenuBarKitTests/` for the Mac
 - `TestPlans/` — `Full.xctestplan` (the merge gate) and `Smoke.xctestplan` (Full minus the classes that wait on real time)
 - `Translations/` — Localization data and tooling: the file allowlist the guards scan, per-key digests of the English each translation was made from, and the Python tools that maintain them (`tools/`)
-- `fastlane/metadata/` — App Store listing copy, one directory per App Store Connect locale
 
 ## Per-Podcast Settings
 

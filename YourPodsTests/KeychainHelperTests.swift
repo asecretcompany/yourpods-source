@@ -1,4 +1,5 @@
 import XCTest
+import Security
 @testable import YourPods
 
 /// Tests for KeychainHelper — save, read, update, and delete passwords in Keychain.
@@ -149,6 +150,69 @@ final class KeychainMigrationTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "gpodder_password_\(testProfileId)"), "should_stay",
                        "Migration should be skipped when flag is already set")
     }
+
+    func test_migrations_areNotMarkedDone_whileAnythingIsLeftToMigrate() throws {
+        let suite = "KeychainMigrationTests-\(UUID().uuidString)"
+        let isolated = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let profile = ServerProfile(id: testProfileId, name: "Test Server", baseUrl: "https://example.com", username: "user")
+        let udKey = "gpodder_password_\(testProfileId)"
+
+        let cases: [(name: String, readable: Bool, saves: Bool, done: Bool, plaintextLeft: Bool)] = [
+            ("the Keychain write fails", true, false, false, true),
+            ("defaults unreadable before first unlock", false, true, false, true),
+            ("everything migrated", true, true, true, false),
+        ]
+        for c in cases {
+            isolated.removePersistentDomain(forName: suite)
+            isolated.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
+            isolated.set("secret_password", forKey: udKey)
+            KeychainHelper.migrateFromUserDefaultsIfNeeded(defaults: isolated, defaultsReadable: c.readable,
+                                                           save: { _, _ in c.saves }, existing: { _ in nil })
+            XCTAssertEqual(isolated.bool(forKey: migrationKey), c.done, c.name)
+            XCTAssertEqual(isolated.string(forKey: udKey) != nil, c.plaintextLeft, c.name)
+        }
+
+        isolated.removePersistentDomain(forName: suite)
+        isolated.set("k", forKey: "podcastIndexApiKey")
+        isolated.set("s", forKey: "podcastIndexApiSecret")
+        KeychainHelper.migratePodcastIndexCredsFromUserDefaultsIfNeeded(defaults: isolated, defaultsReadable: true,
+                                                                        save: { _, account in account == "apiKey" },
+                                                                        existing: { _ in nil })
+        XCTAssertFalse(isolated.bool(forKey: "keychainPodcastIndexMigrationCompleted"), "the secret failed: retry next launch")
+        XCTAssertNil(isolated.string(forKey: "podcastIndexApiKey"), "the key that saved left defaults")
+        XCTAssertEqual(isolated.string(forKey: "podcastIndexApiSecret"), "s")
+    }
+
+    /// A retry at a later launch must not put back a stale defaults value over a password the user changed since
+    /// (it was saved to the Keychain): the Keychain value wins and the plaintext copy is just removed.
+    func test_aRetriedMigration_neverOverwritesAKeychainValue_andDropsThePlaintextCopy() throws {
+        let suite = "KeychainMigrationTests-\(UUID().uuidString)"
+        let isolated = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let profile = ServerProfile(id: testProfileId, name: "Test Server", baseUrl: "https://example.com", username: "user")
+        let udKey = "gpodder_password_\(testProfileId)"
+        isolated.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        isolated.set("stale_password", forKey: udKey)
+
+        var saved: [String] = []
+        KeychainHelper.migrateFromUserDefaultsIfNeeded(defaults: isolated, save: { value, _ in saved.append(value); return true },
+                                                       existing: { _ in "newer_password" })
+        XCTAssertEqual(saved, [], "the stale defaults value must not overwrite the Keychain")
+        XCTAssertNil(isolated.string(forKey: udKey), "the plaintext copy is removed")
+        XCTAssertTrue(isolated.bool(forKey: migrationKey))
+
+        isolated.set("k-old", forKey: "podcastIndexApiKey")
+        isolated.set("s-old", forKey: "podcastIndexApiSecret")
+        var savedAccounts: [String] = []
+        KeychainHelper.migratePodcastIndexCredsFromUserDefaultsIfNeeded(defaults: isolated,
+            save: { _, account in savedAccounts.append(account); return true },
+            existing: { $0 == "apiKey" ? "k-new" : nil })
+        XCTAssertEqual(savedAccounts, ["apiSecret"], "only the secret had no Keychain value")
+        XCTAssertNil(isolated.string(forKey: "podcastIndexApiKey"))
+        XCTAssertNil(isolated.string(forKey: "podcastIndexApiSecret"))
+        XCTAssertTrue(isolated.bool(forKey: "keychainPodcastIndexMigrationCompleted"))
+    }
 }
 
 // MARK: - Feed Credential Tests
@@ -179,6 +243,51 @@ final class FeedCredentialTests: XCTestCase {
         XCTAssertEqual(creds?.password, "t0p$ecret")
     }
     
+    /// R12/R13: the Watch's login copy must tell "no login" from "couldn't read". Only a Keychain status other than
+    /// success or not-found throws: that is transient (a read before first unlock). A stored item that doesn't decode is
+    /// persistent and unusable on the iPhone too, so it reads as no login. The real Keychain can't be made to fail on the
+    /// Simulator, so the status cases go through the mapping the read uses.
+    func test_feedCredentialsFromReadStatus_table() {
+        let rows: [(name: String, status: OSStatus, data: Data?, expected: String)] = [
+            ("nothing stored", errSecItemNotFound, nil, "no login"),
+            ("a stored login", errSecSuccess, Data(#"{"u":"alice","p":"pw"}"#.utf8), "alice:pw"),
+            ("R13: a stored item that doesn't decode", errSecSuccess, Data("not a login".utf8), "no login"),
+            ("R13: success with no data", errSecSuccess, nil, "no login"),
+            ("R12: locked before first unlock", errSecInteractionNotAllowed, nil, "throws \(errSecInteractionNotAllowed)"),
+            ("R12: any other Keychain failure", errSecParam, nil, "throws \(errSecParam)"),
+        ]
+        for row in rows {
+            let outcome: String
+            do {
+                outcome = try KeychainHelper.feedCredentials(fromReadStatus: row.status, data: row.data)
+                    .map { "\($0.username):\($0.password)" } ?? "no login"
+            } catch {
+                outcome = "throws \((error as? KeychainHelper.FeedCredentialReadError)?.status ?? 0)"
+            }
+            XCTAssertEqual(outcome, row.expected, row.name)
+        }
+    }
+
+    /// The real Keychain end to end: nothing stored and a corrupt item both read as no login, without throwing.
+    func test_readFeedCredentials_aCorruptItem_readsAsNoLogin() throws {
+        XCTAssertNil(try helper.readFeedCredentials(forPodcastUrl: testFeedUrl), "nothing stored: nil, not a throw")
+
+        helper.saveFeedCredentials(username: "alice", password: "pw", forPodcastUrl: testFeedUrl)
+        XCTAssertEqual(try helper.readFeedCredentials(forPodcastUrl: testFeedUrl)?.password, "pw")
+
+        helper.deleteFeedCredentials(forPodcastUrl: testFeedUrl)
+        let undecodable: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.asecretcompany.yourpods.feed",
+            kSecAttrAccount as String: testFeedUrl,
+            kSecValueData as String: Data("not a login".utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        XCTAssertEqual(SecItemAdd(undecodable as CFDictionary, nil), errSecSuccess, "fixture")
+        XCTAssertNil(try helper.readFeedCredentials(forPodcastUrl: testFeedUrl), "R13: a corrupt item is no login")
+        XCTAssertNil(helper.feedCredentials(forPodcastUrl: testFeedUrl), "the non-throwing read is unchanged: nil")
+    }
+
     // MARK: - Overwrite
     
     func test_overwriteFeedCredentials_updatesValue() {

@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-sync-request-stamped-stop.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-sync-request-stamped-stop.json at 6d463caa7188eabc9024009c81814b3d4adf7d0a, vendored with its descriptive text shortened for this repository (sha256 96f049e2f627c9b2a5ae1e7682b2702162a26a145e05f01691ce67ea38bc3533)",
+  "server_main_commit_checked": "6d463caa7188eabc9024009c81814b3d4adf7d0a",
+  "server_commit_that_last_changed_the_fixture": "a20aa70eb67584c36267fb86bc9ea3d0cdbf8b33",
+  "server_commit_that_added_the_fixture": "d5c3d695cd2ce9013a28e8b00f605a5e1d1e5e06",
+  "used_by": "PlaybackCASWireTests.test_flagsOnlyStop_matchesTheServersStampedStopFixture (the real client's snake_case body compared with legacySnake, the stamp as an instant); NowPlayingObservationTests.test_Scenario_theQ7StopAndTheQ4Claim_recordTheServersFixtureShape_table (the funnel's syncPlayback call holds the fixture's keys)"
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0" xmlns:yourpods="https://yourpods.app/opml">
+  <head><title>YourPods Subscriptions</title></head>
+  <body>
+    <outline text="Morning" title="Morning">
+      <outline type="rss" text="Up First" title="Up First" xmlUrl="https://feeds.npr.org/510318/podcast.xml" yourpods:playbackSpeed="1.5" yourpods:skipIntro="30" yourpods:autoQueueMode="priority"/>
+    </outline>
+  </body>
+</opml>

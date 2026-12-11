@@ -23,8 +23,8 @@ final class EpisodeGuidUniquenessTests: XCTestCase {
     private var context: ModelContext!
     private let testProfileId = "test-profile-guid"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "activeProfileId")
         UserDefaults.standard.removeObject(forKey: "subscriptionUrls_\(testProfileId)")
 
@@ -35,12 +35,12 @@ final class EpisodeGuidUniquenessTests: XCTestCase {
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "activeProfileId")
         UserDefaults.standard.removeObject(forKey: "subscriptionUrls_\(testProfileId)")
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Cross-Podcast GUID Collision

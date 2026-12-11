@@ -675,7 +675,7 @@ final class P3PrivacyPreservingPlaybackTests: XCTestCase {
             payload: ["p3Enabled": .bool(true)],
             updatedAt: nil
         )
-        settings.applyFromProfile(profile, profileName: "p3-test-profile")
+        settings.applyFromProfileConfirmingPush(profile, profileName: "p3-test-profile")
 
         XCTAssertTrue(settings.p3Enabled,
                       "applyFromProfile must apply p3Enabled from server")
@@ -695,7 +695,7 @@ final class P3PrivacyPreservingPlaybackTests: XCTestCase {
             payload: ["p3Enabled": .bool(false)],
             updatedAt: nil
         )
-        settings.applyFromProfile(profile, profileName: "p3-test-apply-false")
+        settings.applyFromProfileConfirmingPush(profile, profileName: "p3-test-apply-false")
 
         XCTAssertFalse(settings.p3Enabled,
                        "applyFromProfile must apply p3Enabled=false from server")
@@ -899,5 +899,58 @@ final class P3PrivacyPreservingPlaybackTests: XCTestCase {
         XCTAssertFalse(result.url.contains("awCollectionId"), "Must strip awCollectionId")
         XCTAssertFalse(result.url.contains("awEpisodeId"), "Must strip awEpisodeId")
         XCTAssertTrue(result.queryParamsStripped)
+    }
+
+    /// The `aw_` AdsWizz param family (`aw_0_1st.*`, `aw_0_req.*`, …) is stripped.
+    ///
+    /// These ride on the **terminal delivery URL** — the host is a plain CDN, so no
+    /// tracker pattern matches and the host loop does nothing. Query stripping is the
+    /// only thing that can remove them, and `aw_0_1st.playerid` is a per-request
+    /// player identifier. The two exact names already covered (`awCollectionId`,
+    /// `awEpisodeId`) carry no underscore, so they do NOT overlap this prefix —
+    /// both mechanisms are needed.
+    func test_strip_adswizz_awPrefixFamily() {
+        let input = "https://cdn.example.com/audio.mp3?aw_0_1st.playerid=xyz&aw_0_req.gdpr=0&token=keepme"
+        let result = TrackingURLStripper.strip(input)
+
+        XCTAssertFalse(result.url.contains("aw_0_1st.playerid"), "Must strip aw_0_1st.* player id")
+        XCTAssertFalse(result.url.contains("aw_0_req.gdpr"), "Must strip aw_0_req.* params")
+        XCTAssertTrue(result.url.contains("token=keepme"), "Must keep signed param")
+        XCTAssertTrue(result.queryParamsStripped)
+    }
+
+    /// EDGE: `aw_` must not over-match. Only params in the AdsWizz namespace go;
+    /// a param that merely *contains* those letters, or a signed param, survives.
+    func test_strip_awPrefix_doesNotOverMatch() {
+        let input = "https://cdn.example.com/audio.mp3?awesome=yes&draw_id=7&token=keepme"
+        let result = TrackingURLStripper.strip(input)
+
+        XCTAssertTrue(result.url.contains("awesome=yes"), "`awesome` is not an aw_ param")
+        XCTAssertTrue(result.url.contains("draw_id=7"), "`draw_id` does not start with aw_")
+        XCTAssertTrue(result.url.contains("token=keepme"), "Must keep signed param")
+        XCTAssertFalse(result.queryParamsStripped, "Nothing to strip here")
+    }
+
+    // MARK: - Encoding of the parameters P3 keeps
+
+    /// A kept parameter's `%2B` must reach the CDN as `%2B`: a literal `+` reads as a space to a form-decoding
+    /// server, which breaks signed URLs and offset timestamps.
+    func test_strip_keepsThePercentEncodingOfParamsItKeeps_table() {
+        let cases: [(input: String, expected: String)] = [
+            ("https://cdn.example.com/e.mp3?utm_source=x&sig=a%2Bb", "https://cdn.example.com/e.mp3?sig=a%2Bb"),
+            ("https://cdn.example.com/e.mp3?t=2026-11-10T00:00:00%2B01:00&aw_0_1st.playerid=p",
+             "https://cdn.example.com/e.mp3?t=2026-11-10T00:00:00%2B01:00"),
+            ("https://cdn.example.com/e.mp3?x=a%26b&utm_medium=rss&y=c+d", "https://cdn.example.com/e.mp3?x=a%26b&y=c+d"),
+            // Invalid percent-encoding in a kept parameter comes from untrusted feeds. It must be passed
+            // through byte for byte, and must never reach a validating `URLComponents` setter (which traps).
+            ("https://cdn.example.com/ep.mp3?utm_source=x&sig=a%zzb&t=1%", "https://cdn.example.com/ep.mp3?sig=a%zzb&t=1%"),
+            ("https://cdn.example.com/ep.mp3?sig=a%zzb&utm_source=x#t=30", "https://cdn.example.com/ep.mp3?sig=a%zzb#t=30"),
+            ("https://cdn.example.com/ep.mp3?utm_source=x", "https://cdn.example.com/ep.mp3"),
+            // A `?` inside the fragment is not a query.
+            ("https://cdn.example.com/ep.mp3#t=30?utm_source=x", "https://cdn.example.com/ep.mp3#t=30?utm_source=x"),
+        ]
+        for c in cases {
+            XCTAssertEqual(TrackingURLStripper.strip(c.input).url, c.expected, c.input)
+        }
     }
 }

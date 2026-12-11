@@ -37,6 +37,6 @@ final class LibraryViewModeTests: XCTestCase {
             XCTAssertFalse(action.displayName.isEmpty, "\(action) needs a display name")
             XCTAssertFalse(action.systemImage.isEmpty, "\(action) needs an SF Symbol")
         }
-        XCTAssertEqual(EpisodeSwipeAction.allCases.count, 5)
+        XCTAssertEqual(EpisodeSwipeAction.allCases.count, 6)
     }
 }

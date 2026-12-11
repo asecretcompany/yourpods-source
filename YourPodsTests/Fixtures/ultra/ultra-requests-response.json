@@ -1,0 +1,63 @@
+{
+  "requests": [
+    {
+      "id": "4f1d2c3b-0a9e-4b8d-9c7f-6e5d4c3b2a10",
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-411",
+      "enclosureUrl": "https://cdn.example.com/411.mp3",
+      "title": "411: The Deep Ocean Census",
+      "podcastTitle": "Deep Frontier",
+      "state": "processing",
+      "stage": "transcribing",
+      "delayed": false,
+      "source": "follow",
+      "createdAt": "2026-10-01T18:02:11Z",
+      "charged": 0,
+      "cacheHit": false
+    },
+    {
+      "id": "8a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d",
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-412",
+      "enclosureUrl": "https://cdn.example.com/412.mp3",
+      "title": "412: The Long Road to Fusion",
+      "podcastTitle": "Deep Frontier",
+      "state": "ready",
+      "source": "tap",
+      "createdAt": "2026-10-01T17:40:03Z",
+      "settledAt": "2026-10-01T17:46:52Z",
+      "charged": 65,
+      "cacheHit": false
+    },
+    {
+      "id": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-410",
+      "enclosureUrl": "https://cdn.example.com/410.mp3",
+      "title": "410: What the Census Missed",
+      "podcastTitle": "Deep Frontier",
+      "state": "ready",
+      "source": "tap",
+      "createdAt": "2026-10-01T17:30:00Z",
+      "settledAt": "2026-10-01T17:30:00Z",
+      "charged": 14,
+      "cacheHit": true
+    },
+    {
+      "id": "6e5d4c3b-2a19-4087-b6a5-94837261f0e1",
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-409",
+      "enclosureUrl": "https://cdn.example.com/409.mp3",
+      "title": "409: Tritium",
+      "podcastTitle": "Deep Frontier",
+      "state": "failed",
+      "reason": "enclosure_unavailable",
+      "source": "tap",
+      "createdAt": "2026-10-01T16:10:00Z",
+      "settledAt": "2026-10-01T16:58:21Z",
+      "charged": 0,
+      "cacheHit": false
+    }
+  ],
+  "timestamp": "2026-10-01T18:05:00Z"
+}

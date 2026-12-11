@@ -60,20 +60,11 @@ final class URLRewriteResolveTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var session: URLSession!
     private var client: YourPodsProClient!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestBodies = []
         MockURLProtocol.statusCode = 200
         MockURLProtocol.responseBody = #"{"message":"url rewrite accepted"}"#
@@ -87,11 +78,11 @@ final class URLRewriteResolveTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.requestBodies = []
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func sentBody() throws -> [String: Any] {
@@ -218,8 +209,8 @@ final class URLRewriteLocalCommitTests: XCTestCase {
 
     private let testProfileId = "test-url-rewrite"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         // `loadSubscriptions` filters by the active profile's URL set, so a leftover
         // profile id from another class silently filters this podcast out and every
         // "should rename" assertion fails for a reason that has nothing to do with the
@@ -242,12 +233,12 @@ final class URLRewriteLocalCommitTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "activeProfileId")
         podcastManager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func rewrite() -> URLRewriteConflict {
@@ -267,6 +258,39 @@ final class URLRewriteLocalCommitTests: XCTestCase {
         XCTAssertTrue(ok)
         XCTAssertTrue(currentUrls().contains(newUrl))
         XCTAssertFalse(currentUrls().contains(oldUrl))
+    }
+
+    func test_acceptUrlRewrite_preservesExistingDestinationPreferences() async throws {
+        let suite = "URLRewriteLocalCommitTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        podcastManager.settingsManager = settings
+        settings.setRecentlyUpdatedLimitOverride(5, for: oldUrl)
+        settings.setRecentlyUpdatedLimitOverride(8, for: newUrl)
+
+        let markerKey = "automaticGroupAssignments_\(testProfileId)"
+        let groupKey = "podcastGroups_\(testProfileId)"
+        defer { for key in [markerKey, groupKey] { UserDefaults.standard.removeObject(forKey: key) } }
+        let show = try XCTUnwrap(podcastManager.subscriptions.first)
+        show.categories = ["Science"]
+        XCTAssertTrue(podcastManager.fileNewPodcast(show))
+        let data = try XCTUnwrap(UserDefaults.standard.data(forKey: markerKey))
+        var markers = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String: String]])
+        let destination = ["groupId": "destination-folder", "id": UUID().uuidString]
+        markers[newUrl] = destination
+        UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: markers), forKey: markerKey)
+
+        podcastManager.setSyncClient(RewriteStubClient(shouldThrow: false), deviceId: "test-device")
+        let renamed = await podcastManager.acceptUrlRewrite(rewrite())
+
+        XCTAssertTrue(renamed)
+        XCTAssertEqual(currentUrls(), [newUrl])
+        XCTAssertEqual(settings.recentlyUpdatedLimitOverride(for: newUrl), 8)
+        XCTAssertNil(settings.recentlyUpdatedLimitOverride(for: oldUrl))
+        let after = try XCTUnwrap(UserDefaults.standard.data(forKey: markerKey))
+        let remaining = try XCTUnwrap(JSONSerialization.jsonObject(with: after) as? [String: [String: String]])
+        XCTAssertEqual(remaining, [newUrl: destination])
     }
 
     /// The load-bearing one. A failed resolve must leave the library untouched, so the

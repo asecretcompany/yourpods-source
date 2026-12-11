@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "exportedOn": 1792290600,
+  "timeZone": "America/Los_Angeles",
+  "linkBase": "yourpods://episode?",
+  "sections": ["myNotes", "summary", "topics", "moments", "chapters", "showNotes", "transcript", "translations"],
+  "goldens": {"golden-en.md": "en", "golden-de.md": "de"},
+  "content": {
+    "podcastTitle": "Hard Fork",
+    "episodeTitle": "The AI Election",
+    "published": 1791941400,
+    "durationSeconds": 3733,
+    "season": 3,
+    "episodeNumber": 42,
+    "link": "https://example.com/episodes/ai-election",
+    "audio": "https://cdn.example.com/hf-0042.mp3",
+    "feed": "https://feeds.example.com/hardfork",
+    "guid": "hf-0042",
+    "cover": "https://cdn.example.com/hf-0042.jpg",
+    "notes": [
+      {"seconds": 754, "text": "Great point about polling", "chapter": "Polls", "quote": "the highlighted transcript line", "tags": ["ai", "elections"], "createdAt": 1792058820},
+      {"seconds": 61, "text": "", "chapter": "Intro", "quote": null, "tags": [], "createdAt": 1792058400},
+      {"seconds": 754, "text": "Check the [poll] numbers\nAsk Kim about the *sample* size", "chapter": null, "quote": null, "tags": ["follow-up", "ai"], "createdAt": 1792058700}
+    ],
+    "summary": "The hosts compare two polling models and ask why forecasts disagree.\n\nThey also discuss turnout.",
+    "keyPoints": ["Models weight turnout differently.", "Error bars are wider than headlines suggest."],
+    "topics": [
+      {"title": "Polling models", "summary": "Why the models disagree.", "parts": [[754, 1082], [2470, 2640]]},
+      {"title": "Turnout", "summary": null, "parts": [[1200, 1530]]}
+    ],
+    "moments": [
+      {"start": 2470, "title": "Error bars", "quote": null},
+      {"start": 754, "title": "The big miss", "quote": "we were all wrong in 2016"}
+    ],
+    "chapters": [
+      {"start": 312, "title": "Sponsor", "url": "https://sponsor.example"},
+      {"start": 0, "title": "Intro", "url": null},
+      {"start": 1800.5, "title": "Deep dive", "url": "ftp://files.example/notes"}
+    ],
+    "showNotesHTML": "<p>We talk polling with <a href=\"https://example.com/polls\">the pollster</a> &amp; friends.</p><ul><li>Read the <b>memo</b></li><li>Listen &mdash; then vote</li></ul>",
+    "transcriptSource": "publisher",
+    "transcriptCues": [
+      {"start": 0, "duration": 8, "text": "Welcome back to the show.", "speaker": null},
+      {"start": 8, "duration": 12, "text": "Today we talk about polling", "speaker": null},
+      {"start": 20, "duration": 10, "text": "and the [sic] models behind it.", "speaker": null},
+      {"start": 65, "duration": 20, "text": "Here is the thing about polls,", "speaker": null},
+      {"start": 100, "duration": 20, "text": "they are only a snapshot,", "speaker": null},
+      {"start": 156, "duration": 4, "text": "and a snapshot can mislead", "speaker": null},
+      {"start": 160, "duration": 10, "text": "Right, the error bars matter.", "speaker": "Kevin"},
+      {"start": 170, "duration": 5, "text": "Always read the *methodology*.", "speaker": "Kevin"},
+      {"start": 175, "duration": 3, "text": "Exactly.", "speaker": "Kara"}
+    ],
+    "translations": [
+      {"section": "transcript", "languageCode": "de", "text": null, "cues": [{"start": 0, "duration": 30, "text": "Willkommen zur\u00fcck zur Sendung. Heute sprechen wir \u00fcber Umfragen.", "speaker": null}, {"start": 65, "duration": 20, "text": "Eine Umfrage ist nur eine Momentaufnahme.", "speaker": null}]},
+      {"section": "summary", "languageCode": "de", "text": "Die Moderatoren vergleichen zwei Umfragemodelle und fragen, warum die Prognosen abweichen.", "cues": null}
+    ]
+  }
+}

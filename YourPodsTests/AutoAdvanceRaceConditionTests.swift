@@ -11,18 +11,18 @@ import XCTest
 @MainActor
 final class AutoAdvanceRaceConditionTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode") -> QueueItem {
@@ -41,7 +41,7 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
 
     // MARK: - The cascade regression
 
-    func test_autoAdvance_doesNotCascadeCompletion_REGRESSION() {
+    func test_autoAdvance_doesNotCascadeCompletion_REGRESSION() async throws {
         // This test reproduces the exact bug: episode A finishes, auto-advance
         // moves to episode B (resetting duration to 0), then a stale KVO callback
         // calls handlePlaybackCompleted again. Without the fix, B is also marked
@@ -49,6 +49,7 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
         //
         // GIVEN: A queue of 3 episodes, with episode A playing near the end
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         var completedIds: [String] = []
         manager.onEpisodeCompleted = { item in
             completedIds.append(item.id)
@@ -85,9 +86,10 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
 
     // MARK: - Duration=0 guard
 
-    func test_handlePlaybackCompleted_rejectsZeroDuration() {
+    func test_handlePlaybackCompleted_rejectsZeroDuration() async throws {
         // GIVEN: A manager where duration hasn't loaded (0)
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let ep = makeItem(id: "ep-1")
         let ep2 = makeItem(id: "ep-2")
         manager.currentItem = ep
@@ -105,9 +107,10 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
 
     // MARK: - Normal auto-advance still works
 
-    func test_autoAdvance_worksNormally_withKnownDuration() {
+    func test_autoAdvance_worksNormally_withKnownDuration() async throws {
         // GIVEN: Episode at 99% with known duration
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let ep1 = makeItem(id: "ep-1")
         let ep2 = makeItem(id: "ep-2")
         manager.currentItem = ep1
@@ -190,25 +193,53 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
 
     // MARK: - skipToNext (manual advance — first direct coverage)
 
-    func test_skipToNext_advancesToNextAndFiresCompletionOnce() async {
-        let manager = AudioManager()
+    func test_skipToNext_advancesToNextAndFiresCompletionOnce() async throws {
+        struct NoSession: AudioSessionActivating { func activate() async {} }
+        let suite = "SkipAdoption-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let media = try PlayableAudioFixture()
+        let manager = AudioManager(sessionActivator: NoSession(), queueDefaults: defaults)
+        defer { manager.stop(); media.cleanUp(); defaults.removePersistentDomain(forName: suite) }
         manager.currentItem = makeItem(id: "ep-1")
-        manager.appendToQueue([makeItem(id: "ep-2")])
+        var next = makeItem(id: "ep-2")
+        next.localFileUrl = media.url
+        manager.appendToQueue([next])
         manager.isPlaying = true
         var completedIds: [String] = []
         manager.onEpisodeCompleted = { completedIds.append($0.id) }
+        let adopted = expectation(description: "queued episode adopted after load")
+        manager.onItemChanged = { if $0?.id == "ep-2" { adopted.fulfill() } }
 
         manager.skipToNext()
 
-        let advanced = await pollUntil { manager.currentItem?.id == "ep-2" }
-        XCTAssertTrue(advanced, "skipToNext must advance currentItem to the next queued episode")
+        // currentItem metadata is assigned before activation/resolution. Queue
+        // consumption belongs to final adoption, observed by onItemChanged.
+        await fulfillment(of: [adopted], timeout: 5)
+        XCTAssertEqual(manager.currentItem?.id, "ep-2")
         XCTAssertEqual(completedIds, ["ep-1"],
                        "exactly one completion callback for the skipped episode")
-        XCTAssertTrue(manager.queue.isEmpty, "next item must be popped from Up Next")
+        XCTAssertTrue(manager.queue.isEmpty, "adopted item must leave Up Next")
     }
 
-    func test_skipToNext_emptyQueue_stopsWithoutFiringCompletion() {
+    /// An empty queue stops playback **and still reports the completion.**
+    ///
+    /// This test previously asserted the opposite, on the stated grounds that *"callers on
+    /// this path mark played themselves (PlayerManager relies on this)."* That reason was
+    /// checked before it was changed, and it does not hold: the only caller that marks
+    /// played itself is `PlayerManager.markCurrentEpisodeAsPlayed`, and its advance is
+    /// guarded by `!audioManager.queue.isEmpty` — so it **cannot reach this branch.** The
+    /// double-mark the old assertion protected against had no path to it.
+    ///
+    /// What the assertion did cost was real: Skip Outro firing on the last episode in Up
+    /// Next stopped playback and recorded nothing, in the one case where the listener most
+    /// obviously finished. `handlePlaybackCompleted` has always fired before it stops, and
+    /// the two paths must agree.
+    ///
+    /// `test_markCurrentEpisodeAsPlayed_onAnEmptyQueue_doesNotAlsoAdvance` below is the
+    /// standing proof of the premise, so this is not a claim anyone has to re-derive.
+    func test_skipToNext_emptyQueue_stopsAndStillReportsTheCompletion() async throws {
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         manager.currentItem = makeItem(id: "ep-1")
         manager.isPlaying = true
         var completedIds: [String] = []
@@ -218,8 +249,32 @@ final class AutoAdvanceRaceConditionTests: XCTestCase {
 
         XCTAssertNil(manager.currentItem, "empty-queue skip stops playback")
         XCTAssertFalse(manager.isPlaying)
-        XCTAssertTrue(completedIds.isEmpty,
-                      "empty-queue skip must NOT fire onEpisodeCompleted — callers on this path mark played themselves (PlayerManager relies on this)")
+        XCTAssertEqual(completedIds, ["ep-1"],
+                       "what is left in Up Next decides what plays next — it has never had "
+                       + "anything to say about whether this episode counted as finished")
+    }
+
+    /// The premise the test above rests on, asserted rather than assumed.
+    ///
+    /// If `markCurrentEpisodeAsPlayed` ever stopped guarding its advance on a non-empty
+    /// queue, it would mark played itself *and* fire the completion through `skipToNext` —
+    /// two marks and two `EpisodeAction`s for one episode. This is the test that would go
+    /// red the day that changes.
+    func test_markCurrentEpisodeAsPlayed_onAnEmptyQueue_doesNotAlsoAdvance() {
+        let audioManager = AudioManager()
+        let playerManager = PlayerManager(audioManager: audioManager)
+        audioManager.currentItem = makeItem(id: "ep-1")
+        audioManager.isPlaying = true
+        XCTAssertTrue(audioManager.queue.isEmpty, "precondition: nothing queued")
+        var completedIds: [String] = []
+        let original = audioManager.onEpisodeCompleted
+        audioManager.onEpisodeCompleted = { completedIds.append($0.id); original?($0) }
+
+        playerManager.markCurrentEpisodeAsPlayed()
+
+        XCTAssertEqual(completedIds, [],
+                       "with nothing queued it marks played directly and stops — it must not "
+                       + "also route through skipToNext, which would mark the same episode twice")
     }
 
     func test_skipToNext_autoPlayFalse_advancesWithoutStartingPlayback() async {

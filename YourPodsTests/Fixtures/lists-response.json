@@ -1,0 +1,10 @@
+{
+  "lists": [
+    { "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f", "name": "Fusion, start to finish", "version": 1, "itemCount": 2, "updatedAt": "2026-11-17T18:04:11.482913Z" },
+    { "id": "c3b2a190-8f7e-4d6c-b5a4-39281706f5e4", "name": "For the drive", "version": 1, "itemCount": 0, "updatedAt": "2026-11-17T18:05:02.107455Z" }
+  ],
+  "deleted": [
+    { "id": "0b6a5d4c-3e2f-4a1b-9c8d-7e6f5a4b3c2d", "deletedAt": "2026-11-17T18:05:40.220318Z" }
+  ],
+  "timestamp": "2026-11-17T18:06:00.000000Z"
+}

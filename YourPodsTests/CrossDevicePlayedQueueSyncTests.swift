@@ -42,8 +42,8 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
 
     // MARK: - setUp / tearDown
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -54,8 +54,9 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
 
         podcastManager = PodcastManager(modelContext: context)
         audioManager   = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         playerManager  = PlayerManager(audioManager: audioManager)
-        settingsManager = SettingsManager()
+        settingsManager = SettingsManager.withTestAccounts()
         downloadManager = DownloadManager()
 
         playerManager.podcastManager = podcastManager
@@ -80,7 +81,7 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
         UserDefaults.standard.set(encoded, forKey: "serverProfiles")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearDefaults()
         try? FileManager.default.removeItem(at: outboxURL)
         downloadManager  = nil
@@ -91,7 +92,7 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
         context          = nil
         container        = nil
         outboxURL        = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearDefaults() {
@@ -102,6 +103,7 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "savedQueue",
@@ -109,6 +111,15 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
             "savedCurrentPosition",
             "proFirstSyncCompleted_testpro",
             "proSettingsBase_testpro",
+            "proSettingsBaseAccount_testpro",
+            "proFirstReconcileOwedAfterSwitch_testpro",
+            "proPodcastSettingsAccountChanged_testpro",
+            "proSettingsCarriedFromAnotherAccount_testpro",
+            "proFirstSyncGuardBeforeThisBuild_testpro",
+            "proPodcastSettingsBaseAccount_testpro",
+            "proPodcastSettingsFirstPullOwed_testpro",
+            "proPodcastSettingsFirstPullAfterSwitch_testpro",
+            "proPodcastSettingsCarriedFromAnotherAccount_testpro",
             "proQueueSyncCompleted",
         ]
         keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
@@ -324,14 +335,20 @@ final class CrossDevicePlayedQueueSyncTests: XCTestCase {
         let service = makeActionSync()
         podcastManager.subscriptions = [podcast]
 
-        // Simulate parsing a /playback/recent response: completed:false, positionSec:0.
+        // Simulate parsing a /playback/recent response: completed:false, positionSec:0,
+        // plus the `clientUpdatedAt` that makes this an actual relisten. S3 is named for a
+        // *server relisten delta* — a deliberate user action on another device — and the
+        // server stamps an event time on every one of those. Without it this fixture
+        // describes an empty row instead, which must not un-play anything
+        // (`UncompleteRequiresEventTimeTests`).
         let json = """
         {"states":[{
             "podcastUrl":"\(podcast.url)",
             "episodeUrl":"https://example.com/ep-s3.mp3",
             "episodeGuid":"ep-s3",
             "positionSec":0,
-            "completed":false
+            "completed":false,
+            "clientUpdatedAt":"2026-08-20T10:15:00.123Z"
         }]}
         """.data(using: .utf8)!
         let parsed = try YourPodsProClient.parseRecentResponse(json)
@@ -528,10 +545,11 @@ actor CrossDeviceQueueSpy: SyncClient {
     func getQueue() async throws -> [QueueSyncItem] { serverQueue }
     func deleteQueueItem(episodeUrl: String) async throws {}
 
-    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws {
+    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws -> Int? {
         addedQueueGuids.append(item.episodeGuid ?? item.episodeUrl)
         addToQueueExpectation?.fulfill()
         addToQueueExpectation = nil
+        return nil
     }
 }
 
@@ -565,16 +583,18 @@ actor CrossDeviceSpy: SyncClient {
     func getQueue() async throws -> [QueueSyncItem] { serverQueue }
     func deleteQueueItem(episodeUrl: String) async throws {}
 
-    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws {
+    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws -> Int? {
         addedQueueGuids.append(item.episodeGuid ?? item.episodeUrl)
+        return nil
     }
 
     func syncPlayback(
         podcastUrl: String, episodeUrl: String, episodeGuid: String?,
-        positionSec: Double, durationSec: Double?,
+        positionSec: Double?, durationSec: Double?,
         nowPlaying: Bool?, completed: Bool?,
         deviceId: String?, clientUpdatedAt: Date?,
-        baseVersion: Int64?
+        baseVersion: Int64?,
+        metadata: PlaybackRowMetadata?
     ) async throws -> ProPlaybackSyncResponse? {
         syncPlaybackCalls.append((episodeUrl: episodeUrl, completed: completed))
         return nil
@@ -621,23 +641,24 @@ actor CrossDeviceOrchestratorAdapter: SyncClient {
 
     func deleteQueueItem(episodeUrl: String) async throws {}
 
-    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws {
+    func addToQueue(item: QueueSyncItem, addToTop: Bool) async throws -> Int? {
         try await spy.addToQueue(item: item, addToTop: addToTop)
     }
 
     func syncPlayback(
         podcastUrl: String, episodeUrl: String, episodeGuid: String?,
-        positionSec: Double, durationSec: Double?,
+        positionSec: Double?, durationSec: Double?,
         nowPlaying: Bool?, completed: Bool?,
         deviceId: String?, clientUpdatedAt: Date?,
-        baseVersion: Int64?
+        baseVersion: Int64?,
+        metadata: PlaybackRowMetadata?
     ) async throws -> ProPlaybackSyncResponse? {
         try await spy.syncPlayback(
             podcastUrl: podcastUrl, episodeUrl: episodeUrl, episodeGuid: episodeGuid,
             positionSec: positionSec, durationSec: durationSec,
             nowPlaying: nowPlaying, completed: completed,
             deviceId: deviceId, clientUpdatedAt: clientUpdatedAt,
-            baseVersion: baseVersion
+            baseVersion: baseVersion, metadata: metadata
         )
     }
 

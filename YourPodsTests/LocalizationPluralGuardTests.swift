@@ -13,32 +13,66 @@ final class LocalizationPluralGuardTests: XCTestCase {
     /// badges, values after a colon, unit abbreviations and "N of M" positions.
     static let countsWithoutAgreement: [String: String] = [
         "%lld of %lld": "a position, not a quantity — 'of' agrees with nothing",
+        "ultra.page.autoUsed": "a count after a fixed label",
+        "ultra.map.rowCount": "a row label's count line ('6 · 1 hr 2 min'): the count governs no noun",
         "Match %lld of %lld": "search-result position",
         "Processing podcast %lld of %lld…": "progress position",
         "Chapters (%lld)": "parenthesised badge after a fixed heading",
+        "carplay.podcasts.librarySection": "parenthesised badge after a fixed heading",
+        "Hide All Unplayed Episodes (%lld)": "parenthesised badge inside a button label",
         "Hide Older Episodes (%lld)": "parenthesised badge inside a button label",
         "Mark All as Played (%lld)": "parenthesised badge inside a button label",
         "Show Hidden (%lld)": "parenthesised badge inside a button label",
+        "Unhide All Episodes (%lld)": "parenthesised badge inside a button label",
         "Up Next (%lld)": "parenthesised badge after a fixed heading",
         "Podcasts to Sync: %lld": "a value after a colon, like a spec-sheet row",
+        "import.review.checking": "a progress position (n of total); neither count agrees with a noun",
+        "import.banner.adding": "a progress position (n of total); neither count agrees with a noun",
+        "import.a11y.banner.adding": "a progress position (n of total); neither count agrees with a noun",
         "Sync Interval: %llds": "a value after a colon",
         "Skip Intro: %llds": "a value after a colon",
         "Skip Outro: %llds": "a value after a colon",
         "%lld min": "unit abbreviation; 'min' does not inflect",
+        "%lld hr %lld min left": "compact remaining-time unit abbreviations; neither numeric argument counts a spelled-out noun",
+        "%lld hr left": "compact remaining-time hour unit abbreviation; the unit does not inflect",
+        "%lld min left": "compact remaining-time minute unit abbreviation; the unit does not inflect",
+        "Key %d": "hardware key-code identity, not a quantity of keys",
         "%lld min this week": "unit abbreviation",
         "%lld total": "'total' is invariant in every target language",
         "%lld ep · %@": "unit abbreviation for 'episodes' in a dense row",
-        "Controls AirPods double/triple-tap and lock screen previous/next. Skip durations use your Playback settings above (%llds back, %llds forward).":
+        "Controls AirPods double/triple-tap and lock screen previous/next. Skip durations use your Playback settings above (%llds back, %llds forward), unless a show has its own.":
+            "two unit abbreviations, neither governing a noun",
+        "Controls AirPods double/triple-tap and the previous/next media keys. Skip durations use your Playback settings above (%llds back, %llds forward), unless a show has its own.":
             "two unit abbreviations, neither governing a noun",
         "format.duration.hoursMinutes": "unit abbreviations",
         "format.duration.minutes": "unit abbreviation",
         "format.duration.seconds": "unit abbreviation",
         "format.seconds.short": "unit abbreviation",
         "settings.skip.customWithValue": "unit abbreviation inside parentheses",
+        "settings.recentEpisodes.inherit": "the current numeric setting stands alone inside parentheses",
         "format.progress.left": "percentage; the unit does not inflect",
         "format.progress.listened": "percentage; the unit does not inflect",
         "a11y.activity.percent": "'percent' is invariant in every target language",
         "notes.sync.partialFailure": "past participles used adverbially; invariant",
+        // The Ultra results. English and the five translations are the web's, which writes each as one sentence.
+        "ultra.results.seeAll": "'See all 12': the count governs no noun",
+        "ultra.topics.length": "unit abbreviation ('18 min'); 'min' does not inflect",
+        "ultra.topics.partOf": "a position ('Part 2 of 3'), not a quantity: 'of' agrees with nothing",
+        "format.duration.minutesSeconds": "unit abbreviations",
+        "profiles.status.syncProgress": "a progress position (n of total); neither count agrees with a noun",
+        "getStarted.progress": "a progress position (n of total) beside a fixed title; neither count agrees with a noun",
+        "episode.badge.seasonEpisode": "season/episode numbers are identifiers, not quantities",
+        "episode.badge.season.short": "season/episode numbers are identifiers, not quantities",
+        "episode.badge.episode.short": "season/episode numbers are identifiers, not quantities",
+        "episode.badge.season.long": "season/episode numbers are identifiers, not quantities",
+        "episode.badge.episode.long": "season/episode numbers are identifiers, not quantities",
+        "ultra.topics.meta": "drawn only for two to six parts (a one-part topic shows its length alone), and all five shipped languages use their plural form for every count from two",
+        // The Ultra allowance as a share: a percentage after a fixed word; the unit does not inflect.
+        "ultra.page.leftPercent": "percentage; the unit does not inflect",
+        "ultra.gauge.month": "percentage after a fixed label; the unit does not inflect",
+        "ultra.gauge.a11y": "percentage; the unit does not inflect",
+        // The spoken "12/280" under an Ultra rating's reason field.
+        "ultra.rating.counter.spoken": "'12 of 280 characters': the noun follows the second count, the fixed cap UltraVote.commentLimit (280), plural in all six languages (French reads '%1$lld sur %2$lld caractères' so it holds there too); the first count governs no noun",
     ]
 
     // MARK: - Invariant: every counted string has plural rules
@@ -108,7 +142,7 @@ final class LocalizationPluralGuardTests: XCTestCase {
         var findings: [String] = []
         var scanned = 0
 
-        for target in ["YourPods", "YourPodsWatch", "YourPodsWidgets", "YourPodsComplication"] {
+        for target in ["YourPods", "YourPodsWatch", "YourPodsWidgets", "YourPodsComplication", "YourPodsMenuBarKit"] {
             let base = root.appendingPathComponent(target)
             guard let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
             else { continue }
@@ -152,6 +186,14 @@ final class LocalizationPluralGuardTests: XCTestCase {
         XCTAssertTrue(Self.hasNumericSpecifier("Daily listening chart, %1$lld days"))
         XCTAssertFalse(Self.hasNumericSpecifier("Play %@"), "a string argument is not a count")
         XCTAssertFalse(Self.hasNumericSpecifier("Done"))
+    }
+
+    func test_kitSourceRootAndPluralScannerHavePositiveControls() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8)
+        XCTAssertTrue(source.contains("\"YourPodsComplication\", \"YourPodsMenuBarKit\"]"))
+        XCTAssertNotNil(#"Text("\(count) second\(count == 1 ? "" : "s")")"#
+            .range(of: Self.handRolledPlural, options: .regularExpression))
+        XCTAssertNil(#"let key = "Progress""#.range(of: Self.handRolledPlural, options: .regularExpression))
     }
 
     func test_handRolledPluralScanner_selfChecks() {

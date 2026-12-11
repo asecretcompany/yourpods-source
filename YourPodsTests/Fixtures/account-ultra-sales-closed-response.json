@@ -1,0 +1,23 @@
+{
+  "endpoint": "GET /account/ultra",
+  "contract": "SYNC_CONTRACT.md §10.1",
+  "note": "In-app sales are closed. No Buy on an App Store build.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "salesOpen": true,
+        "appStoreSalesOpen": false,
+        "appStoreSandboxOk": false,
+        "priceCents": 999,
+        "allowance": 1584,
+        "hoursPerMonth": 24,
+        "episodesPerMonth": 24,
+        "trial": { "eligible": false, "days": 0, "allowance": 176, "hours": 2, "episodes": 2 },
+        "proVia": null,
+        "subscription": null,
+        "keptProUntil": null
+      }
+    }
+  ]
+}

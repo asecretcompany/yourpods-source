@@ -12,6 +12,7 @@ enum LocalizationCatalogFixture {
 
     static let catalogs: [(path: String, floor: Int)] = [
         ("YourPods/YourPods/Localizable.xcstrings", 800),
+        ("YourPodsMenuBarKit/Localizable.xcstrings", 50),
         ("YourPods/YourPods/InfoPlist.xcstrings", 3),
         ("YourPods/YourPods/AppShortcuts.xcstrings", 10),
         ("YourPodsWatch/Localizable.xcstrings", 55),

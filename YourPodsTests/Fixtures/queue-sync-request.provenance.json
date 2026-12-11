@@ -1,0 +1,7 @@
+{
+  "fixture": "queue-sync-request.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/queue-sync-request.json, vendored with its descriptive text shortened for this repository (sha256 2492dc5b8f5ea422d3c7284712b31bd1818f299f2b261d7397d3221a16c62003, 1575 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "ec9cf2383aeb53f77f0409af1fa663bb5ce35e4c",
+  "used_by": "ServerRequestFixtureTests.test_queueSyncRequest_eachCanonicalKeyIsSentInOneOfTheHandlersSpellings"
+}

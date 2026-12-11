@@ -104,9 +104,7 @@ final class WALCheckpointCrashTests: XCTestCase {
         // Step 1: Create a store with SwiftData, write data, then release.
         // Must release before preflight — preflightCheck deletes the SHM,
         // which would break an active ModelContainer connection.
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let podcast = Podcast(url: "__wal_truncate_model_test__", title: "WAL Truncate Test")
             ctx.insert(podcast)
             try ctx.save()
@@ -147,20 +145,18 @@ final class WALCheckpointCrashTests: XCTestCase {
         for i in 0..<50 {
             XCTAssertEqual(sqlite3_exec(db, "INSERT INTO frames_test VALUES (\(i))", nil, nil, nil), SQLITE_OK)
         }
-        sqlite3_close(db)
-        
-        // Verify WAL has frames before preflight
         let walPath = storeURL.path + "-wal"
-        let walExistsBefore = FileManager.default.fileExists(atPath: walPath)
+        sqlite3_close(db)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walPath),
+                      "precondition: the WAL this test built must still exist when the preflight runs")
+        
         
         // Run preflight
         let isHealthy = StoreHealthProbe.preflightCheck(storeURL: storeURL)
         XCTAssertTrue(isHealthy)
         
         // After TRUNCATE checkpoint, the WAL should be empty (0 bytes) or removed.
-        // If the WAL didn't exist before preflight (auto-checkpoint already ran),
-        // then the test is trivially satisfied.
-        if walExistsBefore, FileManager.default.fileExists(atPath: walPath) {
+        if FileManager.default.fileExists(atPath: walPath) {
             let walSize = try FileManager.default.attributesOfItem(atPath: walPath)[.size] as! UInt64
             XCTAssertEqual(walSize, 0,
                            "After TRUNCATE checkpoint, WAL should be 0 bytes. Got \(walSize).")
@@ -183,11 +179,44 @@ final class WALCheckpointCrashTests: XCTestCase {
                        "After TRUNCATE checkpoint, zero or no WAL frames should remain. Got \(walFrames).")
     }
     
+    /// Launch decides from `preflightVerdict`, so it must leave the WAL exactly
+    /// as `preflightCheck` does: truncated, with nothing for Core Data to
+    /// checkpoint when `ModelContainer` opens the store.
+    func test_preflightVerdict_truncatesWALToZeroBytes() throws {
+        let storeURL = tempDir.appendingPathComponent("default.store")
+        let walPath = storeURL.path + "-wal"
+        let walURL = URL(fileURLWithPath: walPath)
+
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+        XCTAssertEqual(sqlite3_open_v2(storeURL.path, &db, flags, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA wal_autocheckpoint=0", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE test_data (id INTEGER PRIMARY KEY, value TEXT)", nil, nil, nil), SQLITE_OK)
+        for i in 0..<100 {
+            let sql = "INSERT INTO test_data (id, value) VALUES (\(i), 'test_value_\(i)')"
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        }
+
+        // Restore the WAL after close to simulate an unclean shutdown.
+        let walDataBeforeClose = try Data(contentsOf: walURL)
+        sqlite3_close(db)
+        try walDataBeforeClose.write(to: walURL)
+
+        XCTAssertEqual(StoreHealthProbe.preflightVerdict(storeURL: storeURL), .healthy)
+
+        if FileManager.default.fileExists(atPath: walPath) {
+            let walSizeAfter = try FileManager.default.attributesOfItem(atPath: walPath)[.size] as! UInt64
+            XCTAssertEqual(walSizeAfter, 0,
+                           "preflightVerdict must leave no WAL frames for Core Data to checkpoint. Got \(walSizeAfter) bytes.")
+        }
+    }
+
     // MARK: - Corrupt WAL Detection
     
     /// A WAL file with corrupt frames that PASSIVE might skip must be caught
     /// by TRUNCATE mode (since TRUNCATE must process ALL frames).
-    func test_preflightCheck_corruptWALFrames_detectedByTruncateCheckpoint() throws {
+    func test_preflightCheck_corruptWALFrames_areTreatedAsTheEndOfTheWAL() throws {
         let storeURL = tempDir.appendingPathComponent("default.store")
         
         // Create a valid store with WAL
@@ -205,18 +234,14 @@ final class WALCheckpointCrashTests: XCTestCase {
             let blob = String(repeating: "X", count: 4096)
             XCTAssertEqual(sqlite3_exec(db, "INSERT INTO corrupt_wal_test VALUES (\(i), '\(blob)')", nil, nil, nil), SQLITE_OK)
         }
+        let walPath = storeURL.path + "-wal"
         sqlite3_close(db)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walPath),
+                      "precondition: the WAL this test built must still exist when the preflight runs")
         
         // Corrupt the WAL file content (preserve the 32-byte WAL header and
         // individual 24-byte frame headers to avoid triggering Swift runtime
         // Range crashes from malformed frame metadata).
-        let walPath = storeURL.path + "-wal"
-        guard FileManager.default.fileExists(atPath: walPath) else {
-            // If no WAL file exists (auto-checkpoint ran despite pragma),
-            // the test is trivially satisfied — no corrupt frames to exercise.
-            return
-        }
-        
         var walData = try Data(contentsOf: URL(fileURLWithPath: walPath))
         let walHeaderSize = 32
         let frameHeaderSize = 24
@@ -241,17 +266,12 @@ final class WALCheckpointCrashTests: XCTestCase {
         }
         try walData.write(to: URL(fileURLWithPath: walPath))
         
-        // Run preflight — the critical property is that preflightCheck does NOT
-        // crash with pread(). It must return a bool (true or false) via safe
-        // sqlite3 C API error codes.
-        //
-        // SQLite may handle partial WAL corruption gracefully by ignoring
-        // frames with bad checksums. The raw write probe (Step 3) provides
-        // the safety net. Either outcome proves the check ran safely:
-        // - false = corruption detected (ideal)
-        // - true = SQLite skipped corrupt frames, write probe passed (acceptable)
+        // Run preflight — it must not crash with pread(), and it answers through the
+        // sqlite3 C API. WAL recovery stops at the first frame with a bad checksum, so the
+        // corrupt tail is ignored, the committed prefix is checkpointed, and the write probe
+        // passes: the store is healthy.
         let isHealthy = StoreHealthProbe.preflightCheck(storeURL: storeURL)
-        _ = isHealthy // Both true and false are valid — no pread() crash is the real assertion
+        XCTAssertTrue(isHealthy, "corrupt WAL frames end the WAL; they do not make the store unhealthy")
     }
     
     // MARK: - Sync State Cleared on Store Recovery

@@ -23,8 +23,8 @@ final class ProfileIsolationTests: XCTestCase {
     private var profileB: String!
     private var currentProfile: String!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -34,11 +34,11 @@ final class ProfileIsolationTests: XCTestCase {
         removeLegacyAndScopedFiles()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         removeLegacyAndScopedFiles()
         container = nil
         context = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -161,6 +161,29 @@ final class ProfileIsolationTests: XCTestCase {
                       "Deleting Profile A must not remove Profile B's file")
         XCTAssertEqual(service.actionMap["g2"]?.position, 20,
                        "Active Profile B's in-memory map must be untouched")
+    }
+
+    /// A deleted profile's Pro delta cursor goes with it (audit 05.1). Its owed un-completes stay: the server merges
+    /// `/playback/uncomplete` on the client's own event time, so a late replay is safe, and dropping them loses the
+    /// listener's "Mark as Unplayed" (server review, 2026-11-10).
+    func test_deletingAProfile_removesItsProDeltaCursor_andKeepsItsOwedUncompletes() throws {
+        let b: String = profileB
+        let service = makeService()
+        let tokenKey = "lastEpisodeActionSyncToken_\(b)", owedKey = "pendingUncompletes_\(b)"
+        UserDefaults.standard.set("C1", forKey: tokenKey)
+        let owed = EpisodeActionSyncService.PendingUncomplete(
+            podcastUrl: "https://example.com/feed.xml", episodeUrl: "https://example.com/ep.mp3", stamp: Date(),
+            restoredPosition: nil, restoredTotal: nil, restoredTimestamp: nil)
+        UserDefaults.standard.set(try JSONEncoder().encode(["g1": owed]), forKey: owedKey)
+        defer { [tokenKey, owedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) } }
+
+        service.deleteProfileFiles(forProfileId: b)      // clearProfileData calls both of these
+        service.removePendingPushes(forProfileId: b)
+
+        XCTAssertNil(UserDefaults.standard.string(forKey: tokenKey), "a recreated profile must start with a full pull")
+        let kept = UserDefaults.standard.data(forKey: owedKey)
+            .flatMap { try? JSONDecoder().decode([String: EpisodeActionSyncService.PendingUncomplete].self, from: $0) }
+        XCTAssertEqual(kept?.keys.sorted(), ["g1"], "an owed un-complete is the listener's act: it outlives the profile")
     }
 
     // MARK: - Legacy migration

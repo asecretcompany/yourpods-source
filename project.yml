@@ -4,7 +4,7 @@ options:
   developmentLanguage: en
   deploymentTarget:
     iOS: "18.0"
-    macOS: "14.0"
+    macOS: "26.0"
   xcodeVersion: "26.0"
   createIntermediateGroups: true
   generateEmptyDirectories: false
@@ -26,29 +26,38 @@ packages:
     # 5.0.0 fails to compile on Xcode 27 / Swift 6.4 (PaywallColor: "Invalid
     # redeclaration of synthesized memberwise init"). Float to the latest 5.x
     # (same major = no breaking API changes) which supports the newer toolchain.
-    majorVersion: "5.80.0"
+    # Floor 5.92.0: the version the 26.10 gates ran. A checkout that last resolved at 5.80.0
+    # kept it until Package.resolved was committed, and YourPodsTests stopped
+    # compiling there (RevenueCatSessionFake uses the `Offerings.preview` SPI, first shipped in 5.80.1).
+    majorVersion: "5.92.0"
+  YourPodsAgentKit:
+    path: YourPodsAgentKit
+  ModelContextProtocol:
+    url: https://github.com/modelcontextprotocol/swift-sdk
+    exactVersion: "0.12.1"
 
 settings:
   base:
-    SWIFT_VERSION: "5.10"
+    SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: YOUR_TEAM_ID
     CODE_SIGN_STYLE: Automatic
     # Calendar versioning from 26.8.0 onward: yy.mm.vv — year, month, and the
     # release's index within that month. Supersedes the 2.0.x semver line;
-    # 26.8.0 is what 2.0.5 became. CFBundleVersion keeps climbing monotonically
-    # across the change because App Store Connect requires it.
-    MARKETING_VERSION: "26.8.0"
-    CURRENT_PROJECT_VERSION: "80"
+    # 26.8.0 is what 2.0.5 became. CFBundleVersion climbs monotonically WITHIN a
+    # marketing version, which is all App Store Connect requires — so a new version
+    # restarts the build count. A hotfix for a shipped version continues that version's
+    # count on its `release/yy.mm` branch, while main opens the next version at 1.
+    # The release step bumps CURRENT_PROJECT_VERSION on every run — one build per finalized
+    # batch, each with its own RELEASE_NOTES.md section. Mirror any change here into
+    # YourPods.xcodeproj/project.pbxproj, which is committed.
+    MARKETING_VERSION: "26.11.0"
+    CURRENT_PROJECT_VERSION: "39"
     ENABLE_USER_SCRIPT_SANDBOXING: false
-    SWIFT_STRICT_CONCURRENCY: targeted
-    # Opt into the Swift 6 key-path-literal Sendable inference (SE-0418) while
-    # still in the 5.10 language mode. Without it, `\Model.prop` key paths in
-    # #Predicate / SortDescriptor emit "KeyPath<Model,_> does not conform to
-    # Sendable" warnings (forecast Swift 6 errors) across SwiftData fetches.
-    OTHER_SWIFT_FLAGS:
-      - "$(inherited)"
-      - "-enable-upcoming-feature"
-      - "InferSendableFromCaptures"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Apple silicon only: every macOS target, including ones added later,
+    # builds arm64. iOS and watchOS ignore an sdk=macosx condition. Don't set ARCHS
+    # anywhere else — DeploymentFloorGuardTests and the mac-build gate check it.
+    ARCHS[sdk=macosx*]: arm64
     # ─── Localization ────────────────────────────────────────────────────
     # All four default to NO. With any of them off, every .xcstrings stays
     # empty and the app ships English in every locale — silently, with a
@@ -63,8 +72,14 @@ targets:
     type: application
     platform: iOS
     sources:
+      # The group also carries Resources/Sounds/topic-jump.mp3, the topic chime, which xcodegen
+      # copies as a resource. UltraChimeProjectTests pins it in this target's and YourPodsMac's Resources phase.
       - path: YourPods/YourPods
         type: group
+        # Mac-only code. It sits under the shared root so every
+        # source guard scans it; the Mac target compiles it and the iOS target doesn't.
+        excludes:
+          - "Mac/**"
       - path: YourPodsComplication/ComplicationDataStore.swift
         type: file
       - path: YourPodsWidgets/WidgetPlaybackIntents.swift
@@ -72,6 +87,8 @@ targets:
       - path: YourPodsWidgets/WidgetArtworkLoader.swift
         type: file
       - path: YourPodsWidgets/WidgetPlaybackBridge.swift
+        type: file
+      - path: YourPodsWidgets/PlaybackTimelinePlan.swift
         type: file
       - path: YourPods/GoogleService-Info.plist
         type: file
@@ -112,6 +129,31 @@ targets:
     info:
       path: YourPods/Info.plist
       properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.asecretcompany.yourpods.episode-drag
+            UTTypeConformsTo:
+              - public.data
+        UTImportedTypeDeclarations:
+          # OPML isn't ours, so it's imported, not exported: "Copy to YourPods", Finder's Open With and
+          # the Dock.
+          - UTTypeIdentifier: org.opml.opml
+            UTTypeDescription: OPML Document
+            UTTypeConformsTo:
+              - public.xml
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - opml
+              public.mime-type:
+                - text/x-opml
+        CFBundleDocumentTypes:
+          # Default: YourPods asks to be the default app for .opml files and still appears under Open with / More….
+          - CFBundleTypeName: OPML Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Default
+            LSItemContentTypes:
+              - org.opml.opml
+        # The system copies an opened file into Documents/Inbox; ImportFileReader deletes the copy once read.
+        LSSupportsOpeningDocumentsInPlace: false
         CFBundleDisplayName: YourPods
         CFBundleName: YourPods
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -123,16 +165,13 @@ targets:
           - processing
         BGTaskSchedulerPermittedIdentifiers:
           - com.asecretcompany.yourpods.refresh
+          - com.asecretcompany.yourpods.transcribe.*
         NSAppTransportSecurity:
           # Required: user-entered podcast feed URLs and self-hosted gPodder
           # servers may use HTTP. The app defaults to HTTPS and warns users
           # about HTTP but does not block it. Exception domains are not
           # feasible since the domains are user-defined.
-          # YourPods never downgrades an HTTPS URL — see
-          # URLSanitizer.suggestedHTTPSURL, which upgrades where it can.
           NSAllowsArbitraryLoads: true
-          # Self-hosted Nextcloud/gPodder is routinely on a LAN address.
-          NSAllowsLocalNetworking: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
@@ -150,6 +189,7 @@ targets:
         LSApplicationQueriesSchemes:
           - obsidian
         FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED: true
+        FirebaseAppCheckTokenAutoRefreshEnabled: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -179,6 +219,8 @@ targets:
     sources:
       - path: YourPodsTests
         type: group
+      - path: YourPods/StoreKit/YourPods.storekit
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.tests
@@ -188,6 +230,9 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
       - target: YourPods
+      - package: RevenueCat
+        product: RevenueCat
+      - sdk: StoreKitTest.framework
 
   YourPodsWidgets:
     type: app-extension
@@ -206,7 +251,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.YourPodsLiveActivity
         INFOPLIST_FILE: YourPodsWidgets/Info.plist
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: WIDGET_EXTENSION
         SKIP_INSTALL: true
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
     info:
@@ -227,7 +271,9 @@ targets:
   YourPodsMac:
     type: application
     platform: macOS
+    productName: YourPods
     sources:
+      # Carries Resources/Sounds/topic-jump.mp3 as a resource too (see YourPods above).
       - path: YourPods/YourPods
         type: group
         excludes:
@@ -238,6 +284,20 @@ targets:
       - path: YourPods/PrivacyInfo.xcprivacy
         type: file
         buildPhase: resources
+    postBuildScripts:
+      - name: Embed signed MCP helper
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/yourpods-mcp
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/yourpods-mcp
+        script: |
+          set -eu
+          helper="${BUILT_PRODUCTS_DIR}/yourpods-mcp"
+          embedded="${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/yourpods-mcp"
+          test -x "${helper}"
+          mkdir -p "$(dirname "${embedded}")"
+          /bin/cp "${helper}" "${embedded}"
+          /bin/chmod 755 "${embedded}"
     preBuildScripts:
       - name: "Sync Version to Info.plist"
         basedOnDependencyAnalysis: false
@@ -256,8 +316,7 @@ targets:
         ENABLE_PREVIEWS: true
         SKIP_INSTALL: false
         INSTALL_PATH: "$(LOCAL_APPS_DIR)"
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
-        ARCHS: arm64
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
         SWIFT_OBJC_BRIDGING_HEADER: YourPods/YourPods/Utilities/BridgingHeader.h
     entitlements:
       path: YourPods/YourPodsMac.entitlements
@@ -265,11 +324,36 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
         com.apple.security.application-groups:
           - group.com.asecretcompany.yourpods
+          - 8J4A664WXB.ypmcp
     info:
       path: YourPods/Info-macOS.plist
       properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.asecretcompany.yourpods.episode-drag
+            UTTypeConformsTo:
+              - public.data
+        UTImportedTypeDeclarations:
+          # OPML isn't ours, so it's imported, not exported: "Copy to YourPods", Finder's Open With and
+          # the Dock.
+          - UTTypeIdentifier: org.opml.opml
+            UTTypeDescription: OPML Document
+            UTTypeConformsTo:
+              - public.xml
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - opml
+              public.mime-type:
+                - text/x-opml
+        CFBundleDocumentTypes:
+          # Default: YourPods asks to be the default app for .opml files and still appears under Open with / More….
+          - CFBundleTypeName: OPML Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Default
+            LSItemContentTypes:
+              - org.opml.opml
         CFBundleDisplayName: YourPods
         CFBundleName: YourPods
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -278,22 +362,127 @@ targets:
           - CFBundleURLSchemes:
               - yourpods
         NSAppTransportSecurity:
-          # Same reasoning as the iOS target above: user-defined feed and
-          # self-hosted server URLs, some of them plain HTTP on a LAN.
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
         NSSiriUsageDescription: "Play podcasts using Siri."
         ITSAppUsesNonExemptEncryption: false
         FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED: true
+        FirebaseAppCheckTokenAutoRefreshEnabled: false
         LSApplicationCategoryType: public.app-category.music
         NSPrincipalClass: $(PRODUCT_MODULE_NAME).YourPodsApplication
     dependencies:
+      - target: YourPodsMCP
+        embed: false
+      - target: YourPodsMenuBarKit
+        embed: true
+        codeSign: true
+      - package: YourPodsAgentKit
+        product: YourPodsAgentKit
       - package: Firebase
         product: FirebaseAuth
       - package: Firebase
         product: FirebaseAppCheck
       - package: RevenueCat
         product: RevenueCat
+
+  YourPodsMenuBarKit:
+    type: framework
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: YourPodsMenuBarKit
+        type: group
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.menubarkit
+        CURRENT_PROJECT_VERSION: "$(inherited)"
+        GENERATE_INFOPLIST_FILE: true
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        SKIP_INSTALL: true
+
+  # Both Mac test bundles load inside the built YourPods.app, never inside each other.
+  YourPodsMenuBarKitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: YourPodsMenuBarKitTests
+        type: group
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.menubarkit.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/YourPods.app/Contents/MacOS/YourPods"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: YourPodsMac
+      - target: YourPodsMenuBarKit
+
+  YourPodsMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: YourPodsMacTests
+        type: group
+      # Shared with YourPodsTests: both goldens are read the same way.
+      - path: YourPodsTests/AppIntentsCanonicalLines.swift
+        type: file
+      # The Ultra tests that name no writer, run here over the same vendored fixtures.
+      # MacHostedTestsReadOnlyGuardTests scans these seven files too (MacMenuSupportTests is not in the count).
+      - path: YourPodsTests/UltraFeedKeyFixtureTests.swift
+        type: file
+      - path: YourPodsTests/UltraModelsDecodeTests.swift
+        type: file
+      - path: YourPodsTests/UltraPureLogicTests.swift
+        type: file
+      - path: YourPodsTests/UltraDurationWordsTests.swift
+        type: file
+      - path: YourPodsTests/UltraEpisodeMapGeometryTests.swift
+        type: file
+      - path: YourPodsTests/UltraEpisodeMapPaletteTests.swift
+        type: file
+      - path: YourPodsTests/Support/UltraFixtures.swift
+        type: file
+      # The twenty-two vendored Ultra fixtures (see UltraFixtures), copied into this bundle:
+      # UltraFixtures reads Bundle(for:), with no subdirectory.
+      - path: YourPodsTests/Fixtures/ultra
+        buildPhase: resources
+      - path: YourPodsTests/MacMenuSupportTests.swift
+        type: file
+      # The export sheet's #if os(macOS) wording rows run only here.
+      - path: YourPodsTests/EpisodeExportSheetLogicTests.swift
+        type: file
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.mactests
+        GENERATE_INFOPLIST_FILE: true
+        # Hosted by the Mac app, so tests run INSIDE it, with its bundle ID and containers.
+        # Mac tests must not write defaults, SwiftData, Keychain or files.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/YourPods.app/Contents/MacOS/YourPods"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: YourPodsMac
+
+  YourPodsMCP:
+    type: tool
+    platform: macOS
+    productName: yourpods-mcp
+    sources:
+      - path: YourPodsMCP/YourPodsMCP.swift
+        type: file
+    dependencies:
+      - package: YourPodsAgentKit
+        product: YourPodsAgentKit
+      - package: ModelContextProtocol
+        product: MCP
+    settings:
+      base:
+        PRODUCT_NAME: yourpods-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.mcp
+        INFOPLIST_FILE: YourPodsMCP/Info.plist
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        CODE_SIGN_ENTITLEMENTS: YourPodsMCP/YourPodsMCP.entitlements
+        OTHER_CODE_SIGN_FLAGS: --identifier com.asecretcompany.yourpods.mcp
+        SKIP_INSTALL: true
 
   YourPodsWatch:
     type: application
@@ -312,11 +501,21 @@ targets:
         type: file
       - path: YourPods/YourPods/Services/WatchDownloadHygiene.swift
         type: file
+      # The Library's Sync with iPhone row state, shared so YourPodsTests covers it.
+      - path: YourPods/YourPods/Services/WatchLibrarySyncRow.swift
+        type: file
       - path: YourPods/YourPods/Services/WatchSpeedPolicy.swift
+        type: file
+      - path: YourPods/YourPods/Services/WatchTransportDecision.swift
         type: file
       - path: YourPods/YourPods/Services/WatchSleepTimerModel.swift
         type: file
       - path: YourPods/YourPods/Services/WatchSkipIntervals.swift
+        type: file
+      # TakeOnceHandler guards the background-session completion handler; shared so
+      # YourPodsTests can test it.
+      - path: YourPods/YourPods/Services/TakeOnceHandler.swift
+      - path: YourPods/YourPods/Services/WatchRefreshRun.swift
         type: file
       # WatchWireFormat.swift adopts WireString; the watch target does not
       # glob YourPods/YourPods, so the type must be listed explicitly.
@@ -325,9 +524,61 @@ targets:
       # DurationFormatting.swift is shared UI formatting; same reason.
       - path: YourPods/YourPods/Utils/DurationFormatting.swift
         type: file
+      # HTTPUserAgent.swift owns the one entry point every call site uses to
+      # pick a User-Agent; the watch reports its own platform descriptor.
+      - path: YourPods/YourPods/Networking/HTTPUserAgent.swift
+        type: file
       # EpisodeAccessibility owns the spoken-label fragments and the shared
       # VoiceOver list separator, which the watch's row labels also use.
       - path: YourPods/YourPods/Utils/EpisodeAccessibility.swift
+        type: file
+      # WatchFeedHead reads the head of a podcast feed when the iPhone does not answer; shared so
+      # YourPodsTests can test it against the iPhone's parser.
+      - path: YourPods/YourPods/Services/WatchFeedHead.swift
+        type: file
+      # FeedDateParser is the iPhone's pubDate parser; WatchFeedHead uses it so both agree on dates.
+      - path: YourPods/YourPods/Networking/FeedDateParser.swift
+        type: file
+      # WatchFeedCheck decides when a feed check has read enough and what its result means; shared
+      # so YourPodsTests can test it.
+      - path: YourPods/YourPods/Services/WatchFeedCheck.swift
+        type: file
+      # WatchFeedCredentialStore keeps the feed logins the iPhone copies to the Watch, one Keychain item per
+      # feed URL; shared so YourPodsTests can test it.
+      - path: YourPods/YourPods/Services/WatchFeedCredentialStore.swift
+        type: file
+      # RedirectAuthPolicy is the one rule for where a feed login may follow a redirect or answer a
+      # challenge; shared so the Watch never re-implements it.
+      - path: YourPods/YourPods/Networking/RedirectAuthPolicy.swift
+        type: file
+      # StreamLoginPolicy decides whether an episode's audio host gets the feed's login (the feed's own host, or
+      # one that answers 401); shared so the Watch applies the same rule.
+      - path: YourPods/YourPods/Networking/StreamLoginPolicy.swift
+        type: file
+      # EnclosureLoginProbe is the one unauthenticated ranged GET that tells whether an audio host wants a login
+      # (StreamLoginPolicy reads its answer); shared so the Watch asks the same question.
+      - path: YourPods/YourPods/Networking/EnclosureLoginProbe.swift
+        type: file
+      # WatchAuthPolicy decides how a Watch download answers an auth challenge (through RedirectAuthPolicy) and
+      # what a failed download tells the listener; shared so YourPodsTests can test it.
+      - path: YourPods/YourPods/Services/WatchAuthPolicy.swift
+        type: file
+      # WatchPhoneTransfer holds the pure decisions of "the iPhone's file first" (what the iPhone answers, what the
+      # Watch makes of it, which pending transfers to keep); shared so YourPodsTests can test it.
+      - path: YourPods/YourPods/Services/WatchPhoneTransfer.swift
+        type: file
+      # URLResolver resolves an episode URL's redirect chain; shared so the Watch resolves it as the
+      # iPhone does.
+      - path: YourPods/YourPods/Networking/URLResolver.swift
+        type: file
+      # TrackingURLStripper is P3 (privacy-preserving playback); WatchWireFormat.playableURL calls it.
+      - path: YourPods/YourPods/Networking/TrackingURLStripper.swift
+        type: file
+      # The two tracker lists TrackingURLStripper loads from its bundle; the Watch app bundle needs
+      # them as resources or P3 strips nothing there.
+      - path: YourPods/YourPods/Networking/Resources/opawg-prefixes.snapshot.json
+        type: file
+      - path: YourPods/YourPods/Networking/Resources/trackers-supplemental.json
         type: file
       - path: YourPodsComplication/ComplicationDataStore.swift
         type: file
@@ -336,7 +587,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.watchkitapp
         INFOPLIST_FILE: YourPodsWatch/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SWIFT_VERSION: "5.10"
         SKIP_INSTALL: true
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
         TARGETED_DEVICE_FAMILY: 4
@@ -354,6 +604,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes:
           - audio
+        NSAppTransportSecurity:
+          # Required: user-entered podcast feed URLs may use HTTP; the Watch matches the iPhone
+          #. Exception domains are not feasible: the domains are user-defined.
+          NSAllowsArbitraryLoads: true
         WKCompanionAppBundleIdentifier: com.asecretcompany.yourpods
         WKApplication: true
     dependencies:
@@ -374,7 +628,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.asecretcompany.yourpods.watchkitapp.widgets
         INFOPLIST_FILE: YourPodsComplication/Info.plist
-        SWIFT_VERSION: "5.10"
         SKIP_INSTALL: true
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
         TARGETED_DEVICE_FAMILY: 4
@@ -406,6 +659,7 @@ schemes:
     run:
       config: Debug
       executable: YourPods
+      storeKitConfiguration: YourPods/StoreKit/YourPods.storekit
     test:
       config: Debug
       # Test tiers live in TestPlans/*.xctestplan (coverage + parallelization
@@ -446,9 +700,18 @@ schemes:
     build:
       targets:
         YourPodsMac: all
+        YourPodsMacTests: [test]
+        YourPodsMenuBarKitTests: [test]
     run:
       config: Debug
       executable: YourPodsMac
+      storeKitConfiguration: YourPods/StoreKit/YourPods.storekit
+    test:
+      config: Debug
+      language: en
+      targets:
+        - YourPodsMacTests
+        - YourPodsMenuBarKitTests
     profile:
       config: Release
     analyze:

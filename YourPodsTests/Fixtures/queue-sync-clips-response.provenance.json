@@ -1,0 +1,8 @@
+{
+  "fixture": "queue-sync-clips-response.json",
+  "source": "yourpods-pro commit fff6475696926471308fe98dafd41d0f13d02b20 docs/sync-contract/fixtures/queue-sync-clips-response.json, vendored byte for byte (sha256 fb518cb29e451da017a84318edbcfc8a020152e0a2e79d7b06bdffe3a95efef3)",
+  "server_main_commit_checked": "fff6475696926471308fe98dafd41d0f13d02b20",
+  "server_commit_that_last_changed_the_fixture": "72e632057b18023a5f15d2eb71cc2d6ab9e2d65d",
+  "server_commit_that_added_the_fixture": "882ef5790aa879add62f89d3941eab99e4834d59",
+  "used_by": "QueueClipWireTests (decoding the response and its clip_not_found droppedItems entry with clipId); QueueSyncTests (drop rule by episodeUrl and clipId)"
+}

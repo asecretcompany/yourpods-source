@@ -1,6 +1,40 @@
 import XCTest
 @testable import YourPods
 
+// MARK: - Notes screen: one read per render (views-other-12)
+
+final class NotesViewSnapshotTests: XCTestCase {
+    private func note(_ episode: String, at seconds: Double, tags: [String] = [], updated: TimeInterval = 0) -> Annotation {
+        let annotation = Annotation(episodeUrl: "https://e.example/\(episode).mp3", podcastUrl: "https://e.example/feed",
+                                    timestampSec: seconds, noteText: "n\(seconds)", tags: tags,
+                                    podcastTitle: "Pod", episodeTitle: "Episode \(episode)")
+        annotation.updatedAt = Date(timeIntervalSince1970: updated)
+        return annotation
+    }
+
+    /// The screen's body read the notes about eight times per render (tags twice, the empty check, the groups
+    /// and four toolbar items), each a sorted fetch that materialised every note on the main context.
+    func test_oneRead_feedsTheTagsTheFilterAndTheGroups() {
+        let all = [note("a", at: 30, tags: ["idea"], updated: 10), note("b", at: 5, tags: ["idea", "todo"], updated: 20),
+                   note("a", at: 10, tags: [], updated: 5)]
+        for tag in [nil, "idea", "todo", "missing"] as [String?] {
+            var reads = 0
+            let snapshot = NotesViewSnapshot.make(selectedTag: tag) { reads += 1; return all }
+            XCTAssertEqual(reads, 1, "tag \(tag ?? "none")")
+            XCTAssertEqual(snapshot.tags, ["idea", "todo"], "tags come from every note, not the filtered ones")
+            XCTAssertEqual(snapshot.annotations.count, tag == nil ? 3 : tag == "idea" ? 2 : tag == "todo" ? 1 : 0)
+        }
+    }
+
+    func test_groups_areByEpisode_newestEditFirst_andNotesByTimestamp() {
+        let all = [note("a", at: 30, updated: 10), note("b", at: 5, updated: 20), note("a", at: 10, updated: 5)]
+        let snapshot = NotesViewSnapshot.make(selectedTag: nil) { all }
+        XCTAssertEqual(snapshot.groups.map(\.episodeUrl), ["https://e.example/b.mp3", "https://e.example/a.mp3"])
+        XCTAssertEqual(snapshot.groups.last?.annotations.map(\.timestampSec), [10, 30])
+        XCTAssertEqual(snapshot.groups.last?.episodeTitle, "Episode a")
+    }
+}
+
 /// Tests for `NotesExportService` — Markdown format, Obsidian URI, and time formatting.
 final class NotesExportServiceTests: XCTestCase {
 
@@ -28,12 +62,12 @@ final class NotesExportServiceTests: XCTestCase {
         let md = NotesExportService.exportAsMarkdown(annotations: annotations)
 
         XCTAssertTrue(md.contains("---\n"), "Should have YAML frontmatter delimiters")
-        XCTAssertTrue(md.contains("podcast: Test Pod"))
-        XCTAssertTrue(md.contains("episode: Episode 1"))
-        XCTAssertTrue(md.contains("duration: 1:00:00"))
-        XCTAssertTrue(md.contains("feed: https://example.com/feed.xml"))
-        XCTAssertTrue(md.contains("audio: https://example.com/ep.mp3"))
-        XCTAssertTrue(md.contains("tags: idea, research"))
+        XCTAssertTrue(md.contains("podcast: \"Test Pod\""))
+        XCTAssertTrue(md.contains("episode: \"Episode 1\""))
+        XCTAssertTrue(md.contains("duration: \"1:00:00\""))
+        XCTAssertTrue(md.contains("feed: \"https://example.com/feed.xml\""))
+        XCTAssertTrue(md.contains("audio: \"https://example.com/ep.mp3\""))
+        XCTAssertTrue(md.contains("tags: [\"idea\", \"research\"]"))
     }
 
     func test_exportAsMarkdown_includesTimestampAndNote() {
@@ -128,7 +162,7 @@ final class NotesExportServiceTests: XCTestCase {
             timestampSec: 10,
             noteText: "Deleted note"
         )
-        deleted.deleted = true
+        deleted.isSoftDeleted = true
 
         let kept = makeAnnotation(
             episodeUrl: "https://example.com/ep.mp3",
@@ -256,6 +290,39 @@ final class NotesExportServiceTests: XCTestCase {
             "the path for a titled episode must not change")
     }
 
+    func test_exportAsMarkdown_isEachEpisodesFile_followedByABlankLine() {
+        let notes = [
+            makeAnnotation(episodeUrl: "https://e/b.mp3", podcastUrl: "https://e/feed", timestampSec: 30, noteText: "b2",
+                           tags: ["idea"], podcastTitle: "Pod", episodeTitle: "B", durationSec: 60),
+            makeAnnotation(episodeUrl: "https://e/a.mp3", podcastUrl: "https://e/feed", timestampSec: 5, noteText: "a1",
+                           transcriptText: "quote", podcastTitle: "Pod", episodeTitle: "A"),
+            makeAnnotation(episodeUrl: "https://e/b.mp3", podcastUrl: "https://e/feed", timestampSec: 10, noteText: "b1",
+                           chapterTitle: "Ch", podcastTitle: "Pod", episodeTitle: "B"),
+        ]
+        let expected = NotesExportService.exportPerEpisodeFiles(annotations: notes).map { $0.content + "\n" }.joined()
+        XCTAssertEqual(NotesExportService.exportAsMarkdown(annotations: notes), expected)
+    }
+
+    func test_frontMatter_quotesEveryValue_soTitlesWithColonsStayValidYAML() {
+        let md = NotesExportService.exportAsMarkdown(annotations: [
+            makeAnnotation(episodeUrl: "https://example.com/ep.mp3", podcastUrl: "https://example.com/feed.xml", timestampSec: 1,
+                           noteText: "n", tags: ["idea", "yes"], podcastTitle: "#1 Show",
+                           episodeTitle: "Episode 42: The \"Thing\"", durationSec: 3600)])
+        let expected = """
+            ---
+            podcast: "#1 Show"
+            episode: "Episode 42: The \\"Thing\\""
+            duration: "1:00:00"
+            feed: "https://example.com/feed.xml"
+            audio: "https://example.com/ep.mp3"
+            tags: ["idea", "yes"]
+            ---
+
+
+            """
+        XCTAssertTrue(md.hasPrefix(expected), "front matter was:\n\(md.components(separatedBy: "---\n\n").first ?? md)")
+    }
+
     private func makeAnnotation(
         episodeUrl: String,
         podcastUrl: String,
@@ -282,5 +349,98 @@ final class NotesExportServiceTests: XCTestCase {
             episodeTitle: episodeTitle,
             durationSec: durationSec
         )
+    }
+}
+
+// MARK: - The export menu (views-other-6, -7)
+
+final class NotesObsidianExportTests: XCTestCase {
+    private func note(_ episode: String, at seconds: Double, tags: [String] = []) -> Annotation {
+        Annotation(episodeUrl: "https://e.example/\(episode).mp3", podcastUrl: "https://e.example/feed",
+                   timestampSec: seconds, noteText: "note \(episode) \(seconds)", tags: tags,
+                   podcastTitle: "Pod", episodeTitle: "Episode \(episode)")
+    }
+
+    /// `obsidian://new` and the daily-note append carry ONE episode's note. Handed the notes of several
+    /// episodes, the per-episode URI took the path from the newest note and the heading from the earliest,
+    /// listed everyone's notes under it, and added overwrite=true over the listener's correct earlier export.
+    func test_severalEpisodesInView_neverGoToTheSingleEpisodeBuilders() {
+        let notes = [note("a", at: 30), note("b", at: 5), note("a", at: 10)]
+        for mode in [ObsidianExportMode.perEpisode, .dailyNote, .shareSheet] {
+            guard case .shareFiles(let files) = NotesObsidianExport.action(for: notes, mode: mode, vaultName: "Vault") else {
+                return XCTFail("\(mode): several episodes must export one file each")
+            }
+            XCTAssertEqual(files.count, 2, "\(mode)")
+            XCTAssertEqual(Set(files.map(\.filename)), ["Episode a.md", "Episode b.md"], "\(mode)")
+            let a = files.first { $0.filename == "Episode a.md" }?.content ?? ""
+            XCTAssertTrue(a.contains("note a 10.0") && a.contains("note a 30.0") && !a.contains("note b"), "\(mode): a file holds its own episode only")
+        }
+    }
+
+    func test_oneEpisodeInView_opensObsidianAsBefore() throws {
+        let notes = [note("a", at: 30), note("a", at: 10)]
+        guard case .open(let url) = NotesObsidianExport.action(for: notes, mode: .perEpisode, vaultName: "Vault") else {
+            return XCTFail("a single episode is what the URI is for")
+        }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(url.host, "new")
+        XCTAssertEqual(items.first { $0.name == "vault" }?.value, "Vault")
+        XCTAssertEqual(items.first { $0.name == "overwrite" }?.value, "true")
+        guard case .open(let daily) = NotesObsidianExport.action(for: notes, mode: .dailyNote, vaultName: "Vault") else {
+            return XCTFail("a single episode appends to the daily note")
+        }
+        XCTAssertEqual(daily.host, "advanced-uri")
+    }
+
+    func test_nothingToExport() {
+        XCTAssertTrue({ if case .nothing = NotesObsidianExport.action(for: [], mode: .perEpisode, vaultName: "V") { true } else { false } }())
+        let deleted = note("a", at: 1)
+        deleted.isSoftDeleted = true
+        XCTAssertTrue({ if case .nothing = NotesObsidianExport.action(for: [deleted], mode: .shareSheet, vaultName: "V") { true } else { false } }())
+    }
+}
+
+final class NotesFileBundleTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() {
+        super.setUp()
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("notes-bundle-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+        super.tearDown()
+    }
+
+    /// "Export .md Files" wrote and shared only the first episode's file, so a backup of ten episodes held one.
+    func test_severalFiles_areAllShared_inOneArchive() throws {
+        let files = ["One", "Two", "Three"].map { NotesExportService.ExportedNoteFile(filename: "\($0).md", content: "# \($0)\n") }
+        let url = try XCTUnwrap(NotesFileBundle.shareableURL(for: files, in: directory))
+        XCTAssertEqual(url.pathExtension, "zip")
+        let bytes = try Data(contentsOf: url)
+        XCTAssertEqual(bytes.prefix(2), Data("PK".utf8), "a zip archive")
+        for name in ["One.md", "Two.md", "Three.md"] {
+            XCTAssertNotNil(bytes.range(of: Data(name.utf8)), "\(name) is in the archive")
+        }
+    }
+
+    func test_oneFile_isSharedAsThatFile() throws {
+        let url = try XCTUnwrap(NotesFileBundle.shareableURL(for: [.init(filename: "Only.md", content: "# Only\n")], in: directory))
+        XCTAssertEqual(url.lastPathComponent, "Only.md")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Only\n")
+    }
+
+    func test_twoEpisodesWithTheSameTitle_doNotOverwriteEachOther() throws {
+        let files = [NotesExportService.ExportedNoteFile(filename: "Same.md", content: "first"),
+                     NotesExportService.ExportedNoteFile(filename: "Same.md", content: "second")]
+        let url = try XCTUnwrap(NotesFileBundle.shareableURL(for: files, in: directory))
+        let bytes = try Data(contentsOf: url)
+        XCTAssertNotNil(bytes.range(of: Data("Same.md".utf8)))
+        XCTAssertNotNil(bytes.range(of: Data("Same 2.md".utf8)), "the second keeps its own name")
+    }
+
+    func test_nothingToShare() throws {
+        XCTAssertNil(try NotesFileBundle.shareableURL(for: [], in: directory))
     }
 }

@@ -1,4 +1,4 @@
-// Bridging header for YourPods macOS target.
-// Required to include Objective-C files (ExceptionReporter.m) in the Swift project.
+// Bridging header for the YourPods app and YourPods macOS targets.
+// Exposes the Objective-C exception catcher (ObjCExceptionCatcher) to Swift.
 
 #import "ObjCExceptionCatcher.h"

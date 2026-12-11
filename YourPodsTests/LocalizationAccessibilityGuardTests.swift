@@ -34,16 +34,264 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
             "DurationFormatting.",
             "PlayerManager.formatProgress",
             "EpisodeDownloadHelper.accessibilityActionName",
+            // Sibling of the line above, and the same promise: its body returns
+            // `EpisodePlayHelper.playLabel`, which is three `String(localized:)`
+            // branches and nothing else.
+            "EpisodePlayHelper.accessibilityActionName",
+            // Every branch of these is String(localized:) or a join of such (podcast import).
+            "ImportAccessibility.",
+            "ImportStrings.",
+            // The Get started card's strings: every member of `GetStartedCopy` is `String(localized:)`, a switch or `if` of such,
+            // `ImportStrings.importFromAnotherApp` (approved above) or `UltraPageCopy.openUltra` (itself one `String(localized:)`). Bodies read.
+            "GetStartedCopy.",
+            // The What's New card's words: every member of `WhatsNewCopy` is one `String(localized:)` or a switch of such; a file's title comes in only as
+            // an interpolated argument. Body read.
+            "WhatsNewCopy.",
+            // The "Listen everywhere" sheet's words: every string member of `EverywhereRows` is `String(localized:)` or a switch or `if`
+            // of such (`closingLine`, `visualLabel`, `welcomeLine`, `platformsHint`). The rows' `name`s for Apple Watch, CarPlay, iPad
+            // and iPhone are verbatim product names. Bodies read.
+            "EverywhereRows.",
+            // The Add Podcasts link row's hint: every member of `SearchLinkCopy` is `String(localized:)` or an `if` of such.
+            // Body read.
+            "SearchLinkCopy.",
+            // The Follow button on search results and Top Shows cards: every member of `FollowCopy` is `String(localized:)`,
+            // a switch of such, or `ImportStrings.reason(.needsPassword)` (approved above). Body read.
+            "FollowCopy.",
             "String(localized:",
         ],
+        // The icon picker's VoiceOver names. Promise checked by reading the body:
+        // `accessibilityLabel(forIcon:)` is a switch whose every branch returns
+        // `String(localized:)`, plus a final fallback that returns the raw SF Symbol
+        // name for an icon added to `iconOptions` without a matching case — deliberately
+        // unlocalized, because a symbol name read aloud is already the failure case and
+        // inventing a translation for it would hide that a case is missing.
+        // The follow switch's spoken value: `UltraPageCopy.followValue` returns `String(localized:)` in the busy and unavailable
+        // branches and `SettingStateAccessibility.value(isOn:)` (itself two `String(localized:)`) in the others. Read the body.
+        "YourPods/YourPods/Views/Ultra/UltraFollowControl.swift": [
+            "UltraPageCopy.followValue(",
+        ],
+        // The auto chip's label and hint: `UltraPageCopy.chipLabel` is a switch whose every branch is one `String(localized:)`, and
+        // `chipHint` is one `String(localized:)`. Read the bodies.
+        "YourPods/YourPods/Views/Ultra/UltraAutoChip.swift": [
+            "UltraPageCopy.chipLabel(",
+            "UltraPageCopy.chipHint",
+        ],
+        // The mark's own VoiceOver label: `UltraMark.spoken` is a switch whose two branches are one `String(localized:)` each.
+        // The banner's Open hint: `UltraPageCopy.noticeOpenHint` is one `String(localized:)`. Read the body.
+        "YourPods/YourPods/Views/Ultra/UltraNoticeBanner.swift": [
+            "UltraPageCopy.noticeOpenHint",
+        ],
+        "YourPods/YourPods/Views/Ultra/UltraMark.swift": [
+            "Self.spoken(",
+        ],
+        // The thumbs' label and hint: `UltraRatingCopy.label` and `UltraRatingCopy.hint` are switches whose every branch is one
+        // `String(localized:)`. Read the bodies.
+        "YourPods/YourPods/Views/Ultra/UltraRatingRow.swift": [
+            "UltraRatingCopy.label(",
+            "UltraRatingCopy.hint(",
+            // The reason field's label and its counter as VoiceOver reads it: each one `String(localized:)`.
+            "UltraRatingCopy.reasonLabel(",
+            "UltraRatingCopy.counterSpoken(",
+        ],
+        // The ULTRA badge's spoken name and tooltip: `UltraPageCopy.name` is one `String(localized:)` (the product's name, the same in
+        // every language). Read the body.
+        "YourPods/YourPods/Views/Ultra/UltraBadge.swift": [
+            "UltraPageCopy.name",
+        ],
+        "YourPods/YourPods/Views/ManageGroupsView.swift": [
+            "Self.accessibilityLabel(forIcon:",
+            // `.help(Self.accessibilityLabel(forIcon: icon))` also contains `.accessibilityLabel(` inside the helper's name. The scanner takes the first match on the line and reads the inner call's argument, `forIcon: icon`. Same promise as above: the helper body is a switch of String(localized:) plus the documented raw-name fallback.
+            "forIcon:",
+        ],
+        // A credited person's chip label. Promise checked by reading the body:
+        // `FeedPersonsDisplay.accessibilityLabel(_:)` returns `String(localized: "a11y.person.withRole", …)` for a person with a role, and
+        // the person's name for one without. The no-role branch is deliberate feed data, never translated (like `ManageGroupsView`'s
+        // documented raw-name fallback). Approved by this one member, never the `FeedPersonsDisplay.` prefix.
+        "YourPods/YourPods/Views/Components/FeedPersonsView.swift": ["FeedPersonsDisplay.accessibilityLabel("],
         "YourPods/YourPods/Views/Components/AddEditNoteSheet.swift": ["Self.colorLabel("],
+        // The Subscribe button's hint. Promise checked by reading the body: `ProSheetCopy.subscribeHint` returns "" (which
+        // VoiceOver skips) or one `String(localized:)` of an existing catalog key.
+        "YourPods/YourPods/Views/ProPaywallView.swift": ["ProSheetCopy.subscribeHint("],
         "YourPods/YourPods/Views/EpisodeActivityView.swift": ["rowAccessibilityLabel"],
-        "YourPods/YourPods/Views/DownloadsView.swift": ["Self.rowAccessibilityLabel("],
-        "YourPods/YourPods/Views/HomeView.swift": ["Self.actionCardLabel("],
-        "YourPods/YourPods/Views/LibraryView.swift": ["searchResultAccessibilityLabel"],
-        "YourPods/YourPods/Views/NotesView.swift": ["message"],
-        "YourPods/YourPods/Views/ProPaywallView.swift": ["Self.featureRowLabel(", "Self.subscribeHint("],
+        // The mini player's AirPlay picker tooltip. Promise checked by reading the body:
+        // `RoutePickerView.voiceOverLabel` is one `String(localized: "a11y.nowPlaying.audioOutput", …)`.
+        "YourPods/YourPods/Views/Components/NowPlayingBar.swift": ["RoutePickerView.voiceOverLabel"],
+        // The two places a clip share lands. Promise checked by reading the body:
+        // `ClipCopy` (ClipPlaybackBanner.swift) has two members, each a single
+        // `String(localized:)` with the timestamps interpolated into its defaultValue.
+        // A favorite whose Episode is gone. Both bodies read before
+        // approving: the label is one of two `String(localized:)` keys (with and without
+        // a show name); the hint is one `String(localized:)`, or "" when there is nothing
+        // to play.
+        "YourPods/YourPods/Views/Components/StoredFavoriteRow.swift": [
+            "Self.accessibilityLabel(for:", "Self.accessibilityHint(canPlay:",
+        ],
+        "YourPods/YourPods/Views/SharedEpisodePreviewSheet.swift": ["ClipCopy.playClipAccessibilityLabel("],
+        // The Ultra results. Construct-scoped: each producer is approved by name in the one file that uses it, never by the
+        // `UltraResultsCopy.` prefix, so a new member of that enum feeding a label needs its own row. Promise checked by reading the
+        // bodies: `played` and `progressLabel` are one `String(localized:)` each (`progressLabel` a switch whose every arm is one);
+        // `rowLabel` and `hearWholeLabel` wrap such strings in the `ultra.a11y.verbTitle` format or return `hearWholeTopic`.
+        // The run banner's Stop: `stopLabel` and `stopHint` are one `String(localized:)` each.
+        "YourPods/YourPods/Views/Ultra/UltraRunViews.swift": [
+            "UltraResultsCopy.rowLabel(", "UltraResultsCopy.progressLabel(", "UltraResultsCopy.stopLabel", "UltraResultsCopy.stopHint",
+        ],
+        // The full player's Previous and Next while a run owns it. Both are switches whose every arm is one `String(localized:)` or
+        // `UltraPageCopy.stopTopic` / `stopMoment` (each itself one `String(localized:)`). Bodies read.
+        "YourPods/YourPods/Views/PlayerView.swift": [
+            "UltraResultsCopy.previousControlLabel(", "UltraResultsCopy.nextControlLabel(",
+        ],
+        // The clip section of an Up Next clip's episode sheet: its button is named by `rowLabel`, which wraps `String(localized:)`
+        // strings in the `ultra.a11y.verbTitle` format, as the run views' row above already states. Body read.
+        "YourPods/YourPods/Views/Ultra/UpNextClipCardSection.swift": ["UltraResultsCopy.rowLabel("],
+        // The Share menu's Enhanced share item: its hint wraps `String(localized: "share.enhanced.hint")`. Body read.
+        "YourPods/YourPods/Views/Ultra/EnhancedShareMenuItem.swift": ["EnhancedShareCopy.hint"],
+        "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift": ["UltraResultsCopy.played"],
+        "YourPods/YourPods/Views/Ultra/UltraMomentsView.swift": ["UltraResultsCopy.played", "UltraResultsCopy.hearWholeLabel("],
+        // The key points' source card: its whole-topic button is named as on the moments row. Promise checked by reading the
+        // body: `hearWholeLabel` returns `hearWholeTopic` or wraps a `String(localized:)` verb in the `ultra.a11y.verbTitle` format.
+        "YourPods/YourPods/Views/Ultra/UltraKeyPointsView.swift": ["UltraResultsCopy.hearWholeLabel("],
+        // The chapters section's claims toggle: its VoiceOver name is `chapterClaimsLabel`. Promise checked by reading the body: it is
+        // one `String(localized:)` over `chapterClaims`, itself one `String(localized:)`.
+        "YourPods/YourPods/Views/Ultra/UltraChaptersSection.swift": ["UltraResultsCopy.chapterClaimsLabel("],
+        // The Topics section of Settings: the name and the hint of each of its two switches. Promise checked by reading
+        // the bodies: each is one `String(localized:)`, and the same member feeds the visible caption.
+        "YourPods/YourPods/Views/Ultra/UltraTopicSettingsSection.swift": [
+            "Self.noteTitle", "Self.noteHint", "Self.soundTitle", "Self.soundHint",
+        ],
+        // The unlock card: the card is named by its state's title and its buttons hint "Uses part of your allowance".
+        // Promise checked by reading the bodies: `heading(for:)` is a switch whose every arm returns one `String(localized:)` member (or
+        // "" for the state that draws nothing), and `cost` is one `String(localized:)`.
+        // A free unlock's buttons hint "Uses none of your allowance": `freeHint` is one `String(localized:)`. Body read. The card picks
+        // between the two hints with an if/else of two modifiers, never a ternary (the matcher is a prefix test on the whole argument).
+        "YourPods/YourPods/Views/Ultra/UltraUnlockCard.swift": ["UltraCardCopy.heading(for:", "UltraCardCopy.cost", "UltraCardCopy.freeHint"],
+        // The free example card's About button: its hint and Mac tooltip, and the title text it names. Promise checked by
+        // reading the bodies in UltraShowcaseCopy.swift: `aboutHint`, `about` and `heading` are one `String(localized:)` each. Never the
+        // `UltraShowcaseCopy.` prefix: `lines(…)` returns the card's sentences and feeds `Text`, not a modifier.
+        "YourPods/YourPods/Views/Ultra/UltraShowcaseCard.swift": [
+            "UltraShowcaseCopy.aboutHint", "UltraShowcaseCopy.about", "UltraShowcaseCopy.heading",
+        ],
+        // The unlock switch of Settings: the name and the hint of its one switch. Promise checked by reading the bodies: each is one
+        // `String(localized:)`, and the same member feeds the visible title and the footer.
+        "YourPods/YourPods/Views/Ultra/UltraUnlockSettingsSection.swift": ["Self.title", "Self.hint"],
+        // The plan line of Settings (Ultra in-app purchase): the one spoken label of its lines, in this one file. Promise checked by
+        // reading the body: `UltraPlanCopy.accessibilityLabel(` joins `String(localized:)` of each line's `LocalizedStringResource`, and is
+        // "" when there is no line.
+        "YourPods/YourPods/Views/Ultra/UltraPlanLine.swift": ["UltraPlanCopy.accessibilityLabel("],
+        // The Subscribe button of the Ultra offer sheet (Ultra in-app purchase): its one spoken label, in this one file. Promise
+        // checked by reading the body: `UltraOfferCopy.buyAccessibilityLabel(` is `String(localized:)` of `buyLabel(price:plan:locale:)`
+        // (the `ultra.offer.buy.a11y` key, or `ultra.offer.buy.a11y.yearly` for the yearly plan, price interpolated) or, with no price,
+        // `String(localized:)` of the button's own title.
+        "YourPods/YourPods/Views/Ultra/UltraOfferSection.swift": ["UltraOfferCopy.buyAccessibilityLabel("],
+        // The Get Ultra button on the YourPods card (Choose Pro or Ultra): its spoken label and its Voice Control name, in this one file.
+        // `UltraOfferCopy.buyAccessibilityLabel(` is the promise of the row above, but the card only draws the tier with a price, so here it
+        // is always `String(localized:)` of `buyLabel(price:locale:)` ("Subscribe to YourPods Ultra, <price> per month"); the no-price
+        // branch (the Subscribe button's own title, not "Get Ultra") is never reached from this file. That label does not contain the
+        // visible "Get Ultra", so `.accessibilityInputLabels` adds it: `[Text(PlanChoiceCopy.getUltra)]` is a `[Text]`, which localizes its
+        // own resource, never the `[StringProtocol]` overload. Bodies read.
+        "YourPods/YourPods/Views/SyncSetup/YourPodsCardScreen.swift": [
+            "UltraOfferCopy.buyAccessibilityLabel(", "[Text(PlanChoiceCopy.getUltra)]",
+        ],
+        // The Get Ultra button on the plan screen's Ultra card (Choose Pro or Ultra): the same two promises as the YourPods card's
+        // row above. The card always has a price for the plan it shows (the monthly price, or the yearly one when the yearly plan is
+        // offered), so `UltraOfferCopy.buyAccessibilityLabel(price:plan:)` is always `String(localized:)` of `buyLabel(price:plan:locale:)`
+        // (the `ultra.offer.buy.a11y` or `ultra.offer.buy.a11y.yearly` key); `[Text(PlanChoiceCopy.getUltra)]` is a `[Text]` that localizes
+        // its own resource. The needs-account hint is `String(localized:)`, approved everywhere. Bodies read.
+        "YourPods/YourPods/Views/Ultra/UltraPlanCard.swift": [
+            "UltraOfferCopy.buyAccessibilityLabel(", "[Text(PlanChoiceCopy.getUltra)]",
+        ],
+        // The Ultra plan choice's rows (yearly plan): each row's one spoken label, in this one file. Construct-scoped to
+        // that member, never the `UltraPlanPicker.` prefix. Promise checked by reading the body: `rowLabel(for:monthlyPrice:yearly:locale:)`
+        // joins, with ", ", `String(localized:)` of the plan's name (`UltraOfferCopy.planName`), its price line (`UltraOfferCopy.price`) and,
+        // on the yearly row, its saving (`UltraOfferCopy.saving`), each one `LocalizedStringResource` with the App Store's own price or the
+        // locale-formatted percent interpolated. The group's name is `String(localized:)`, approved everywhere.
+        "YourPods/YourPods/Views/Ultra/UltraPlanPicker.swift": ["Self.rowLabel("],
+        // The sponsors block's names line (Ultra "Sponsors heard in this episode"): its one spoken label, in this one file. Unlike the rows
+        // above this is NOT `String(localized:)`: `UltraSponsorsLayout.spoken(` is `names.formatted(.list(type: .and).locale(locale))`,
+        // Foundation's list format for the listener's locale ("A, B, and C"; de "A, B und C"), over sponsor names that are data and never
+        // translated (the same case as `FeedPersonsDisplay.accessibilityLabel(`'s no-role branch). No catalog copy is involved, so there
+        // is nothing to extract. Approved as that one member in this one file, never the `UltraSponsorsLayout.` prefix. Body read.
+        "YourPods/YourPods/Views/Ultra/UltraSponsorsSection.swift": ["UltraSponsorsLayout.spoken("],
+        // The allowance ring's switch in Settings: its name and hint. Bodies read in UltraGaugeCopy.swift: each is one
+        // `String(localized:)`, and the same members feed the visible title and footer.
+        "YourPods/YourPods/Views/Ultra/UltraGaugeSettingsSection.swift": ["UltraGaugeCopy.settingsTitle", "UltraGaugeCopy.settingsHint"],
+        // The allowance ring: its name, Mac tooltip, value and hint, and the popover's hint. Bodies read in
+        // UltraGaugeCopy.swift: `accessibilityLabel(_:)` and `openHint` are one `String(localized:)` each; `renewalValue(_:)` is
+        // `UltraPageCopy.refill` (one `String(localized:)`) or "" when there is no date.
+        "YourPods/YourPods/Views/Ultra/UltraGaugeViews.swift": [
+            "UltraGaugeCopy.accessibilityLabel(", "UltraGaugeCopy.renewalValue(", "UltraGaugeCopy.openHint",
+            // `.macTooltip(UltraGaugeCopy.accessibilityLabel(percent))` also contains `.accessibilityLabel(` inside the helper's name. The
+            // scanner takes the first match on the line and reads the inner call's argument, `percent`. It is the whole-percent `Int` the
+            // ring binds from the share, never text (the same promise as above, and the same shape as `ManageGroupsView`'s `forIcon:`).
+            "percent",
+        ],
+        // The episode map's one VoiceOver label and its Mac tooltip. The picture only reads `text.label`, and
+        // `UltraEpisodeMapText` (same file) assigns it exactly once, from `UltraEpisodeMapCopy.label(`, whose body is one
+        // `String(localized:)`. Body read. Approved as `text.label` alone, in this one file: not by the `UltraEpisodeMapCopy.` prefix,
+        // so `sentence`, `total` or a new member feeding a label needs its own row, and not in any other view.
+        // `UltraSurfaceWiringTests.test_theMap_isOneImage_namedByItsText_withAMacTooltip` pins that single assignment.
+        "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift": ["text.label"],
+        // The episode strip's one long label: `UltraStripText` (same file) assigns `text.accessibility` exactly once, from
+        // `UltraEpisodeMapCopy.stripAccessibilityLabel(`, whose body is one `String(localized:)` per kind. Body read. Approved as
+        // `text.accessibility` alone, in this one file: not by the `UltraEpisodeMapCopy.` prefix, so another member still fails.
+        // The wiring test pins the single assignment.
+        "YourPods/YourPods/Views/Ultra/UltraEpisodeStrip.swift": ["text.accessibility"],
+        // `PlayFromCopy.accessibilityLabel(` (Play from): the one member the episode page passes to an accessibility
+        // modifier for the Play from button, in this one file, never the `PlayFromCopy.` prefix. Body read in PlayFrom.swift: it is
+        // one `String(localized: "a11y.playFrom", …)` around `PlayFromCopy.spokenPosition`, which is built from `DurationFormatting.spoken`.
+        "YourPods/YourPods/Views/EpisodeDetailSheet.swift": ["ClipCopy.playClipAccessibilityLabel(", "PlayFromCopy.accessibilityLabel("],
+        // The Translate bar's VoiceOver names. Construct-scoped: the two members the bar passes to an accessibility
+        // modifier, in this one file, never the `TranslationCopy.` prefix. Bodies read in TranslationCopy.swift: `translateHint(_:)` is
+        // one `String(localized:)` with the language name interpolated, and `options` is one `String(localized:)`, which the Mac tooltip
+        // repeats. `TranslationCopy.languageName(` is not approved: it is a system string from `Locale`, not the catalog, and the bar
+        // passes it only inside the hint's argument, which the matcher (a prefix test on the whole argument) does not examine.
+        "YourPods/YourPods/Views/Translation/TranslationBar.swift": ["TranslationCopy.translateHint(", "TranslationCopy.options"],
+        // Settings › Translation: the two hints the section passes to `.accessibilityHint`, in this one file, never
+        // the `TranslationCopy.` prefix. Bodies read in TranslationCopy.swift: `translateIntoHint` and `alwaysTranslateHint` are each one
+        // `String(localized:)`, a complete spoken sentence. `TranslationCopy.languageName(` is not approved (a system string from
+        // `Locale`, not the catalog; the picker's rows are `Text`, which needs no row), nor is `settingsFooter` (shown as `Text`).
+        "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift": ["TranslationCopy.translateIntoHint", "TranslationCopy.alwaysTranslateHint"],
+        // Was `Self.rowAccessibilityLabel(` until the Downloads rows became the
+        // shared `EpisodeRow`, whose label comes from the globally-approved
+        // `EpisodeAccessibility.` producer. What is left needing an approval is
+        // the orphaned-files row, and its body is one `String(localized:)`.
+        "YourPods/YourPods/Views/DownloadsView.swift": ["Self.orphanedAccessibilityLabel("],
+        // Body is two `String(localized:)` calls — a singular and a plural key,
+        // because VoiceOver read "1 episodes selected" from a single
+        // interpolated string.
+        "YourPods/YourPods/Views/PodcastDetailView.swift": ["Self.selectionCountLabel("],
+        // QuickActionButton (with its actionCardLabel producer) moved out of
+        // HomeView.swift in a refactor — see RecentlyUpdatedSection's own doc
+        // comment for why.
+        "YourPods/YourPods/Views/Home/QuickActionsSection.swift": ["Self.actionCardLabel("],
+        // Home's allowance section: its one button's hint. Body read in UltraGaugeCopy.swift: `openHint` is one
+        // `String(localized:)`. The button's spoken name is its own text, so it has no label override.
+        "YourPods/YourPods/Views/Home/UltraHomeAllowanceSection.swift": ["UltraGaugeCopy.openHint"],
+        // `TranscriptDeviceCopy.searchQueryHint(` is the Library menu's "Transcript Search" item's hint, the same one the reader's Tools menu
+        // gives it. Construct-scoped to that one member, not the `TranscriptDeviceCopy.` prefix. Body read in Models/TranscriptDeviceCopy.swift:
+        // a switch over the device whose every arm is one `String(localized:)`; table-tested in TranscriptDeviceCopyTests.
+        "YourPods/YourPods/Views/LibraryView.swift": ["searchResultAccessibilityLabel", "TranscriptDeviceCopy.searchQueryHint("],
+        // NotesRowAccessibility.value joins the note's colour (both platforms: colorName(of:) returns AddEditNoteSheet.colorLabel(for:), five
+        // String(localized: "a11y.note.color.*") keys, or "" for a note with no colour) with one of two String(localized:) sync states.
+        // Body read before approving: no other branch exists.
+        "YourPods/YourPods/Views/NotesView.swift": ["message", "NotesRowAccessibility.value("],
+        // Body is two `String(localized:)` calls — an "Off" key and a value key that wraps
+        // `DurationFormatting.spoken`, so VoiceOver reads "one minute left" rather than the
+        // stepper row's "1m". Two keys rather than one because zero is not a small duration
+        // here, it is the rule being switched off.
+        "YourPods/YourPods/Views/SettingsView.swift": ["Self.completionRemainingSpokenValue(", "SettingStateAccessibility.value("],
+        // `SettingStateAccessibility.value(` is the spoken state of the Voice Boost and Normalize Loudness switches (the row
+        // above) and pickers (this row). Promise checked by reading the body (Utils/SettingStateAccessibility.swift): every
+        // arm is one `String(localized:)`, "On", "Off" and "Global Setting", the picker rows' own words.
+        "YourPods/YourPods/Views/Components/PodcastSettingsSheet.swift": ["SettingStateAccessibility.value("],
         "YourPods/YourPods/Views/ProStatsView.swift": ["dailyTrendAccessibilityLabel"],
+        // Every one of these is a ternary whose both arms are String(localized:) —
+        // read before approving, as this list's doc comment requires. They are
+        // named helpers rather than inline ternaries precisely so this guard can
+        // see the localization: the scan is line-based, and a multi-line ternary
+        // in a modifier chain hides its arms from it.
+        "YourPods/YourPods/Views/Settings/LayoutEditorList.swift": [
+            "Self.rowLabel(", "Self.rowHint(", "Self.toggleActionTitle(", "Self.removeTitle",
+        ],
         // Extensions on SyncConflict in the same file. Each body is a switch over
         // ConflictSideDisplay whose every arm returns String(localized:) — the sentence
         // has to change shape when the server side is "played" rather than a timestamp,
@@ -54,6 +302,50 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
             "conflict.useServerAccessibilityLabel",
             "conflict.useServerAccessibilityHint",
         ],
+        // Framework producers resolve only through KitLocalization's anchored bundle.
+        // Duration/title values are read-only listener content, not UI copy.
+        "YourPodsMenuBarKit/Panel/PanelView.swift": [
+            "KitLocalization.", "context.accessibilityLabel", "context.accessibilityHint",
+            "card.remaining", "row.showName", "SkipInterval.label(",
+        ],
+        "YourPodsMenuBarKit/Settings/BarPreview.swift": [
+            "KitLocalization.", "state.status.accessibilityDescription",
+        ],
+        "YourPods/YourPods/Mac/MenuBarSettingsView.swift": ["preset.summary"],
+        // The four `TranscriptDeviceCopy` members this view passes to an accessibility modifier, and no others (construct-scoped, not the
+        // `TranscriptDeviceCopy.` prefix). Bodies read in Models/TranscriptDeviceCopy.swift: each is a switch over the device whose every
+        // arm is one `String(localized:)`; table-tested in TranscriptDeviceCopyTests. The generation progress row is in TranscriptListSheet.
+        "YourPods/YourPods/Views/Transcription/TranscriptionSettingsView.swift": [
+            "TranscriptDeviceCopy.preferGenerated(", "TranscriptDeviceCopy.preferGeneratedHint(",
+            "TranscriptDeviceCopy.speechAvailable(", "TranscriptDeviceCopy.languageNote(",
+        ],
+        // Bodies read before approving: these two file-scoped helpers format only their
+        // existing String(localized:) keys with episode/podcast/passage listener content.
+        // Unselected transcript Text keeps its natural label and needs no raw-string waiver.
+        "YourPods/YourPods/Views/Transcription/TranscriptLibrarySearchView.swift": [
+            "Self.resultAccessibilityLabel(", "Self.selectedPassageAccessibilityLabel(",
+            // The query field's hint: one `String(localized:)` per device (construct-scoped; table-tested in TranscriptDeviceCopyTests).
+            "TranscriptDeviceCopy.searchQueryHint(",
+        ],
+        // The cue's VoiceOver label. Promise checked by reading the body: `cueAccessibilityLabel` is one of two `String(localized:)`
+        // keys (with and without a speaker), formatted with the time, the speaker and the line's text.
+        "YourPods/YourPods/Views/Components/TranscriptListSheet.swift": [
+            "progress.localizedAccessibilityDescription", "Self.cueAccessibilityLabel(",
+            // The Tools menu's Transcript Search hint: one `String(localized:)` per device (construct-scoped; table-tested in TranscriptDeviceCopyTests).
+            "TranscriptDeviceCopy.searchQueryHint(",
+        ],
+        // A playlist row's one VoiceOver label and its hint. Construct-scoped: the two producers the row passes to an
+        // accessibility modifier, in this one file. Bodies read in SavedListRow.swift: `savedListRowAccessibilityLabel` is one
+        // `String(localized:)` for an unavailable row, `EpisodeAccessibility.clipRowLabel` for a topic or moment and
+        // `EpisodeAccessibility.cardLabel` otherwise; `savedListRowAccessibilityHint` is "" or one `String(localized:)`.
+        "YourPods/YourPods/Views/SavedLists/SavedListRow.swift": [
+            "savedListRowAccessibilityLabel(", "savedListRowAccessibilityHint(",
+        ],
+        // The Ultra choice screen's options: the VoiceOver label and hint of each option button, in this one file. Construct-scoped
+        // to the two members it passes, never a prefix. Promise checked by reading the bodies: `UltraChoiceLayout.make` builds every string
+        // of an `Option` with `String(localized:)` of an `UltraChoiceCopy` member, so `title` is already localized, and `hint` is `lines`
+        // (the same strings) joined with a space.
+        "YourPods/YourPods/Views/Ultra/UltraChoiceScreen.swift": ["option.title", "option.hint"],
         "YourPodsWatch/PlayerView.swift": ["sleepTimerLabel"],
         "YourPodsWatch/WatchRecentlyUpdatedView.swift": ["accessibilityLabel(for:"],
     ]
@@ -76,6 +368,11 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
         ".accessibilityAction(named: ",
         ".accessibilityValue(",
         ".accessibilityHint(",
+        // The Mac tooltip: `.help(_ text: S)` is `@_disfavoredOverload` for `StringProtocol` too.
+        ".help(",
+        ".macTooltip(",
+        // Voice Control's names for a control. It has a `[StringProtocol]` overload, so a `String` array would not translate.
+        ".accessibilityInputLabels(",
     ]
 
     private static let excludedFileName = "LocalizationAccessibilityGuardTests.swift"
@@ -90,6 +387,7 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
         ("YourPodsWidgets", 5),
         ("YourPodsWatch", 10),
         ("YourPodsComplication", 2),
+        ("YourPodsMenuBarKit", 20),
     ]
 
     /// Not `private`: `violations(in:path:)` is shared between the real
@@ -202,6 +500,10 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
                 // through — which is how two live violations sat unreported.
                 if arg.hasPrefix("{") { out.append(Violation(line: i + 1, text: trimmed)); continue }
                 if isAllLiteralTernary(arg) { continue }   // every branch a literal
+                // PlatformCompat forwards its typed key/StringProtocol parameters unchanged.
+                // MacIconButtonGuardTests pins both overloads; callers are scanned as macTooltip.
+                if marker == ".help(", path == "YourPods/YourPods/Utils/PlatformCompat.swift",
+                   arg == "key" || arg == "text" { continue }
                 if approved.contains(where: { arg.hasPrefix($0) }) { continue }
                 out.append(Violation(line: i + 1, text: trimmed))
             }
@@ -318,6 +620,13 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
     // MARK: - Self-check: the scanner can actually fail
 
     /// A guard whose scanner cannot fire is not evidence.
+    func test_kitProducerPermissionIsFileScopedAndUnknownCopyStillFails() {
+        let file = "YourPodsMenuBarKit/Settings/BarPreview.swift"
+        XCTAssertTrue(Self.violations(in: #".accessibilityLabel(KitLocalization.text("Preview"))"#, path: file).isEmpty)
+        XCTAssertEqual(Self.violations(in: #".accessibilityLabel(KitLocalization.text("Preview"))"#, path: "YourPodsMenuBarKit/Unknown.swift").count, 1)
+        XCTAssertEqual(Self.violations(in: ".accessibilityLabel(untranslatedCopy)", path: file).count, 1)
+    }
+
     func test_scannerCases() {
         let cases: [(String, String, Bool, String)] = [
             (#".accessibilityLabel("Play")"#, "", false,
@@ -382,6 +691,20 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
              "variable action name binds String"),
             (#"// .accessibilityLabel(someVariable) — explained here"#, "", false,
              "comments are exempt"),
+            // The Ultra follow and chip files approve only the producers they use: a sibling member that returns
+            // unlocalized user data (`rowTitle`, `host(of:)`) must still fail there.
+            (#".accessibilityValue(UltraPageCopy.followValue(busy: b, inert: i, isOn: o))"#, "YourPods/YourPods/Views/Ultra/UltraFollowControl.swift", false,
+             "the follow switch's spoken value is approved in its own file"),
+            (#".accessibilityLabel(UltraPageCopy.rowTitle(request))"#, "YourPods/YourPods/Views/Ultra/UltraFollowControl.swift", true,
+             "PLANTED: another UltraPageCopy member in the follow control's file is not approved"),
+            (#".accessibilityLabel(UltraPageCopy.chipLabel(state))"#, "YourPods/YourPods/Views/Ultra/UltraAutoChip.swift", false,
+             "the chip's label is approved in its own file"),
+            (#".accessibilityHint(UltraPageCopy.chipHint)"#, "YourPods/YourPods/Views/Ultra/UltraAutoChip.swift", false,
+             "the chip's hint is approved in its own file"),
+            (#".accessibilityLabel(UltraPageCopy.rowTitle(request))"#, "YourPods/YourPods/Views/Ultra/UltraAutoChip.swift", true,
+             "PLANTED: another UltraPageCopy member in the chip's file is not approved"),
+            (#".accessibilityLabel(UltraPageCopy.chipLabel(state))"#, "YourPods/YourPods/Views/Ultra/UltraFollowControl.swift", true,
+             "scoped per file: the chip's producer is not approved in the follow control's file"),
             // An immediately-applied closure is never a literal, whatever its
             // last expression looks like. Both shapes below shipped unreported
             // because isAllLiteralTernary discards everything before each '?'
@@ -392,11 +715,178 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
              "a closure assembling a String is the original hazard this guard exists for"),
             (#"     * .accessibilityLabel(someVariable) in a doc comment"#, "", false,
              "doc-comment continuation is exempt"),
+            (#".help("Play")"#, "", false,
+             "a literal tooltip binds LocalizedStringKey"),
+            (#".help(isRevealed ? "Hide password" : "Show password")"#, "", false,
+             "an all-literal ternary tooltip extracts both arms"),
+            (#".help(String(localized: "a11y.x", defaultValue: "X"))"#, "", false,
+             "an explicit localized call is always fine"),
+            (#".help(EpisodeDownloadHelper.accessibilityActionName(isDownloaded: a, isFailed: b))"#, "", false,
+             "an approved localized producer"),
+            (#".help(playerManager.isPlaying ? "Pause" : title)"#, "", true,
+             "a ternary mixing a literal with a String variable binds String and ships English"),
+            (#".help(someString)"#, "", true,
+             "a String variable binds the disfavoured overload"),
+            (#".help(RoutePickerView.voiceOverLabel)"#, "", true,
+             "a producer no file has approved"),
+            (#".help(RoutePickerView.voiceOverLabel)"#, "YourPods/YourPods/Views/Components/NowPlayingBar.swift", false,
+             "approved in the mini player, where the body is one String(localized:)"),
+            (#".help(Self.accessibilityLabel(forIcon: icon))"#, "YourPods/YourPods/Views/ManageGroupsView.swift", false,
+             "inner helper name contains the marker"),
+            (#".help(Self.accessibilityLabel(forIcon: icon))"#, "", true,
+             "inner helper name contains the marker, and no file has approved it"),
+            // The Ultra results: approvals are per producer and per file.
+            (#".accessibilityLabel(UltraResultsCopy.rowLabel(state: s, kind: k, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "rowLabel is approved in the run views"),
+            (#".accessibilityLabel(UltraResultsCopy.rowLabel(state: s, kind: k, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "and not in a file that does not use it"),
+            (#".macTooltip(UltraResultsCopy.rowLabel(state: s, kind: k, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "the tooltip says what the label says"),
+            (#".accessibilityLabel(UltraResultsCopy.played)"#, "YourPods/YourPods/Views/Ultra/UltraMomentsView.swift", false,
+             "played is approved in the rows that draw the check"),
+            (#".accessibilityLabel(UltraResultsCopy.played)"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", true,
+             "and not in the run views"),
+            (#".accessibilityLabel(UltraResultsCopy.hearWholeLabel(state: s, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraMomentsView.swift", false,
+             "hearWholeLabel is approved in the moment rows"),
+            (#".accessibilityLabel(UltraResultsCopy.hearWholeLabel(state: s, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "and not in the topic rows"),
+            (#".accessibilityLabel(FeedPersonsDisplay.accessibilityLabel(person))"#, "YourPods/YourPods/Views/Components/FeedPersonsView.swift", false,
+             "a credited person's chip label is approved in the credits view"),
+            (#".accessibilityLabel(FeedPersonsDisplay.roleLabel(person))"#, "YourPods/YourPods/Views/Components/FeedPersonsView.swift", true,
+             "PLANTED: another FeedPersonsDisplay member is not approved by the prefix"),
+            (#".accessibilityLabel(FeedPersonsDisplay.accessibilityLabel(person))"#, "YourPods/YourPods/Views/PodcastDetailView.swift", true,
+             "and the approval is for the credits view's file only"),
+            (#".accessibilityLabel(UltraResultsCopy.caveat(times: true))"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", true,
+             "another UltraResultsCopy member is not approved by the prefix"),
+            (#".accessibilityLabel(UltraResultsCopy.progressLabel(kind))"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "progressLabel is approved in the run views"),
+            (#".accessibilityLabel(UltraResultsCopy.stopLabel)"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "the banner's Stop is named in the run views"),
+            (#".macTooltip(UltraResultsCopy.stopLabel)"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "and its Mac tooltip says the same"),
+            (#".accessibilityHint(UltraResultsCopy.stopHint)"#, "YourPods/YourPods/Views/Ultra/UltraRunViews.swift", false,
+             "and its hint is approved there too"),
+            (#".accessibilityLabel(UltraResultsCopy.stopLabel)"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but not in a file that does not draw the banner"),
+            (#".accessibilityLabel(UltraCardCopy.heading(for: state))"#, "YourPods/YourPods/Views/Ultra/UltraUnlockCard.swift", false,
+             "the card is named by its state's title"),
+            (#".accessibilityHint(UltraCardCopy.cost)"#, "YourPods/YourPods/Views/Ultra/UltraUnlockCard.swift", false,
+             "and its buttons say they use part of the allowance"),
+            (#".accessibilityLabel(UltraCardCopy.heading(for: state))"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but the approval is for the card's file only"),
+            (#".accessibilityHint(UltraCardCopy.freeHint)"#, "YourPods/YourPods/Views/Ultra/UltraUnlockCard.swift", false,
+             "a free unlock's buttons say they use none of the allowance"),
+            (#".accessibilityHint(UltraCardCopy.freeHint)"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but the approval is for the unlock card's file only"),
+            (#".accessibilityHint(free ? UltraCardCopy.freeHint : UltraCardCopy.cost)"#, "YourPods/YourPods/Views/Ultra/UltraUnlockCard.swift", true,
+             "PLANTED: a ternary of two members is not a producer the guard can see, so the card picks its hint in an if/else of two modifiers"),
+            // The free example card: the About button's hint, tooltip and name, in the card's file only.
+            (#".accessibilityHint(UltraShowcaseCopy.aboutHint)"#, "YourPods/YourPods/Views/Ultra/UltraShowcaseCard.swift", false,
+             "the About button's hint is approved in the free example card"),
+            (#".macTooltip(UltraShowcaseCopy.aboutHint)"#, "YourPods/YourPods/Views/Ultra/UltraShowcaseCard.swift", false,
+             "and its Mac tooltip says the same"),
+            (#".accessibilityHint(UltraShowcaseCopy.aboutHint)"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but the approval is for the card's file only"),
+            (#".accessibilityLabel(UltraShowcaseCopy.lines(hasUltra: a, isReady: r, title: t))"#, "YourPods/YourPods/Views/Ultra/UltraShowcaseCard.swift", true,
+             "PLANTED: the card's sentences are not approved by the prefix, only the three named members are"),
+            (#".accessibilityLabel(Self.title)"#, "YourPods/YourPods/Views/Ultra/UltraUnlockSettingsSection.swift", false,
+             "the unlock switch is named by its title"),
+            (#".accessibilityHint(Self.hint)"#, "YourPods/YourPods/Views/Ultra/UltraUnlockSettingsSection.swift", false,
+             "and hinted by its footer"),
+            (#".accessibilityLabel(Self.title)"#, "YourPods/YourPods/Views/Ultra/UltraTopicSettingsSection.swift", true,
+             "but `Self.title` is not approved in the Topics section, whose members are noteTitle and the like"),
+            // The allowance ring: the label, the Mac tooltip (whose helper's name contains the marker) and the hint, in the ring's file only.
+            (#".accessibilityLabel(UltraGaugeCopy.accessibilityLabel(percent))"#, "YourPods/YourPods/Views/Ultra/UltraGaugeViews.swift", false,
+             "the ring is named by the gauge copy's label"),
+            (#".macTooltip(UltraGaugeCopy.accessibilityLabel(percent))"#, "YourPods/YourPods/Views/Ultra/UltraGaugeViews.swift", false,
+             "and its Mac tooltip says the same: the inner helper name contains the marker, and `percent` is approved for that"),
+            (#".macTooltip(UltraGaugeCopy.accessibilityLabel(percent))"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but the approvals are for the ring's file only"),
+            // The Ultra plan choice: each row's label, approved as `Self.rowLabel(` in the picker's file only.
+            (#".accessibilityLabel(Self.rowLabel(for: plan, monthlyPrice: monthlyPrice, yearly: yearly))"#,
+             "YourPods/YourPods/Views/Ultra/UltraPlanPicker.swift", false, "a plan row's label is approved in the picker"),
+            (#".accessibilityLabel(yearly.display)"#, "YourPods/YourPods/Views/Ultra/UltraPlanPicker.swift", true,
+             "PLANTED: a bare price in the picker's file is not a label"),
+            (#".accessibilityLabel(Self.rowLabel(for: plan, monthlyPrice: monthlyPrice, yearly: yearly))"#,
+             "YourPods/YourPods/Views/Ultra/UltraPlanCard.swift", true, "and the approval is for the picker's file only"),
+            // The episode map: one label, approved as `text.label` in the picture's file only.
+            (#".accessibilityLabel(text.label)"#, "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift", false,
+             "the map's image is named by the text value's label"),
+            (#".macTooltip(text.label)"#, "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift", false,
+             "and its Mac tooltip says the same"),
+            (#".accessibilityLabel(text.label)"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but `text.label` is not approved in another Ultra view"),
+            (#".accessibilityLabel(UltraEpisodeMapCopy.sentence(s))"#, "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift", true,
+             "another UltraEpisodeMapCopy member is not approved by the prefix"),
+            (#".accessibilityLabel(UltraEpisodeMapCopy.label(s, rows: r, chapterCount: 1, tickCount: 1))"#,
+             "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift", true,
+             "the label is built once in the text value, never passed to a modifier from the picture"),
+            // The episode strip: one long label, approved as `text.accessibility` in the strip's file only.
+            (#".accessibilityLabel(text.accessibility)"#, "YourPods/YourPods/Views/Ultra/UltraEpisodeStrip.swift", false,
+             "the strip's image is named by the text value's long label"),
+            (#".accessibilityLabel(text.accessibility)"#, "YourPods/YourPods/Views/Ultra/UltraEpisodeMapView.swift", true,
+             "but `text.accessibility` is not approved in the map's file"),
+            (#".accessibilityLabel(UltraEpisodeMapCopy.stripAccessibilityLabel(kind: k, partCount: 1, runSec: 1, lengthSec: 2))"#,
+             "YourPods/YourPods/Views/Ultra/UltraEpisodeStrip.swift", true,
+             "the long label is built once in the text value, never passed to a modifier from the strip's body"),
+            (#".accessibilityLabel(UltraEpisodeMapCopy.stripAccessibilityLabel(kind: k, partCount: 1, runSec: 1, lengthSec: 2))"#,
+             "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "and no other Ultra view may pass it"),
+            // The Translate bar: approvals are per member and per file.
+            (#".accessibilityHint(TranslationCopy.translateHint(TranslationCopy.languageName(model.target)))"#,
+             "YourPods/YourPods/Views/Translation/TranslationBar.swift", false,
+             "the Translate button's hint is approved in the bar, with the language name inside its argument"),
+            (#".accessibilityLabel(TranslationCopy.options)"#, "YourPods/YourPods/Views/Translation/TranslationBar.swift", false,
+             "the options menu is named in the bar"),
+            (#".macTooltip(TranslationCopy.options)"#, "YourPods/YourPods/Views/Translation/TranslationBar.swift", false,
+             "and its Mac tooltip says the same"),
+            (#".accessibilityLabel(TranslationCopy.languageName(model.target))"#, "YourPods/YourPods/Views/Translation/TranslationBar.swift", true,
+             "PLANTED: languageName is a system string from Locale, not the catalog, and no row approves it"),
+            (#".accessibilityLabel(TranslationCopy.label)"#, "YourPods/YourPods/Views/Translation/TranslationBar.swift", true,
+             "PLANTED: another TranslationCopy member is not approved by the prefix"),
+            (#".accessibilityHint(TranslationCopy.translateHint(name))"#, "YourPods/YourPods/Views/Ultra/UltraTopicsView.swift", true,
+             "but the approval is for the bar's file only"),
+            // Settings › Translation: the two hints the section passes to `.accessibilityHint`, in that file only.
+            (#".accessibilityHint(TranslationCopy.translateIntoHint)"#, "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift", false,
+             "the picker's hint is approved in the Settings section"),
+            (#".accessibilityHint(TranslationCopy.alwaysTranslateHint)"#, "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift", false,
+             "and the switch's hint"),
+            (#".accessibilityHint(TranslationCopy.languageName(tag))"#, "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift", true,
+             "PLANTED: languageName is a system string from Locale, not the catalog, and no row approves it"),
+            (#".accessibilityHint(TranslationCopy.settingsFooter)"#, "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift", true,
+             "PLANTED: another TranslationCopy member is not approved by the prefix"),
+            (#".accessibilityLabel(TranslationCopy.options)"#, "YourPods/YourPods/Views/Settings/TranslationSettingsSection.swift", true,
+             "and the bar's approvals do not reach the section"),
+            (#".accessibilityHint(TranslationCopy.translateIntoHint)"#, "YourPods/YourPods/Views/Translation/TranslationBar.swift", true,
+             "nor the section's approvals the bar"),
         ]
         for (source, file, expected, why) in cases {
-            let hit = !Self.violations(in: source, path: file).isEmpty
-            XCTAssertEqual(hit, expected,
-                "scanner disagreed on: \(source)\n  file=\(file.isEmpty ? "(none)" : file)\n  because \(why)")
+            // The wrapper must preserve the same localization contract at every caller.
+            let forms = source.hasPrefix(".help(")
+                ? [source, source.replacingOccurrences(of: ".help(", with: ".macTooltip(")]
+                : [source]
+            for form in forms {
+                let hit = !Self.violations(in: form, path: file).isEmpty
+                XCTAssertEqual(hit, expected,
+                    "scanner disagreed on: \(form)\n  file=\(file.isEmpty ? "(none)" : file)\n  because \(why)")
+            }
+        }
+    }
+
+    func test_typedTooltipForwardingException_isExactAndFileScoped() {
+        let helper = "YourPods/YourPods/Utils/PlatformCompat.swift"
+        let rows: [(source: String, path: String, violation: Bool)] = [
+            (".help(key)", helper, false),
+            (".help(text)", helper, false),
+            (".help(key)", "Other.swift", true),
+            (".help(text)", "Other.swift", true),
+            (#".help(text + "English")"#, helper, true),
+            (".help(textFromSomewhereElse)", helper, true),
+            (".macTooltip(text)", helper, true),
+        ]
+        for row in rows {
+            XCTAssertEqual(!Self.violations(in: row.source, path: row.path).isEmpty,
+                           row.violation, "\(row.path): \(row.source)")
         }
     }
 
@@ -438,6 +928,8 @@ final class LocalizationAccessibilityGuardTests: XCTestCase {
             ".accessibilityAddTraits(",    // AccessibilityTraits
             ".accessibilityElement(",      // a children behaviour
             ".accessibilityHidden(",       // Bool
+            ".accessibilityIdentifier(",   // UI automation identifier, never spoken
+            ".accessibilitySortPriority(", // Double — reading order, carries no text
         ]
 
         let pattern = try NSRegularExpression(pattern: #"\.accessibility[A-Za-z]+\("#)

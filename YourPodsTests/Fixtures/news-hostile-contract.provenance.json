@@ -1,0 +1,6 @@
+{
+  "fixture": "news-hostile-contract.json",
+  "source": "yourpods-site origin/main contract/fixtures/hostile/news.json at 97651ddac8c4939df570a77a6578c4515610122c and vendored byte for byte (sha256 df34e48142026001e0866b058156d571dff14b2373a118f015f2823acfd1c059, 6843 bytes)",
+  "site_commit": "97651ddac8c4939df570a77a6578c4515610122c",
+  "used_by": "AnnouncementContractFixtureTests (SHA-256 pin and in-bundle check) and AnnouncementHostileContractTests (every row's shown/hidden result and link on iOS and Mac)"
+}

@@ -269,6 +269,374 @@ final class RSSParserTests: XCTestCase {
         let sorted = episodes.sorted { ($0.pubDate ?? .distantPast) > ($1.pubDate ?? .distantPast) }
         XCTAssertEqual(sorted.map { $0.guid }, ["ep-newest", "ep-middle", "ep-oldest"])
     }
+
+    // MARK: - Title precedence (All-In / libsyn regression)
+
+    /// With namespace processing on, `<itunes:title>` and `<media:title>` arrive with the
+    /// same local name as `<title>`, so whichever came last used to win. libsyn
+    /// double-escapes `<itunes:title>` (`&amp;amp;`), which showed "Catching Disease Early
+    /// &amp; AI's Potential". The rule (maintainer decision, 2026-09-30): a clean
+    /// `<itunes:title>` wins —
+    /// it's the short title shown beside the "Ep N" badge (ATP, Darknet Diaries) — and
+    /// `<title>` takes over when it is empty or still carries an escaped entity.
+    func test_title_prefersItunesTitle_unlessEmptyOrMisEscaped() throws {
+        let declared = #"xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:media="http://search.yahoo.com/mrss/""#
+        let cases: [(name: String, namespaces: String, channelTags: String, itemTags: String, podcast: String, episode: String)] = [
+            ("double-escaped itunes:title falls back to title (libsyn)", declared,
+             "<title>Show &amp; Co</title><itunes:title>Show &amp;amp; Co</itunes:title>",
+             "<title>Early &amp; AI</title><itunes:title>Early &amp;amp; AI&#38;#39;s</itunes:title>",
+             "Show & Co", "Early & AI"),
+            ("clean itunes:title wins (ATP shape)", declared,
+             "<title>Show</title><itunes:title>Short</itunes:title>",
+             "<title>710: Mouse Pad</title><itunes:title>Mouse Pad</itunes:title>",
+             "Short", "Mouse Pad"),
+            ("clean itunes:title wins in either order", declared,
+             "<itunes:title>Short</itunes:title><title>Show</title>",
+             "<itunes:title>Mouse Pad</itunes:title><title>710: Mouse Pad</title>",
+             "Short", "Mouse Pad"),
+            ("a plain ampersand is not mis-escaping", declared,
+             "<title>Show</title>",
+             "<title>Long &amp; Full</title><itunes:title>Hormones &amp; Status</itunes:title>",
+             "Show", "Hormones & Status"),
+            ("media:title is ignored", declared,
+             "<title>Show</title>", "<title>Full Title</title><media:title>Media Title</media:title>",
+             "Show", "Full Title"),
+            // An undeclared prefix arrives with an empty namespace URI; only the qualified name tells it apart.
+            ("undeclared itunes: prefix, double-escaped", "",
+             "<title>Show</title><itunes:title>Show &amp;amp; x</itunes:title>",
+             "<title>Full Title</title><itunes:title>Short &amp;amp; x</itunes:title>",
+             "Show", "Full Title"),
+            ("undeclared itunes: prefix, clean", "",
+             "<title>Show</title><itunes:title>Short</itunes:title>",
+             "<title>Full Title</title><itunes:title>Short</itunes:title>",
+             "Short", "Short"),
+            ("EDGE: empty itunes:title falls back to title", declared,
+             "<title>Show</title><itunes:title></itunes:title>", "<title>Full Title</title><itunes:title> </itunes:title>",
+             "Show", "Full Title"),
+            ("EDGE: no title, itunes:title only", declared,
+             "<itunes:title>Show Only</itunes:title>", "<itunes:title>Only iTunes</itunes:title>",
+             "Show Only", "Only iTunes"),
+            ("EDGE: no title, undeclared itunes:title only", "",
+             "<itunes:title>Show Only</itunes:title>", "<itunes:title>Only iTunes</itunes:title>",
+             "Show Only", "Only iTunes"),
+        ]
+        for c in cases {
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" \(c.namespaces)>
+              <channel>\(c.channelTags)
+                <item>\(c.itemTags)<guid>ep1</guid>
+                  <enclosure url="https://example.com/ep1.mp3" type="audio/mpeg"/></item>
+              </channel>
+            </rss>
+            """
+            let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+            XCTAssertEqual(podcast.title, c.podcast, c.name)
+            XCTAssertEqual(episodes.first?.title, c.episode, c.name)
+        }
+    }
+
+    // MARK: - podcast:person
+
+    private func person(_ name: String, _ role: String, group: String? = nil,
+                        img: String? = nil, href: String? = nil) -> FeedPerson {
+        FeedPerson(name: name, role: role, group: group, img: img, href: href)!
+    }
+
+    /// The "a realistic feed" block of the server's own feed-shape test, verbatim.
+    func test_persons_fromTheServersRealisticFeed() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:psc="http://podlove.org/simple-chapters">
+        <channel>
+          <title>The Long Road &amp; Other Stories</title>
+          <link>https://example.com/</link>
+          <language>en-us</language>
+          <itunes:image href="https://example.com/art.jpg"/>
+          <itunes:category text="Technology"><itunes:category text="Podcasting"/></itunes:category>
+          <podcast:guid>917393e3-1b1e-5cef-ace4-edaa54e1f810</podcast:guid>
+          <podcast:person role="host" href="https://example.com/a">Ada</podcast:person>
+          <item>
+            <title><![CDATA[1: The Start]]></title>
+            <guid isPermaLink="false">ep-1</guid>
+            <pubDate>Mon, 02 Jan 2006 15:04:05 GMT</pubDate>
+            <description><![CDATA[<p>Notes</p>]]></description>
+            <content:encoded><![CDATA[<p>Full notes</p>]]></content:encoded>
+            <enclosure url="https://cdn.example.com/1.mp3" type="audio/mpeg" length="123"/>
+            <itunes:duration>12:00</itunes:duration>
+            <podcast:transcript url="https://example.com/1.vtt" type="text/vtt"/>
+            <psc:chapters version="1.2"><psc:chapter start="00:00:00" title="Intro"/></psc:chapters>
+            <podcast:person role="guest">Bob</podcast:person>
+            <podcast:soundbite startTime="10" duration="30">A bite</podcast:soundbite>
+          </item>
+        </channel>
+        </rss>
+        """
+        let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.persons, [person("Ada", "host", href: "https://example.com/a")])
+        XCTAssertEqual(episodes.count, 1)
+        XCTAssertEqual(episodes.first?.persons, [person("Bob", "guest")])
+    }
+
+    func test_personsInsideALiveItem_areNotTheShows() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+          <channel>
+            <title>Show</title>
+            <podcast:person role="host">Ada</podcast:person>
+            <podcast:liveItem status="live" start="2026-10-23T17:20:00.000Z">
+              <title>Live</title>
+              <podcast:person role="guest">Live Guest One</podcast:person>
+              <podcast:person role="guest">Live Guest Two</podcast:person>
+            </podcast:liveItem>
+            <podcast:person role="producer">Zed</podcast:person>
+          </channel>
+        </rss>
+        """
+        let (podcast, _) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.persons.map(\.name), ["Ada", "Zed"],
+                       "the live item's guests are not the show's; the channel resumes after it")
+    }
+
+    /// Podcasting 2.0's own feed (https://mp3s.nashownotes.com/pc20rss.xml) shipped as "PC2.0 276 Live October 23d 2026":
+    /// a `<podcast:liveItem>`'s own title, link, description, author, artwork, category, funding and value are the live item's,
+    /// never the show's.
+    /// The two feeds differ in order, because the show's fields are first-wins (description) in one place and
+    /// last-wins (title, link, author, artwork) in another, so a leak shows on a different line in each.
+    func test_liveItemChildren_neverOverwriteTheShow_andTheChannelResumesAfterIt() throws {
+        let liveItem = """
+              <podcast:liveItem status="live" start="2026-10-23T17:20:00.000Z">
+                <title>Live title</title>
+                <link>https://live.example</link>
+                <description>Live desc</description>
+                <itunes:author>Live Host</itunes:author>
+                <itunes:image href="https://live.example/live.gif"/>
+                <guid>live-1</guid>
+                <enclosure url="https://live.example/live.mp3" type="audio/mpeg" length="33"/>
+                <itunes:category text="Live Cat"/>
+                <podcast:funding url="https://live.example/fund">Live fund</podcast:funding>
+                <podcast:value type="lightning" method="keysend" suggested="0.00000005000">
+                  <podcast:valueRecipient name="Live" type="lnaddress" address="live@example.com" split="100"/>
+                </podcast:value>
+                <podcast:contentLink href="https://live.example/chat">Listen Live</podcast:contentLink>
+              </podcast:liveItem>
+        """
+        let showFields = """
+              <title>Show</title>
+              <link>https://show.example</link>
+              <description>Show desc</description>
+              <itunes:author>Show Author</itunes:author>
+              <itunes:image href="https://show.example/art.png"/>
+              <podcast:funding url="https://show.example/fund">Show fund</podcast:funding>
+        """
+        // Read after the live item in both feeds: a flag the live item left set would file this as a subcategory.
+        let tail = "<itunes:category text=\"Technology\"/><language>en</language>"
+        let feeds: [(name: String, channel: String)] = [
+            ("the live item after the show's fields", showFields + liveItem + tail),
+            ("the live item before the show's fields", liveItem + showFields + tail),
+        ]
+        for feed in feeds {
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+              <channel>
+                \(feed.channel)
+                <item><title>Ep</title><guid>ep1</guid><enclosure url="https://show.example/1.mp3" type="audio/mpeg" length="1"/></item>
+              </channel>
+            </rss>
+            """
+            let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+            XCTAssertEqual(podcast.title, "Show", feed.name)
+            XCTAssertEqual(podcast.website, "https://show.example", feed.name)
+            XCTAssertEqual(podcast.description, "Show desc", feed.name)
+            XCTAssertEqual(podcast.author, "Show Author", feed.name)
+            XCTAssertEqual(podcast.logoUrl, "https://show.example/art.png", feed.name)
+            XCTAssertEqual(podcast.language, "en", "\(feed.name): a channel element after </podcast:liveItem> is the show's")
+            XCTAssertEqual(podcast.categories, ["Technology"], "\(feed.name): the live item's category is not the show's, and the show's is top level")
+            XCTAssertNil(podcast.subcategory, feed.name)
+            XCTAssertEqual(podcast.fundingUrl, "https://show.example/fund", feed.name)
+            XCTAssertEqual(podcast.fundingLabel, "Show fund", feed.name)
+            XCTAssertFalse(podcast.supportsValue4Value, "\(feed.name): a value block inside the live item is not the show's")
+            XCTAssertTrue(podcast.hasLiveItem, feed.name)
+            XCTAssertEqual(podcast.liveItemStatus, "live", feed.name)
+            XCTAssertNotNil(podcast.liveItemStart, feed.name)
+            XCTAssertEqual(podcast.liveItemContentLink, "https://live.example/chat", feed.name)
+            XCTAssertEqual(episodes.map(\.title), ["Ep"], "\(feed.name): the live item is not an episode, the normal item still is")
+        }
+    }
+
+    // MARK: - Synthetic identity
+
+    func test_itemWithoutGuidOrAudio_getsTheSameGuidOnEveryParse() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Show</title>
+        <item><title>Video one</title><pubDate>Tue, 04 Nov 2026 10:00:00 GMT</pubDate>
+          <enclosure url="https://cdn.example.com/v1.mp4" type="video/mp4" length="1"/></item>
+        <item><title>Announcement</title><pubDate>Mon, 03 Nov 2026 10:00:00 GMT</pubDate></item>
+        </channel></rss>
+        """
+        let first = try RSSService.parseFeedData(Data(xml.utf8)).episodes.map(\.guid)
+        let second = try RSSService.parseFeedData(Data(xml.utf8)).episodes.map(\.guid)
+        XCTAssertEqual(first, second, "an item with no guid and no audio must keep one identity across refreshes")
+        XCTAssertEqual(Set(first).count, 2, "two different items must not share an identity")
+        XCTAssertFalse(first.contains(""), "never an empty guid")
+    }
+
+    // MARK: - atom:link and the RSS image block
+
+    func test_channelWebsiteAndTitle_ignoreAtomLinkAndImageChildren() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>
+        <title>Show</title>
+        <link>https://show.example</link>
+        <atom:link href="https://feed.example/rss" rel="self" type="application/rss+xml"/>
+        <image><url>https://img.example/logo.png</url><title>Logo</title><link>https://img.example</link></image>
+        <item><title>Ep</title><guid>g1</guid><link>https://show.example/ep1</link>
+          <atom:link href="https://feed.example/ep1" rel="alternate"/></item>
+        </channel></rss>
+        """
+        let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.website, "https://show.example")
+        XCTAssertEqual(podcast.title, "Show")
+        XCTAssertEqual(episodes.first?.link, "https://show.example/ep1")
+    }
+
+    // MARK: - Empty content:encoded
+
+    func test_emptyContentEncoded_keepsTheDescription_inEitherOrder() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>S</title>
+        <item><title>A</title><guid>a</guid><description>Notes A</description>
+          <content:encoded><![CDATA[]]></content:encoded></item>
+        <item><title>B</title><guid>b</guid><content:encoded><![CDATA[   ]]></content:encoded>
+          <description>Notes B</description></item>
+        </channel></rss>
+        """
+        let episodes = try RSSService.parseFeedData(Data(xml.utf8)).episodes
+        XCTAssertEqual(episodes.map(\.description), ["Notes A", "Notes B"])
+    }
+
+    func test_persons_capAt50PerOwner() throws {
+        let many = (1...60).map { "<podcast:person>P\($0)</podcast:person>" }.joined()
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+          <channel>
+            <title>Show</title>\(many)
+            <item><guid>e1</guid><enclosure url="https://example.com/1.mp3" type="audio/mpeg"/>\(many)</item>
+            <item><guid>e2</guid><enclosure url="https://example.com/2.mp3" type="audio/mpeg"/><podcast:person>Solo</podcast:person></item>
+          </channel>
+        </rss>
+        """
+        let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+        let expected = (1...50).map { "P\($0)" }
+        XCTAssertEqual(podcast.persons.map(\.name), expected)
+        XCTAssertEqual(episodes[0].persons.map(\.name), expected)
+        XCTAssertEqual(episodes[1].persons.map(\.name), ["Solo"], "the cap is per owner, not per feed")
+    }
+
+    func test_persons_attributesAreReadPerElement_andABlankNameIsDropped() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+          <channel>
+            <title>Show</title>
+            <podcast:person role=" Host " group=" Cast " img="https://e.com/a.jpg" href="https://e.com/a">Ada</podcast:person>
+            <podcast:person role="guest">   </podcast:person>
+            <podcast:person>Bob</podcast:person>
+          </channel>
+        </rss>
+        """
+        let (podcast, _) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.persons, [
+            person("Ada", "host", group: "cast", img: "https://e.com/a.jpg", href: "https://e.com/a"),
+            person("Bob", "host"),
+        ], "the blank guest is dropped and Bob does not inherit Ada's attributes")
+    }
+
+    func test_persons_matchTheQualifiedName_whenThePrefixIsBoundToAnotherURI() throws {
+        // The Podcasting 2.0 show's own feed binds `podcast:` to a github.com URL, not to
+        // https://podcastindex.org/namespace/1.0, so the qualified name has to match too.
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:podcast="https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md">
+          <channel><title>Show</title><podcast:person role="host">Ada</podcast:person></channel>
+        </rss>
+        """
+        let (podcast, _) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.persons.map(\.name), ["Ada"])
+    }
+
+    func test_persons_aPersonElementInAnotherNamespace_isNotACredit() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:x="https://example.com/other">
+          <channel><title>Show</title><x:person>Not A Credit</x:person>
+            <item><guid>e1</guid><x:person>Nor This</x:person></item></channel>
+        </rss>
+        """
+        let (podcast, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.persons, [])
+        XCTAssertEqual(episodes.first?.persons, [])
+    }
+
+    /// `persons-feed.xml` is the head of https://feeds.podcastindex.org/pc20.xml, byte for byte (see its
+    /// provenance file). The literals below were read from the fixture file, not from the parser.
+    func test_persons_realFeedFixture() throws {
+        let url = try XCTUnwrap(Bundle(for: type(of: self)).url(forResource: "persons-feed", withExtension: "xml"),
+                                "persons-feed.xml must be a committed test fixture")
+        let (podcast, episodes) = try RSSService.parseFeedData(try Data(contentsOf: url))
+        let adam = person("Adam Curry", "host", group: "cast",
+                          img: "https://feeds.podcastindex.org/adam_avatar.jpg", href: "http://curry.com/")
+        let dave = person("Dave Jones", "host", group: "cast",
+                          img: "https://feeds.podcastindex.org/dave_avatar.jpg", href: "http://dave.sobr.org")
+        XCTAssertEqual(podcast.persons, [adam, dave], "channel level, and the liveItem after them adds none")
+        XCTAssertEqual(episodes.count, 2)
+        let adamInItem = person("Adam Curry", "host", group: "cast",
+                                img: "https://feeds.podcastindex.org/adam_avatar.jpg", href: "http://curry.com")
+        XCTAssertEqual(episodes[0].persons, [adamInItem, dave])
+        XCTAssertEqual(episodes[1].persons, [adamInItem, dave])
+    }
+
+    // MARK: - Repeated top-level categories
+
+    func test_repeatedTopLevelCategory_isKeptOnce() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>S</title>
+        <itunes:category text="Comedy"/>
+        <itunes:category text="Comedy"><itunes:category text="Improv"/></itunes:category>
+        </channel></rss>
+        """
+        let podcast = try RSSService.parseFeedData(Data(xml.utf8)).podcast
+        XCTAssertEqual(podcast.categories, ["Comedy"])
+        XCTAssertEqual(podcast.subcategory, "Improv")
+    }
+
+    // MARK: - A guid-less item's guid is its audio enclosure
+
+    /// The sync contract and DeepLinkRouter's url-only lookup rely on this: an item with no guid takes the URL of its last audio
+    /// enclosure as its guid, which is the `url=` the web writes for it.
+    func test_anItemWithNoGuid_takesItsLastAudioEnclosureAsItsGuid() throws {
+        let audio = #"<enclosure url="https://cdn.example/a.mp3" type="audio/mpeg" length="1"/>"#
+        let rows: [(why: String, itemTags: String, expected: String)] = [
+            ("one audio enclosure", audio, "https://cdn.example/a.mp3"),
+            ("EDGE: a blank guid is no guid", "<guid>   </guid>" + audio, "https://cdn.example/a.mp3"),
+            ("the last audio enclosure wins",
+             audio + #"<enclosure url="https://cdn.example/b.mp3" type="audio/mpeg" length="1"/>"#, "https://cdn.example/b.mp3"),
+            ("EDGE: a later video enclosure is not audio",
+             audio + #"<enclosure url="https://cdn.example/v.mp4" type="video/mp4" length="1"/>"#, "https://cdn.example/a.mp3"),
+        ]
+        for row in rows {
+            let xml = "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Show</title><item><title>Ep</title>\(row.itemTags)</item></channel></rss>"
+            let (_, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+            XCTAssertEqual(episodes.first?.guid, row.expected, row.why)
+            XCTAssertEqual(episodes.first?.audioUrl, row.expected, row.why)
+        }
+    }
 }
 
 // MARK: - HTML Stripping Tests
@@ -497,6 +865,26 @@ final class DescriptionChapterParserTests: XCTestCase {
         XCTAssertEqual(episodes[1].episodeType, "bonus")
     }
     
+    func test_multipleNestedCategories_neverBecomeTopLevelGenres() throws {
+        let xml = """
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+          <channel>
+            <title>Show</title>
+            <itunes:category text=" ">
+              <itunes:category text="Improv"/>
+              <itunes:category text="Stand-Up"/>
+            </itunes:category>
+            <itunes:category>
+              <itunes:category text="Podcasting"/>
+            </itunes:category>
+            <itunes:category text="Technology"/>
+          </channel>
+        </rss>
+        """
+        let (podcast, _) = try RSSService.parseFeedData(Data(xml.utf8))
+        XCTAssertEqual(podcast.categories, [" ", "Technology"])
+    }
+
     // MARK: - iTunes Category (with subcategory)
     
     func test_parseCategory() throws {
@@ -905,5 +1293,45 @@ final class DescriptionChapterParserTests: XCTestCase {
         // Must not crash regardless of how malformed the timestamps are
         let (_, episodes) = try RSSService.parseFeedData(data)
         XCTAssertEqual(episodes.count, 1)
+    }
+
+    // MARK: - EDGE: times too large for an Int
+
+    /// A feed is remote text. An hours or minutes field big enough to overflow `Int` trapped
+    /// inside the parsers whose job is to return nil for unparseable input, on any feed
+    /// refresh, background refresh included. The feed still parses and the time is dropped:
+    /// no duration, and the chapter is skipped like any other unparseable start.
+    func test_EDGE_timesThatOverflowAnInt_areDropped_notACrash() throws {
+        let rows: [(name: String, time: String)] = [
+            ("HH:MM:SS, the hours multiply overflows", "9999999999999999:00:00"),
+            ("MM:SS, the minutes multiply overflows", "999999999999999999:00"),
+            ("HH:MM:SS, the sum overflows", "0:1:9223372036854775807"),
+        ]
+        for row in rows {
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"
+                 xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"
+                 xmlns:psc="http://podlove.org/simple-chapters">
+              <channel>
+                <title>Test Podcast</title>
+                <item>
+                  <title>Episode</title>
+                  <guid>ep1</guid>
+                  <enclosure url="https://example.com/ep.mp3" type="audio/mpeg" />
+                  <itunes:duration>\(row.time)</itunes:duration>
+                  <psc:chapters>
+                    <psc:chapter start="00:00:00" title="Start" />
+                    <psc:chapter start="\(row.time)" title="Overflow" />
+                  </psc:chapters>
+                </item>
+              </channel>
+            </rss>
+            """
+            let (_, episodes) = try RSSService.parseFeedData(Data(xml.utf8))
+            XCTAssertEqual(episodes.count, 1, row.name)
+            XCTAssertNil(episodes.first?.durationSeconds, "duration — \(row.name)")
+            XCTAssertEqual(episodes.first?.inlineChapters?.map(\.title), ["Start"], "chapters — \(row.name)")
+        }
     }
 }

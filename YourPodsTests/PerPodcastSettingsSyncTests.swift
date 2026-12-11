@@ -19,8 +19,8 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
     private var downloadManager: DownloadManager!
     private let testProfileId = "test-profile-perpodcast"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -28,6 +28,7 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
         manager = PodcastManager(modelContext: context)
         audioManager = AudioManager()
+        try await audioManager.awaitQueueRestoration()
         playerManager = PlayerManager(audioManager: audioManager)
         playerManager.podcastManager = manager
 
@@ -44,13 +45,16 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
         let profiles = try! JSONEncoder().encode([proProfile])
         UserDefaults.standard.set(profiles, forKey: "serverProfiles")
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
-        settingsManager = SettingsManager()
+        // A device that has synced this account's per-podcast settings before, so each test's sync is push-then-pull. A first
+        // sync for the account pulls first, as the server requires; `PodcastSettingsDeltaCursorTests` covers that.
+        UserDefaults.standard.set(SettingsManager.testAccountKey("test"), forKey: "proPodcastSettingsBaseAccount_testpro")
+        settingsManager = SettingsManager.withTestAccounts()
         downloadManager = DownloadManager()
         manager.downloadManager = downloadManager
         manager.settingsManager = settingsManager
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         downloadManager = nil
         settingsManager = nil
@@ -59,16 +63,20 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
         let keys = [
+            // The confirmed-push record is per profile name and persists in UserDefaults: a test that syncs would
+            // otherwise leave the next one with settings that read as already pushed.
+            "proPodcastSettingsBase_testpro",
             "activeProfileId",
             "subscriptionUrls_\(testProfileId)",
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "savedQueue",
@@ -76,6 +84,15 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
             "savedCurrentPosition",
             "serverProfiles",
             "proFirstSyncCompleted_testpro",
+            "proSettingsBaseAccount_testpro",
+            "proFirstReconcileOwedAfterSwitch_testpro",
+            "proPodcastSettingsAccountChanged_testpro",
+            "proSettingsCarriedFromAnotherAccount_testpro",
+            "proFirstSyncGuardBeforeThisBuild_testpro",
+            "proPodcastSettingsBaseAccount_testpro",
+            "proPodcastSettingsFirstPullOwed_testpro",
+            "proPodcastSettingsFirstPullAfterSwitch_testpro",
+            "proPodcastSettingsCarriedFromAnotherAccount_testpro",
             "lastPodcastSettingsSyncTimestamp_testpro",
         ]
         for key in keys {
@@ -160,14 +177,22 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
         XCTAssertEqual(settings.privacyMode, true)
     }
 
-    /// Unknown server keys (trimSilence, volumeBoost, downloadNetwork) must be
-    /// preserved in serverExtras for round-tripping.
+    /// Keys this build does not model must survive a round-trip in `serverExtras`,
+    /// or a setting another platform owns is destroyed by any device running this
+    /// version.
+    ///
+    /// This test used to use `trimSilence` and `volumeBoost` as its unknown keys.
+    /// **They are modelled properties as of 26.9.0**, so they no longer
+    /// demonstrate anything about passthrough — `PodcastSettings.syncedWireKeys`
+    /// now contains them and the trailing loop in `fromServerPayload` skips them
+    /// by design. Their promotion is pinned by
+    /// `TrimSilenceVolumeBoostSettingsTests`; the passthrough property needs keys
+    /// that are actually unknown, so it now uses two.
     func test_podcastSettings_roundTripsUnknownKeys() {
         let payload: [String: AnyCodableValue] = [
             "skipIntroSec": .int(30),
-            "trimSilence": .bool(true),
-            "volumeBoost": .double(1.5),
             "downloadNetwork": .string("wifi"),
+            "someFuturePlatformKey": .bool(true),
         ]
 
         let settings = PodcastSettings.fromServerPayload(payload)
@@ -177,9 +202,22 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
 
         // Unknown keys round-tripped
         let outPayload = settings.toServerPayload()
-        XCTAssertEqual(outPayload["trimSilence"], .bool(true))
-        XCTAssertEqual(outPayload["volumeBoost"], .double(1.5))
         XCTAssertEqual(outPayload["downloadNetwork"], .string("wifi"))
+        XCTAssertEqual(outPayload["someFuturePlatformKey"], .bool(true))
+    }
+
+    /// Promotion must not leave the old passthrough behaviour in place as well:
+    /// a modelled key banked into `serverExtras` too would give the setting two
+    /// copies that drift.
+    func test_promotedKeys_noLongerRideServerExtras() {
+        let settings = PodcastSettings.fromServerPayload([
+            "trimSilence": .bool(true),
+            "volumeBoost": .bool(true),
+        ])
+        XCTAssertNil(settings.serverExtras["trimSilence"])
+        XCTAssertNil(settings.serverExtras["volumeBoost"])
+        XCTAssertEqual(settings.trimSilence, true)
+        XCTAssertEqual(settings.volumeBoost, true)
     }
 
     /// Nil fields should produce null values in payload (for reset-to-default).
@@ -356,7 +394,7 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
 
     /// During Pro sync, the orchestrator MUST push locally-modified per-podcast settings
     /// via the batch endpoint (not individual calls).
-    func test_proSync_pushesDirtyPerPodcastSettings() async {
+    func test_proSync_pushesDirtyPerPodcastSettings() async throws {
         let spy = PerPodcastSyncSpy()
         manager.setSyncClient(spy, deviceId: "test-device")
         playerManager.setSyncClient(spy, deviceId: "test-device")
@@ -384,13 +422,21 @@ final class PerPodcastSettingsSyncTests: XCTestCase {
         let batchCalled = await spy.pushBatchCalled
         XCTAssertTrue(batchCalled, "Pro orchestrator must batch-push dirty per-podcast settings")
 
-        // Check the batch payload contains the correct keys
+        // Check the batch payload contains the correct keys.
+        //
+        // Hard-unwrapped, not `if let`. `pushBatchCalled` above pins only that the
+        // method was *entered*; an orchestrator that pushed an EMPTY batch — the
+        // exact regression this test names — satisfies it, and every assertion
+        // below then silently skipped. Verified by mutation: with the spy
+        // recording `pushBatchItems = []`, this test passed.
         let batchItems = await spy.pushBatchItems
-        if let firstItem = batchItems.first {
-            XCTAssertEqual(firstItem.podcastUrl, "https://feeds.megaphone.fm/VMP7229898872")
-            XCTAssertEqual(firstItem.payload["skipIntroSec"], .int(120))
-            XCTAssertEqual(firstItem.payload["autopilot"], .string("playNext"))
-        }
+        let firstItem = try XCTUnwrap(
+            batchItems.first,
+            "the batch push must carry the dirty podcast's settings, not an empty items array"
+        )
+        XCTAssertEqual(firstItem.podcastUrl, "https://feeds.megaphone.fm/VMP7229898872")
+        XCTAssertEqual(firstItem.payload["skipIntroSec"], .int(120))
+        XCTAssertEqual(firstItem.payload["autopilot"], .string("playNext"))
     }
 
     // MARK: - Push-Before-Pull Ordering (regression: local changes lost)
@@ -639,6 +685,21 @@ actor PerPodcastSyncSpy: SyncClient {
     // Batch push tracking
     var pushBatchCalled = false
     var pushBatchItems: [(podcastUrl: String, payload: [String: AnyCodableValue])] = []
+    /// Every batch call's items, in call order (`pushBatchItems` keeps only the last call's).
+    var pushBatchCallItems: [[(podcastUrl: String, payload: [String: AnyCodableValue])]] = []
+    /// Makes the batch call at this zero-based index throw `pushBatchError` (the call is still recorded).
+    var failPushBatchAtCall: Int?
+    var pushBatchError: Error = YourPodsProError.serverError(500)
+
+    /// Runs inside a batch call, with its zero-based index, before the call answers: a test's way to act mid-push.
+    private var onPushBatch: (@Sendable (Int) -> Void)?
+
+    func setFailPushBatch(atCall index: Int?, error: Error = YourPodsProError.serverError(500)) {
+        failPushBatchAtCall = index
+        pushBatchError = error
+    }
+
+    func setOnPushBatch(_ hook: (@Sendable (Int) -> Void)?) { onPushBatch = hook }
 
     // Queue tracking
     var serverQueue: [QueueSyncItem] = []
@@ -674,6 +735,9 @@ actor PerPodcastSyncSpy: SyncClient {
         callOrder.append(.pushPodcastSettingsBatch)
         pushBatchCalled = true
         pushBatchItems = items
+        pushBatchCallItems.append(items)
+        onPushBatch?(pushBatchCallItems.count - 1)
+        if failPushBatchAtCall == pushBatchCallItems.count - 1 { throw pushBatchError }
     }
 
     // MARK: - Queue
@@ -686,10 +750,11 @@ actor PerPodcastSyncSpy: SyncClient {
 
     func syncPlayback(
         podcastUrl: String, episodeUrl: String, episodeGuid: String?,
-        positionSec: Double, durationSec: Double?,
+        positionSec: Double?, durationSec: Double?,
         nowPlaying: Bool?, completed: Bool?, deviceId: String?,
         clientUpdatedAt: Date?,
-        baseVersion: Int64?
+        baseVersion: Int64?,
+        metadata: PlaybackRowMetadata?
     ) async throws -> ProPlaybackSyncResponse? { nil }
 
     // MARK: - Episode Actions

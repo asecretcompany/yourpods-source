@@ -76,9 +76,23 @@ enum TrackingURLStripper {
     // MARK: - Tracking query parameters (code-defined; survive a snapshot-load failure)
 
     /// Param-name prefixes to strip (case-insensitive).
-    private static let trackingQueryParamPrefixes: [String] = ["utm_"]
-    /// Exact param names to strip (compared lowercased). AdsWizz attribution params.
-    private static let trackingQueryParamNames: Set<String> = ["awcollectionid", "awepisodeid"]
+    ///
+    /// Only ever add a **delimiter-terminated namespace** here — a prefix that is part of
+    /// a vendor's naming scheme (`utm_`, `aw_`), never a complete param name. A whole word
+    /// in this list silently over-matches every param that merely starts with it (`source`
+    /// would eat `sourceId`, `sourceUrl`), and this runs on every URL, wrapped or not.
+    /// A complete name belongs in `trackingQueryParamNames` below.
+    private static let trackingQueryParamPrefixes: [String] = ["utm_", "aw_"]
+    /// Exact param names to strip (compared lowercased): the AdsWizz attribution params plus
+    /// `_from`, `source` and `srsltid`. The same list as the web player, held to the shared
+    /// fixture `p3-query-strip.json`.
+    ///
+    /// Coupled to the `aw_` prefix above: the two AdsWizz names carry **no underscore**, so they are
+    /// not subsumed by it and both mechanisms are needed. If AdsWizz ever ships
+    /// `aw_collection_id`, these entries become dead code with no behaviour change to
+    /// signal it — check both lists together.
+    private static let trackingQueryParamNames: Set<String> =
+        ["awcollectionid", "awepisodeid", "_from", "source", "srsltid"]
 
     /// Final labels that must never be mistaken for an embedded host.
     private static let audioExtensions: Set<String> =
@@ -254,20 +268,25 @@ enum TrackingURLStripper {
     /// tracking prefix (e.g. `utm_`) or exactly match a known tracking name; preserves
     /// non-tracking params (e.g. `token`, `expires`).
     private static func stripTrackingQueryParams(from url: String) -> (url: String, didStrip: Bool) {
-        guard var components = URLComponents(string: url),
-              let items = components.queryItems, !items.isEmpty else {
-            return (url, false)
-        }
+        // Filters the raw `&`-separated query, leaving every kept parameter byte for byte. No
+        // `URLComponents` round trip: the decoded `queryItems` setter turned a kept `%2B` (a signature, a
+        // `+01:00` offset) into a literal `+`, which a form-decoding server reads as a space, and the
+        // `percentEncoded…` setters trap on invalid percent-encoding, which untrusted feeds do carry.
+        let fragmentStart = url.firstIndex(of: "#") ?? url.endIndex
+        guard let queryStart = url[..<fragmentStart].firstIndex(of: "?") else { return (url, false) }
+        let pairs = url[url.index(after: queryStart)..<fragmentStart]
+            .split(separator: "&", omittingEmptySubsequences: false)
 
-        let cleaned = items.filter { item in
-            let name = item.name.lowercased()
+        let kept = pairs.filter { pair in
+            let rawName = String(pair.prefix { $0 != "=" })
+            let name = (rawName.removingPercentEncoding ?? rawName).lowercased()
             if trackingQueryParamPrefixes.contains(where: { name.hasPrefix($0) }) { return false }
             if trackingQueryParamNames.contains(name) { return false }
             return true
         }
 
-        guard cleaned.count < items.count else { return (url, false) }
-        components.queryItems = cleaned.isEmpty ? nil : cleaned
-        return (components.string ?? url, true)
+        guard kept.count < pairs.count else { return (url, false) }
+        let query = kept.isEmpty ? "" : "?" + kept.joined(separator: "&")
+        return (String(url[..<queryStart]) + query + String(url[fragmentStart...]), true)
     }
 }

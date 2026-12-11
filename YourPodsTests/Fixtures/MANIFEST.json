@@ -1,0 +1,1069 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "README.md",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 61649,
+      "sha256": "89cbfe29f9af9717bb16b75099c5d9468fbd352c0bfe590d43615152008f6734"
+    },
+    {
+      "path": "account-ultra-app-store-pro-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 627,
+      "sha256": "e9b52250abbc8e4778a5b716a6e38d06aae4cab4e25d0a74b27e22287748c325"
+    },
+    {
+      "path": "account-ultra-app-store-pro-yearly-open-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 927,
+      "sha256": "aa72454efa86388ef9fba609f952d363fef769dd3429572d57e303e37050e501"
+    },
+    {
+      "path": "account-ultra-app-store-ultra-cancelling-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 941,
+      "sha256": "98edb2bd575842e4fa42176c0798879b7781da18d4cbdcf012a8c3fe5e5f88a7"
+    },
+    {
+      "path": "account-ultra-app-store-ultra-past-due-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 948,
+      "sha256": "fdc575bab967429025ea3c5bae6f987a1251f6ac98b47a1af3e97706317bb4df"
+    },
+    {
+      "path": "account-ultra-app-store-ultra-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 927,
+      "sha256": "645ca29aa29af33351433c8a6ca7cdb82a89d957a3f5a6fad27304549330f270"
+    },
+    {
+      "path": "account-ultra-app-store-ultra-yearly-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 1509,
+      "sha256": "89ccc7a9d19e82e00033d0e00044759d8e20915e218213d1f693107ca7892926"
+    },
+    {
+      "path": "account-ultra-app-yearly-open-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 1124,
+      "sha256": "570121a75291d5047bb0ef14b1c80d6cbca123d23a9661a8856981c84254de57"
+    },
+    {
+      "path": "account-ultra-free-sales-open-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 641,
+      "sha256": "99010658ae3ddbcd0430740a78f16b0074208032c1dce91a70286756bba9c53c"
+    },
+    {
+      "path": "account-ultra-history-delete-empty-response.json",
+      "kind": "response",
+      "endpoint": "DELETE /account/ultra/history",
+      "contract": "SYNC_CONTRACT.md §10.14",
+      "bytes": 953,
+      "sha256": "f2e98a8f9e768f1d5c29d9023b95a5a5558623d91a4f1c0da5d7bb877ddbacbe"
+    },
+    {
+      "path": "account-ultra-history-delete-response.json",
+      "kind": "response",
+      "endpoint": "DELETE /account/ultra/history",
+      "contract": "SYNC_CONTRACT.md §10.14",
+      "bytes": 1282,
+      "sha256": "f9fbc5ec5df220ce6f1c6f3eebf053ffb65a4148f29945e246a51d76979263b0"
+    },
+    {
+      "path": "account-ultra-legacy-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 472,
+      "sha256": "18350a9d45ac8e5b7cfca33206635a4f56054f4e7092f11af6c9a6fe003e4f89"
+    },
+    {
+      "path": "account-ultra-other-pro-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 629,
+      "sha256": "b5ea27aedfac84077f16c95a62ff3ea98077bc60f39d62c9e5ba13f1c6c0c6f7"
+    },
+    {
+      "path": "account-ultra-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 609,
+      "sha256": "7c6650a190faf2a1b356ba96dc03334601108a889b5730c17a7cfb5ce9a7876b"
+    },
+    {
+      "path": "account-ultra-sales-closed-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 620,
+      "sha256": "67c5bdbb86347e93e627acf6abd51fdd6170b48b6189aaf50c3c20c50e976ec0"
+    },
+    {
+      "path": "account-ultra-sandbox-allowed-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 632,
+      "sha256": "5edcee21e357ec29df4135f2efcc304b3c7cad2fedaba39c441f55c4389c0812"
+    },
+    {
+      "path": "account-ultra-sandbox-yearly-open-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 1024,
+      "sha256": "337afe2ca04aafe0d3d14b6140331c11dd520888c525131a2aa83a75a280a3db"
+    },
+    {
+      "path": "account-ultra-web-pro-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 645,
+      "sha256": "e7ffda809b4987dbec26c296dfeca521ebe59e5c01731da28ba7b26470899e07"
+    },
+    {
+      "path": "account-ultra-web-ultra-cancelling-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 982,
+      "sha256": "253955937a9a66e91b717ed4fed55b45a27038e4b0f169999f66808678153b33"
+    },
+    {
+      "path": "account-ultra-web-ultra-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 944,
+      "sha256": "e8d1646b80997a0d25c91a48000f72d41627341cbc0f4a006d6722a78c866d2c"
+    },
+    {
+      "path": "account-ultra-web-ultra-yearly-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 1546,
+      "sha256": "0d7bae14f64884dc58650685fde41be26e006a0d92a0e56ef18bc0c3cbf2ec81"
+    },
+    {
+      "path": "account-ultra-yearly-offer-response.json",
+      "kind": "response",
+      "endpoint": "GET /account/ultra",
+      "contract": "SYNC_CONTRACT.md §10.1",
+      "bytes": 1140,
+      "sha256": "b356514fd381f55a044db827f45eb0c0bc6a455c35216d8c3dde496a8ef017c5"
+    },
+    {
+      "path": "annotation-patch-request.json",
+      "kind": "request",
+      "endpoint": "PATCH /api/yourpods/annotations/{id}",
+      "contract": "SYNC_CONTRACT.md §1.10",
+      "bytes": 896,
+      "sha256": "77fab1aea5a1ccde335ab86bf63ae0034bdad34f28899df5057fb24ba104f61a"
+    },
+    {
+      "path": "annotations-create-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/annotations",
+      "contract": "SYNC_CONTRACT.md §1.8 rule 7, §1.12 rule 4",
+      "bytes": 2063,
+      "sha256": "1a8482ca04e212d5e18da6fc63d9948a493932f507d87c6f390a7f75ede4b2e4"
+    },
+    {
+      "path": "annotations-delta-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1042,
+      "sha256": "3772bad23d2a7bcf5f2d1fb2db92e34dbb0469f5f9865121ae8eff2cbc22651c"
+    },
+    {
+      "path": "annotations-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/annotations/sync",
+      "contract": "SYNC_CONTRACT.md §1.8, §1.12",
+      "bytes": 3099,
+      "sha256": "a737445d96ca3b862efc7475ab8432c4f7a1adeb57740cab2522ee94cc8d169b"
+    },
+    {
+      "path": "annotations-sync-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 965,
+      "sha256": "bf74d7a0eca1cf079b6129b2780a752fb428474ea63cec59f8c132c84549127c"
+    },
+    {
+      "path": "episode-export/golden-de.md",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 4089,
+      "sha256": "fcfe2508d26cf4ab275d7c5d9ccab8c88a3337dca0c28618397e9b1ebeee6348"
+    },
+    {
+      "path": "episode-export/golden-en.md",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 4039,
+      "sha256": "4790cde8f50e4734e78580ae0c2670c0d9f571975f9da76520deceeb48436a02"
+    },
+    {
+      "path": "episode-export/golden-input.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 3634,
+      "sha256": "245c530fd58e8af816fba787c37a1173706eeacd0838d84469c6afd08e0a3e88"
+    },
+    {
+      "path": "episode-export/vectors.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 136085,
+      "sha256": "746c928c8dff77785b0365af9a1cda1f2e910aedc665ce7fbbf89cba001aae3e"
+    },
+    {
+      "path": "episodes-favorite-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/episodes/favorite",
+      "contract": "SYNC_CONTRACT.md §8, §8.5",
+      "bytes": 1126,
+      "sha256": "0b2dd5af073ae001a0b9e245d6fca528154c786f7fdc1a088cd0c4ba116f73fd"
+    },
+    {
+      "path": "episodes-hide-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/episodes/hide",
+      "contract": "SYNC_CONTRACT.md §8 (camelCase, by reference), §2 (the stub row)",
+      "bytes": 1358,
+      "sha256": "1273042ca5c3ddd7af58e6735b1e9375d775aa7ee00b6406226cc5db4c6c997e"
+    },
+    {
+      "path": "episodes-unfavorite-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/episodes/unfavorite",
+      "contract": "SYNC_CONTRACT.md §8, §8.5",
+      "bytes": 1019,
+      "sha256": "cbeec4b01a987b1b5b7cc4e6af1116a65a28ba13086d337f7772689fbf30379d"
+    },
+    {
+      "path": "episodes-unhide-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/episodes/unhide",
+      "contract": "SYNC_CONTRACT.md §8 (camelCase, by reference)",
+      "bytes": 984,
+      "sha256": "63edd999f5aa544e028a328d4d4d4d8caa8b23712f78e08d32f40c907f2e2540"
+    },
+    {
+      "path": "groups-assignments-sync-conflict-response.json",
+      "kind": "response",
+      "endpoint": "POST /api/yourpods/groups/assignments/sync?profileName=yourpodspro",
+      "contract": "SYNC_CONTRACT.md §4.1 server rules 1 and 4, and Assignments rule 1",
+      "bytes": 1691,
+      "sha256": "1f809ef8d1c5af753d848acb36c116f3038141356dd63e8ea776af6dc04af4d6"
+    },
+    {
+      "path": "groups-assignments-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/groups/assignments/sync?profileName=yourpodspro",
+      "contract": "SYNC_CONTRACT.md §4.1",
+      "bytes": 1413,
+      "sha256": "c913382d5105b055f8c7fe4df84f565ef4bb053da5e216f8aa5ed45ad9462a1d"
+    },
+    {
+      "path": "groups-sync-conflict-response.json",
+      "kind": "response",
+      "endpoint": "POST /api/yourpods/groups/sync?profileName=yourpodspro",
+      "contract": "SYNC_CONTRACT.md §4.1 server rules 1 and 4",
+      "bytes": 1471,
+      "sha256": "3bb37fcd722e2714c23ea7d567d168061a27913330f690d0420bba023321567f"
+    },
+    {
+      "path": "groups-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/groups/sync?profileName=yourpodspro",
+      "contract": "SYNC_CONTRACT.md §4.1",
+      "bytes": 1091,
+      "sha256": "98d672cb13c95b46e37cd2dc09068d33263e38ea9eb96c08f7bc4ef531b96304"
+    },
+    {
+      "path": "layout-seeds.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 6336,
+      "sha256": "197b79d6562ec0ed7f842d7affd7894bad0bcb80e037ad8e59a64cf1ddd1c90c"
+    },
+    {
+      "path": "list-item-add-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/lists/{id}/items",
+      "contract": "SYNC_CONTRACT.md §14.2, §14.4, §14.5",
+      "bytes": 5257,
+      "sha256": "7a0f9449d14e152dbf9585268528c0dde7a348facb67ee724ac09451b723d322"
+    },
+    {
+      "path": "list-order-conflict-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1383,
+      "sha256": "94ae86c48a847bfe941168bd07b51cb88f432b54a300534f7f1b0f01b3969b22"
+    },
+    {
+      "path": "list-order-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/lists/{id}/order",
+      "contract": "SYNC_CONTRACT.md §14.3 rule 2, §14.4",
+      "bytes": 1403,
+      "sha256": "aac8763e9b34bc306a097a0a75da23eead4a6b8deb1fd3fa0f7c47222d851690"
+    },
+    {
+      "path": "list-put-request.json",
+      "kind": "request",
+      "endpoint": "PUT /api/yourpods/lists/{id}",
+      "contract": "SYNC_CONTRACT.md §14.2, §14.3, §14.4",
+      "bytes": 7425,
+      "sha256": "68c99aa0b9b7e9e001447343a0d0da66533f9e8761c33d836b4c751620b1f076"
+    },
+    {
+      "path": "list-queue-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/lists/{id}/queue",
+      "contract": "SYNC_CONTRACT.md §14.6, §1 rule 6",
+      "bytes": 2776,
+      "sha256": "9e7397824cd3e58db223fba4770ac0786764356e779b76f9a1c9858f885f262b"
+    },
+    {
+      "path": "list-queue-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 209,
+      "sha256": "6288ec64982ef7ffbb3a8a1bc9c121e4e75ac9260c1abe3a495b5f404f257332"
+    },
+    {
+      "path": "list-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2071,
+      "sha256": "07d14dfe13dbdb5be52b85616c57e13f92e2ad18910626e3ca3069badeb3077b"
+    },
+    {
+      "path": "lists-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 499,
+      "sha256": "4f989b4aff1e0752db10ef68b29b9e556215d03ffc659bf33af7f62c8fdc2e7a"
+    },
+    {
+      "path": "migrate-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/migrate",
+      "contract": "SYNC_CONTRACT.md §4.2 rule 3, §2 (what writes a nil clientUpdatedAt)",
+      "bytes": 2139,
+      "sha256": "77423e39166f2564d26020e1c9477cd143f218d60a63d48f12f434e399d830a6"
+    },
+    {
+      "path": "opml-import/antennapod.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 546,
+      "sha256": "dfacba0ba8a6a2257cf23178c9e968cb4eb98118fe87d30e85f95547ff1db0aa"
+    },
+    {
+      "path": "opml-import/castro.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 299,
+      "sha256": "02e99d24f1b7a5fc677bd14fb617f7f802bf06243f47a60ee2f14c454fd5079e"
+    },
+    {
+      "path": "opml-import/gpodder-net.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 330,
+      "sha256": "d0bd71bbe15f1529db9aa94b93b6fa2284322cf176a9c6efe4021cd8a847ee98"
+    },
+    {
+      "path": "opml-import/nested-folders.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 488,
+      "sha256": "fd6b8744ac4dc8d2ccb5fe3ed0e1388cdbefcf211b3413d41b2320592a1fe4ca"
+    },
+    {
+      "path": "opml-import/overcast-extended.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1086,
+      "sha256": "051c119a52ca821fb8863970c7afc0e91080ebecb20242379406dd11d98aa95c"
+    },
+    {
+      "path": "opml-import/pocketcasts.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 380,
+      "sha256": "24072d30f9456ba04a109aae7a7f58bc3cc2176d0f3a1204b4267881fa76af45"
+    },
+    {
+      "path": "opml-import/yourpods-export.opml",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 441,
+      "sha256": "8f0efd6a2c996098afcbe79c80caec687179aca717b05269317e11baac4a46f6"
+    },
+    {
+      "path": "p3-query-strip.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": "Client-side, no wire: the Privacy Preserving Playback (P3) query-parameter strip, applied by the web (`stripTrackingUrl`) and by iOS (`TrackingURLStripper`) to an episode's audio address before every play and download. Clean audio is the same on both clients.",
+      "bytes": 6406,
+      "sha256": "5b90634f551593aa627263df8a581ced607bfd2519d61f5bf6913ec337fe2676"
+    },
+    {
+      "path": "playback-current-response.json",
+      "kind": "response",
+      "endpoint": "GET /api/yourpods/playback/current",
+      "contract": "SYNC_CONTRACT.md §1 rule 4 and the fallback marker, §1.1 (clientUpdatedAt), §1.5 server rule 7 (version), §8.3 (no favorited, no hidden)",
+      "bytes": 3327,
+      "sha256": "0f2b6113854dddec8a974ed0a11ae0b469a89ae315ed552ffa835532cbb868d6"
+    },
+    {
+      "path": "playback-recent-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1480,
+      "sha256": "bb614683e137200fdf4254c516c695aa5499cc59ec8e526e522d165973940242"
+    },
+    {
+      "path": "playback-sync-request-nowplaying-absent.json",
+      "kind": "other",
+      "endpoint": "POST /api/yourpods/playback/sync",
+      "contract": "SYNC_CONTRACT.md §1.5 server rule 1 (absent is not zero: `now_playing` when the key is absent entirely)",
+      "bytes": 1723,
+      "sha256": "88245fa8491ed1410d347a69cf285d9e965938aeab20be9bd67bb6f1bf15fe5b"
+    },
+    {
+      "path": "playback-sync-request-position-absent.json",
+      "kind": "other",
+      "endpoint": "POST /api/yourpods/playback/sync",
+      "contract": "SYNC_CONTRACT.md §1.5 server rule 1 (absent is not zero; 2026-10-06 correction), §1.7 (\"Flags-only writes carry their own instant\": the legacy unstamped clear)",
+      "bytes": 1993,
+      "sha256": "83bdbb40c27f0e37535617774bdde275c1677df2aff21c80c943bb6dc1e88454"
+    },
+    {
+      "path": "playback-sync-request-positionless-claim.json",
+      "kind": "other",
+      "endpoint": "POST /api/yourpods/playback/sync",
+      "contract": "SYNC_CONTRACT.md §1.7 (implementation 2: omit the position), §1.5 server rule 1 (absent is not zero; the versioned arm's event-time branch). A cold-start play on a restored, never-observed position claims nowPlaying with positionSec omitted, stamped with the play time. Its contract text is §1.7 \"A cold-start play claims without a position\" (2026-10-30).",
+      "bytes": 2542,
+      "sha256": "6f0ca0251fe384e1da0cddd6ba7551f129e3c20cb08c44ed00c834cb6384ee5c"
+    },
+    {
+      "path": "playback-sync-request-stamped-stop.json",
+      "kind": "other",
+      "endpoint": "POST /api/yourpods/playback/sync",
+      "contract": "SYNC_CONTRACT.md §1.7 (implementation 2: omit the position), §1.5 server rule 1 (absent is not zero; the versioned arm's event-time branch). A flags-only playback write from a user act carries the act's tap time as clientUpdatedAt and omits positionSec. Its contract text is §1.7 \"Flags-only writes carry their own instant\" (2026-10-30).",
+      "bytes": 2144,
+      "sha256": "96f049e2f627c9b2a5ae1e7682b2702162a26a145e05f01691ce67ea38bc3533"
+    },
+    {
+      "path": "playback-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/playback/sync",
+      "contract": "SYNC_CONTRACT.md §1.5",
+      "bytes": 1665,
+      "sha256": "fab8f14d230251254467005935aee8fcbaab732f514b5dbc92b40c3b3c073d1a"
+    },
+    {
+      "path": "playback-sync-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 552,
+      "sha256": "a4dbb76269358cc632b78117283789c721e4f6b44a4ad4c29784e016d56eaa28"
+    },
+    {
+      "path": "playback-uncomplete-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/playback/uncomplete",
+      "contract": "SYNC_CONTRACT.md §1.5 (relisten / mark-unplayed)",
+      "bytes": 603,
+      "sha256": "3412520d3f3356539e8c6cfeb6afdec0ff4b1148ebd41aa57406b9547ae0f4a3"
+    },
+    {
+      "path": "private-feed-cases.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": "ultra spec 1 §3.1 — the public-feed test (backend-go ultra.IsPrivateFeed; SYNC_CONTRACT §10.3 `private_feed`, and §5, where POST /share/create refuses a matching feed with 400 `private_feed`); the web share menu applies the same test before it asks for a share link",
+      "bytes": 17098,
+      "sha256": "d8d5b0312177bf3ae8df953352ff4623d3f369d746fe6e2a8522e318d394522c"
+    },
+    {
+      "path": "queue-add-clip-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/queue/add",
+      "contract": "SYNC_CONTRACT.md §10.9, §1 rule 6",
+      "bytes": 3287,
+      "sha256": "e26efa44256628b583b646c359dad0aa38aa60f39510d7c78271a4abe0db7ef3"
+    },
+    {
+      "path": "queue-add-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/queue/add",
+      "contract": "SYNC_CONTRACT.md §3",
+      "bytes": 1008,
+      "sha256": "91b79e3139663196a064e38b9c056d0b79bd4bad87a2470d32dc05a7570623f7"
+    },
+    {
+      "path": "queue-add-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 42,
+      "sha256": "2aa18f4001dc480ec88fff10c47790f2d97e8ca175f9c9c8024ffb2cd7979b19"
+    },
+    {
+      "path": "queue-clips-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2147,
+      "sha256": "f2d59c2cf9017dfd484ecacd85113b06be9ecf1504b13c18257ef4ace51baad5"
+    },
+    {
+      "path": "queue-enrich-cached-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1090,
+      "sha256": "8d8146096115e296f7257fa0e8233e92371b944d7b32a3de35cccd67c0cdc742"
+    },
+    {
+      "path": "queue-sync-clips-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/queue/sync",
+      "contract": "SYNC_CONTRACT.md §1 rule 6, §4",
+      "bytes": 6443,
+      "sha256": "c67a4867ef51201957e06798bc158a7323906d2375b11e51106500dfa145a00c"
+    },
+    {
+      "path": "queue-sync-clips-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2158,
+      "sha256": "fb518cb29e451da017a84318edbcfc8a020152e0a2e79d7b06bdffe3a95efef3"
+    },
+    {
+      "path": "queue-sync-conflict-response.json",
+      "kind": "response",
+      "endpoint": "POST /api/yourpods/queue/sync",
+      "contract": "SYNC_CONTRACT.md §4 (How a queue write works; client rule 1)",
+      "bytes": 1371,
+      "sha256": "a99ce6d4d03d9d781eaa7b76c1f1fbea56c28d3cf3d8eeeb89cf092ad2afb5f9"
+    },
+    {
+      "path": "queue-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/queue/sync",
+      "contract": "SYNC_CONTRACT.md §3",
+      "bytes": 1575,
+      "sha256": "2492dc5b8f5ea422d3c7284712b31bd1818f299f2b261d7397d3221a16c62003"
+    },
+    {
+      "path": "queue-sync-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 964,
+      "sha256": "3a8fc0a75ee1457f46bfdb1de91be52ca3deb0dcbe0575a1ee370c226062bc85"
+    },
+    {
+      "path": "queue-sync-topic-row.json",
+      "kind": "other",
+      "endpoint": "POST /api/yourpods/queue/sync",
+      "contract": "SYNC_CONTRACT.md §1 rule 6",
+      "bytes": 780,
+      "sha256": "401d83faeed888086fa1fa44f5cb49345e2b3ed7a30057da2b4483feed7ce01a"
+    },
+    {
+      "path": "settings-profile-fork-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/settings/profile/fork",
+      "contract": "SYNC_CONTRACT.md §3 client rules 4 and 6",
+      "bytes": 1087,
+      "sha256": "b4fef4265d2f543cc199f48d197a2cefb977537013471f46492553e6a9645190"
+    },
+    {
+      "path": "settings-profile-podcasts-request.json",
+      "kind": "request",
+      "endpoint": "PATCH /api/yourpods/settings/profile/podcasts",
+      "contract": "SYNC_CONTRACT.md §3.3, §3.9",
+      "bytes": 2078,
+      "sha256": "983f7e999c0ebbe4cf645a30db57bdd33ffc832a679489feb8eafaf807ce8908"
+    },
+    {
+      "path": "settings-profile-podcasts-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 504,
+      "sha256": "e4d0a9eff65a294c73cf8fea4e63cc125fa46cc500bd0606cad30f578b09958a"
+    },
+    {
+      "path": "settings-profile-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 228,
+      "sha256": "3fa00ce76cff3bb4c407d20267680fa2556bffaa4f0af533eeda28677e771353"
+    },
+    {
+      "path": "settings-profile-sleep-timer-request.json",
+      "kind": "request",
+      "endpoint": "PATCH /api/yourpods/settings/profile",
+      "contract": "The server's settings-keys table (the five sleepTimerAuto* rows); SYNC_CONTRACT.md §3 client rules 1 and 4, §3.9 rule 1",
+      "bytes": 2144,
+      "sha256": "75e1dc41594472857a98bf123f1459e89a212c6cbf27f9ab27435c0c1be1e6b6"
+    },
+    {
+      "path": "share-create-clip-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/share/create",
+      "contract": "SYNC_CONTRACT.md §5, §10.9",
+      "bytes": 3437,
+      "sha256": "ff27cb0ab8075f9e77383c820926b6a742f9ec063a75c13f578e449134f7cf48"
+    },
+    {
+      "path": "share-create-enhanced-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/share/create",
+      "contract": "SYNC_CONTRACT.md §5",
+      "bytes": 5005,
+      "sha256": "e292cda5feacedb4c585e5b79d35b878907728ec7ce283362dae7ece00b3aca2"
+    },
+    {
+      "path": "share-create-enhanced-response.json",
+      "kind": "response",
+      "endpoint": "POST /api/yourpods/share/create",
+      "contract": "SYNC_CONTRACT.md §5, §10.13",
+      "bytes": 4095,
+      "sha256": "702162adb1c36ba9a67ea9c2cf781d29d84812c1bb1da8f00622047627517a2c"
+    },
+    {
+      "path": "share-create-episode-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/share/create",
+      "contract": "SYNC_CONTRACT.md §5",
+      "bytes": 2296,
+      "sha256": "f9e376ae0238bb4e0299e3b0bc5aa9eb25a595f9c5a1d41904bfa8e656811339"
+    },
+    {
+      "path": "stats-events-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/stats/events",
+      "contract": "ios-api-v2.md §7 (stats are write-only telemetry, outside SYNC_CONTRACT)",
+      "bytes": 3021,
+      "sha256": "14f0111449c4f8c4d49a004f94f51fb7310710af2a2f9b6e4f67978661f7fcfd"
+    },
+    {
+      "path": "stats-response-pro.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 752,
+      "sha256": "9e936a07fcb7224e552fc0a7e3023734a4c32b12a075adf63d1b969944993918"
+    },
+    {
+      "path": "stats-response-sync.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 170,
+      "sha256": "ea3c3f9b4284ddedc0ae0c31baf64df6a9b0667c629e341f4e711b7d0d34fbcf"
+    },
+    {
+      "path": "subscriptions-add-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/subscriptions/add",
+      "contract": "SYNC_CONTRACT.md §1.11",
+      "bytes": 739,
+      "sha256": "8df365781f622b07a2733e58141572a591d4e43818d2d0fe3226439c7439f2a6"
+    },
+    {
+      "path": "subscriptions-remove-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/subscriptions/remove",
+      "contract": "The server's API reference (POST /subscriptions/remove); the sync contract has no section for it",
+      "bytes": 986,
+      "sha256": "c4ff8d5dd6c1ebc46720db239df565133283addc39a0c5cfeac497dd992ed6b8"
+    },
+    {
+      "path": "sync-conflicts-resolve-all-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/sync-conflicts/resolve-all",
+      "contract": "SYNC_CONTRACT.md §1.6 (rule 6; Request shapes: the vocabulary)",
+      "bytes": 1152,
+      "sha256": "000960d09e06bbf1ca7fceaad44aa03deaf4f3d9a3d5e4f6804acec00b748af0"
+    },
+    {
+      "path": "sync-conflicts-resolve-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/sync-conflicts/resolve",
+      "contract": "SYNC_CONTRACT.md §1.6",
+      "bytes": 1251,
+      "sha256": "0e5627862c8c103c2364f3eeadca4efdb19509845117b01f9c54c5675ddba10c"
+    },
+    {
+      "path": "sync-conflicts-resolve-resolution-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/sync-conflicts/resolve",
+      "contract": "SYNC_CONTRACT.md §1.6",
+      "bytes": 1002,
+      "sha256": "9c2eefd09fab89b5de61aa229eb67fba922c128fa7a929d90071a8839aa46ed7"
+    },
+    {
+      "path": "sync-conflicts-resolve-url-rewrite-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/sync-conflicts/resolve-url-rewrite",
+      "contract": "SYNC_CONTRACT.md §1.6 rule 11",
+      "bytes": 1242,
+      "sha256": "d81e1a3ed8a6da4260dddb6aefa47f6cab30c63dc38a942a5b02de2ee0464019"
+    },
+    {
+      "path": "sync-unlock-jws-gen/README.md",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 718,
+      "sha256": "f29058482e998e3fe19b619e8e21283ca3b7e4b671d51b1bb93d29ef554a5986"
+    },
+    {
+      "path": "sync-unlock-jws-gen/app_transaction.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 479,
+      "sha256": "29e8124ed214de2c82e8c178c60f646b7c931ec05c08b6cd9bddc48e469d5614"
+    },
+    {
+      "path": "sync-unlock-jws-gen/go.mod",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 22,
+      "sha256": "63e6e561e38bb19cf459eda91f726b5463c61f05b7e7ee891dbeea41b922297b"
+    },
+    {
+      "path": "sync-unlock-jws-gen/main.go",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 3514,
+      "sha256": "de57df8b37d87540b474e922d5ce488479cc5ff57ef4a3e82da0df03daedf4bd"
+    },
+    {
+      "path": "sync-unlock-jws-gen/revoke.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 546,
+      "sha256": "c34675400b5ed21a00f13aeca487352125f60a18922c30d8f84f252ea112fb80"
+    },
+    {
+      "path": "sync-unlock-jws-gen/transaction.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 494,
+      "sha256": "e3442dcb4b58767b55907a7410ebdb4185cd9a45f4dfdd11edb8861a8ecefade"
+    },
+    {
+      "path": "sync-unlock-request-app-transaction.json",
+      "kind": "other",
+      "endpoint": "POST /auth/sync-unlock",
+      "contract": "SYNC_CONTRACT.md §11.2",
+      "bytes": 8985,
+      "sha256": "dabb55c756d17f35b04ff47481f822894df8a470ce98e8d03c0bffa94a6ebf38"
+    },
+    {
+      "path": "sync-unlock-request-revoke.json",
+      "kind": "other",
+      "endpoint": "POST /auth/sync-unlock",
+      "contract": "SYNC_CONTRACT.md §11.2",
+      "bytes": 9275,
+      "sha256": "80af7b3cbcce7456cfdae30efa86b262cc3d0e432ebbbd52110aadefaffae0d8"
+    },
+    {
+      "path": "sync-unlock-request.json",
+      "kind": "request",
+      "endpoint": "POST /auth/sync-unlock",
+      "contract": "SYNC_CONTRACT.md §11.2",
+      "bytes": 9053,
+      "sha256": "521cdbb1965b782048feeaf5d9c992e8ed7ab52d64a066b5d267a2a1ca2d8c2b"
+    },
+    {
+      "path": "sync-unlock-response.json",
+      "kind": "response",
+      "endpoint": "POST /auth/sync-unlock",
+      "contract": "SYNC_CONTRACT.md §11.2, §11.1",
+      "bytes": 2694,
+      "sha256": "327bdece16c628056cacad6fc10b0bb3781d3a69582255094118bb7dbffc74bb"
+    },
+    {
+      "path": "translations-delta-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2591,
+      "sha256": "ba94c3cf7bff0e48652623ecdf288cba3702386226c3e8d58f8156a1efc84450"
+    },
+    {
+      "path": "translations-episode-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2490,
+      "sha256": "7a9d5b9dddf9b65cd16af6799862e6125d52c87e52f66b8e3bf96dcf046dd8dc"
+    },
+    {
+      "path": "translations-sync-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/translations/sync",
+      "contract": "SYNC_CONTRACT.md §12.5",
+      "bytes": 5999,
+      "sha256": "b03c908619faa6f7b7cae2a3491508e6027656a71b76cbfff79607da0476b330"
+    },
+    {
+      "path": "translations-sync-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 147,
+      "sha256": "d4f8bd9bdfe9142d965ce5d54bc41bbd0ae42057565963b7afe5a9b8e2785a3b"
+    },
+    {
+      "path": "ultra-chapters.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 118,
+      "sha256": "915f6c5d3099eec5eeffcb7c54c65a9d9ca1c5c30fc4730dc38f297149ff87c8"
+    },
+    {
+      "path": "ultra-clip-played-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/ultra/clips/played",
+      "contract": "SYNC_CONTRACT.md §10.9",
+      "bytes": 1030,
+      "sha256": "1b6ef6eecf66a4ef282f95d9a49c1328745a7b07dc8c7dc863dc2929942dba46"
+    },
+    {
+      "path": "ultra-clips-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 597,
+      "sha256": "1bd483ffb97a267ecd8336b46f60e01f86beed883592b26ec7716a09c8103a15"
+    },
+    {
+      "path": "ultra-credits-enhanced-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 351,
+      "sha256": "768482ae3439c96457312c98efd1064edc7eb6558c838699a714db58557e54a2"
+    },
+    {
+      "path": "ultra-credits-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 254,
+      "sha256": "d4a3ea0ad94ad299866c812ec0a809c35a934362386e599edfd7201950d4a32c"
+    },
+    {
+      "path": "ultra-credits-yearly-response.json",
+      "kind": "response",
+      "endpoint": "GET /api/yourpods/ultra/credits",
+      "contract": "SYNC_CONTRACT.md §10.6",
+      "bytes": 1126,
+      "sha256": "874a83ea039e49a008ab00393693b64f9b1329e084700e6be96492e812128e51"
+    },
+    {
+      "path": "ultra-episode-feedback-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2214,
+      "sha256": "58c18ec3448d86bcef1fdb31ee647616398eb048461f88e502964ec517c591e0"
+    },
+    {
+      "path": "ultra-episode-processing-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 148,
+      "sha256": "1fb45e4862ffa6720f8ab4dca12bfd46048357166078e1fe7553e34e6a33c887"
+    },
+    {
+      "path": "ultra-episode-ready-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1844,
+      "sha256": "49555fab1d70c3aa0309d6375d06e0c13187b8bed0b6e81317c6f5a44aed8fe3"
+    },
+    {
+      "path": "ultra-episode-redesign-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 4525,
+      "sha256": "430e8382282f2202e99e37c4701a8c4fd9507e08d74ee9aba54036ea1df46405"
+    },
+    {
+      "path": "ultra-episode-topics-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 2367,
+      "sha256": "7c9221fc4f4f72eb01d5c7fd69112371a69f2b75c1bb9fc9723521c6246f1b48"
+    },
+    {
+      "path": "ultra-episodes-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 681,
+      "sha256": "d723ae701ad510f6d4a6b9ba436c95611c91ae52c369c53ae03f9fe8c183cfdc"
+    },
+    {
+      "path": "ultra-feed-keys.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": "ultra spec 1 §3 — the feed key",
+      "bytes": 2720,
+      "sha256": "a9cb6262f0d3daaa73b26e43fbcc3d0ca7b311a11de70c37834ac721ac223e86"
+    },
+    {
+      "path": "ultra-feedback-cleared-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 83,
+      "sha256": "19d214081213015469f9a8315674bc6c71e734e8da91b19b16d08dd229ef7a10"
+    },
+    {
+      "path": "ultra-feedback-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/ultra/feedback",
+      "contract": "SYNC_CONTRACT.md §10.12",
+      "bytes": 1685,
+      "sha256": "3338141a2fadb8b59bca3e564d02118645afdfff4865d5edcba36206452df105"
+    },
+    {
+      "path": "ultra-feedback-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 170,
+      "sha256": "86cd8e91a6cafd5c6fc43605ed37c5d71bfe4c508b0f1a264d177624eb8221e9"
+    },
+    {
+      "path": "ultra-follow-request.json",
+      "kind": "request",
+      "endpoint": "PUT /api/yourpods/ultra/follows",
+      "contract": "SYNC_CONTRACT.md §10.5",
+      "bytes": 434,
+      "sha256": "8876c83d8a35ae97bb347d1c3e8d3d9ed336fbfbcb27e7d33d209f88b6b98bc2"
+    },
+    {
+      "path": "ultra-follows-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 335,
+      "sha256": "894edd9eb8416f9558942c948a295e473156ff1fd04af6136c197b573790fe6b"
+    },
+    {
+      "path": "ultra-refusals.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": "SYNC_CONTRACT.md §10.4",
+      "bytes": 3376,
+      "sha256": "461d93fe6b790de14b68b7b36dee790ca534d2281c22ae786f6d81210a23b331"
+    },
+    {
+      "path": "ultra-requests-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 1962,
+      "sha256": "8a0aca1c523e4f0d25b7529a86a8ea2271d66a1c2b71a6b40775c09bf097f82e"
+    },
+    {
+      "path": "ultra-showcase-response.json",
+      "kind": "response",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 107,
+      "sha256": "5cbc6b843ed010968e07b66ec27b7535bb58d9c7b91380f3ed0960d25906e3f7"
+    },
+    {
+      "path": "ultra-transcript.json",
+      "kind": "other",
+      "endpoint": null,
+      "contract": null,
+      "bytes": 491,
+      "sha256": "7f79926404a3b6bb7007518fd0292f823742d86946541338abe275d81a7c634c"
+    },
+    {
+      "path": "ultra-unlock-request.json",
+      "kind": "request",
+      "endpoint": "POST /api/yourpods/ultra/episodes",
+      "contract": "SYNC_CONTRACT.md §10.2",
+      "bytes": 787,
+      "sha256": "4fef24571c58e4809763911855faa8339b8f713f7653ee847c97eb051b9cab1c"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-sync-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-sync-response.json at f32fdeafcffa876154c9360cbb9ac13014dfc859, vendored byte for byte (sha256 a4dbb76269358cc632b78117283789c721e4f6b44a4ad4c29784e016d56eaa28)",
+  "server_main_commit_checked": "f32fdeafcffa876154c9360cbb9ac13014dfc859",
+  "server_commit_that_last_changed_the_fixture": "2e46d854ef4e8748f1059fcbc6704c0fcc2fec0d",
+  "server_commit_that_added_the_fixture": "2e46d854ef4e8748f1059fcbc6704c0fcc2fec0d",
+  "used_by": "PlaybackCASWireTests.test_theResponseFixture_decodesThroughTheClient_withTheCASKeysPresent: served to the real client as the answer to a push"
+}

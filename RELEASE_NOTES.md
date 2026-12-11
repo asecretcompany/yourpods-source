@@ -1,3 +1,170 @@
+# What's New in Version 26.11.0
+
+> **There is no 26.10.** Version 26.10 was folded into 26.11 and never shipped on its own, so 26.11.0 is the first update after 26.9.0 and these notes cover everything since then.
+
+**December 2026** — YourPods is now a free download, with a one-time Sync Unlock for your own server. Plus a native Mac app, transcripts made on your device, translation, playlists you build, a download manager, and imports from other podcast apps.
+
+> **What changed about paying for YourPods.** Until now the App Store app cost money up front. From 26.11 it is **free to download**, and Vault Mode — everything on your device — needs no account and no purchase, with every listening feature included. Syncing with your own **gPodder or Nextcloud** server (or gpodder.net) is a **one-time Sync Unlock**, never a subscription, at the price the app used to cost. **If you bought YourPods before, sync is included** and there is nothing to do; if you were already syncing when you updated, you keep syncing too. The Mac app has a separate, optional one-time **Mac Extras** unlock, because Mac development takes its own time and money. You can still build YourPods yourself from this repository under the GPL.
+
+### ✨ New Features
+*   **YourPods for Mac** — A native Mac app with your library, Up Next and sync, a Dock menu, a full menu bar with keyboard shortcuts, its own Settings window, and background refresh. Closing the last window keeps playback going, like Music.
+*   **Mac Extras (optional, one time)** — A menu bar player, Live Captions, transcript search and export on the Mac, and Local Agent Access.
+*   **Local Agent Access (Mac Extras)** — Let a trusted desktop AI agent read your library, Up Next and what's playing, over a local MCP connection that never leaves your Mac. Controlling playback and editing Up Next are separate grants you give per agent, and any connection can be revoked. Off until you turn it on, and it needs no YourPods account.
+*   **Transcripts Made on Your Device** — On iOS 26 and later, and on the Mac, YourPods can make a transcript for any episode using Apple's on-device speech model, alongside publisher transcripts. Speaker names, search and export included. Free, and the audio never leaves your device.
+*   **Translate an Episode** — Translate a transcript into your language on your device.
+*   **Notes in the Transcript** — Your notes now appear at their moment in the transcript, and Add Note opens straight away. Share a note, or **export a whole episode as Markdown** with its notes, chapters and transcript.
+*   **Select and Copy Text** — In show notes, descriptions and transcripts. Plain web addresses become links.
+*   **Playlists You Build Yourself** — Make your own lists of episodes, separate from Up Next.
+*   **A Download Manager** — Every download in one place, with a storage limit.
+*   **Skip Distances per Show** — Set how far skip forward and back move for each show; everything else uses the defaults.
+*   **Import from Another App** — Bring your podcasts from Apple Podcasts, or from an OPML file exported by AntennaPod, Overcast, Pocket Casts, Castro or gpodder.net, folders included.
+*   **Password-Protected Podcasts on Apple Watch** — Private and premium feeds now play on the watch too.
+*   **Top Shows and Genre Groups** — Browse top shows for discovery, and new podcasts file themselves into groups by genre.
+*   **Every Screen, One Touch Away** — Touch and hold Home to reach every screen, including the ones not in your tab bar. A Getting Started card and tips help new listeners along.
+*   **iPhone Duo and iPad** — Episode notes sit under the player controls on iPad, the unfolded iPhone Duo and the Mac.
+*   **Who's Speaking, and Who Hosts** — When a transcript names its speakers, each name appears where the speaker changes, and VoiceOver reads it. Shows that list their hosts and guests show them on the show's and each episode's page.
+*   **Play From a Chapter or Transcript Line** — Tap a chapter or a transcript line on an episode's page to start it from there. A YourPods link with a time, such as one in an exported note, offers a Play from button for an episode you already have.
+*   **Archive on Complete on iPhone, iPad and Mac** — An episode you play to the end is hidden, as on the web player. Marking it played doesn't hide it.
+*   **Settings Opens on Categories** — Your account and sync status first, then General, Playback, Sync & Account, Notifications, Apple Watch & CarPlay and Advanced, the same grouping as the Mac's Settings window.
+*   **The Library Remembers Its Filter** — and Wi-Fi Only now asks before a download uses cellular; automatic downloads wait for Wi-Fi instead of being skipped.
+*   **Check a Feed From Apple Watch** — When your iPhone is out of reach, a podcast's episode list on the watch offers Check Feed, which reads the newest episodes straight from the podcast's own feed. Nothing goes through a YourPods server.
+
+### 🐛 Bug Fixes
+*   Downloads that finished but never appeared now show up
+*   Switching accounts no longer mixes up playback positions
+*   Lock Screen widgets update when playback starts or stops
+*   Cache Duration in Settings now does what it says
+*   Now Playing artwork always follows the episode that is playing
+*   A bad time reading from the player, or shutting the player down on a background thread, can no longer crash the app
+
+### ☁️ YourPods Cloud (optional)
+*   **Nothing here is needed for gPodder, Nextcloud or Vault Mode.**
+*   **YourPods Ultra** (optional subscription) — Everything in Pro, plus AI-enhanced transcripts, chapters for shows that don't publish them, and topics, key points and summaries for the episodes you choose. Every Ultra purchase card says what Ultra sends and that it is an AI feature. **Private and paid feeds never leave your device for Ultra.**
+*   **Pro** syncs your Up Next, settings, podcast groups (now including which group each show is in) and playlists through our servers, and adds the web player.
+
+### 📱 Platform & Requirements
+*   **iOS 18, watchOS 10 and macOS 26** — Unchanged. On-device transcripts need iOS 26 or later.
+*   **Building from source needs Xcode 27** (Swift 6 language mode).
+
+---
+
+# What's New in Version 26.9.0
+
+**October 2026** — A Home screen and tab bar you arrange yourself, favorite episodes, per-show speed with three new audio effects, CarPlay controls you choose, and gPodder and Nextcloud sync that finally hears what your other podcast apps did.
+
+> **gPodder and Nextcloud sync are subscription-free — and always will be.** So is local Vault Mode. Everything YourPods does with your own server is free, in this release and in every release after it. There is no account to create, no trial, and no feature behind a paywall on that path.
+
+### ✨ New Features
+*   **Your Home Screen, Your Way** — Settings → Appearance → Home Screen lets you drag Home's sections into any order and switch off the ones you don't use. New sections show your Downloaded, Unplayed, In Progress, or Favorite episodes, or the latest from any podcast group. Nothing new is switched on for you: after updating, Home looks exactly as it did. iPhone and iPad.
+*   **Your Tab Bar, Your Way** — Settings → Appearance → Tab Bar reorders the tabs, switches off ones you don't use, and adds Notes, Downloads, History, Favorites, or the full-screen Player as tabs of their own. iPhone keeps a five-tab limit; iPad has none. If Siri or a link sends you to a screen you've hidden, it opens as a panel instead of failing.
+*   **Quick Actions You Pick** — Home's Quick Actions row now takes any of eleven buttons in any order: Refresh & Sync, Add Podcast, Search, Import, Resume, Sleep Timer, Shuffle Up Next, Notes, Downloads, History, and Stats. Resume and Shuffle Up Next are new. Your current two buttons stay as they are.
+*   **Recently Updated, Bigger or Denser** — Show one to four rows of new episodes, with Default or Small artwork. Small fits about twice as many episodes per row. Settings → Appearance.
+*   **Favorite Episodes** — Tap the star on any episode. Favorites appear as an optional tab, a Home section, a Library filter, and a swipe action. A star survives marking the episode played, hiding it, or unsubscribing from the show. Episodes no longer in your library are listed under "Not in Your Library". Favorites stay on the device unless you use YourPods Pro.
+*   **Episode Order per Show** — Each show's page has a sort button: Newest First, Oldest First, Season & Episode, or Unplayed First. A serial can run from the beginning while your daily news stays newest first. Season & Episode follows the show's own numbering and puts trailers and bonus episodes at the end.
+*   **Select Several Episodes** — Select on a show's page turns the list into checkboxes. Mark any set Played or Unplayed, or Hide or Unhide them together. Select All respects the filters you have on.
+*   **Undo for Bulk Actions** — Every bulk and multi-select action leaves an Undo on the show's page for 30 days, even after you close the app. Undo puts each episode back exactly as it was, partial positions included. **Unhide All Episodes** restores a show's hidden back catalogue in one step. "Hide Older Episodes" is now called **Hide All Unplayed Episodes**, because that is what it always did. Confirmations now count only the episodes that will actually change.
+*   **Hiding Is No Longer Playing** — Hiding an episode used to mark it played, so a new 360-episode subscription said "357 played" straight away. Those episodes showed up as played in counts, the app badge, filters, and stats. Hiding now only hides. Affected libraries are repaired once, automatically. The repair only clears played marks you provably never made.
+*   **A Real Downloads Screen** — Downloaded episodes can finally be played from Downloads. Group them by show, by download date, or by size. Total size and Delete All are in the toolbar menu. Open Downloads from the Library toolbar or add it as a tab.
+*   **Library Sort** — Sort your podcasts Custom, A–Z, Recently Updated, or Most Unplayed. Your hand-arranged Custom order is never overwritten by trying the others.
+*   **Play from Any Row** — Every episode row has a play button next to download: it picks up where you left off, and starts a finished episode from the beginning. A new button in the full player opens Up Next without leaving it.
+*   **Clip Links** — A shared link with both a start and an end time opens with a Play Clip button. Playback pauses by itself at the end, then you can replay the clip or keep listening. Finishing a clip never marks the episode played or moves Up Next along.
+*   **Group Icons** — Renaming a podcast group opens a sheet with eighteen icons to choose from. VoiceOver names each icon.
+*   **Floating Mini Player** — The mini player is now a rounded bar floating above the tab bar, on every iOS version and on the Mac.
+*   **Liquid Glass on iOS 27** — Glass Style now works with iOS 27's Liquid Glass tint slider instead of competing with it. On iPhones running iOS 27 it offers Classic, Glass, and High Contrast Glass, and the mini player drops its extra dimming layer so it matches the tab bar. iOS 26 and the Mac are unchanged.
+
+### 🎚️ Playback & Audio
+*   **Per-Show Playback Speed** — Set a show's speed in its Listening Profile; every other show uses the new **Default Playback Speed** in Settings → Playback, which keeps your current speed. Changing speed from the player only affects what's playing now. Before, nudging one show to 1.5× changed every show. The player always shows the speed you're actually hearing.
+*   **Trim Silence That Trims** — In earlier versions the switch did nothing you could hear. Pauses longer than about half a second now play at three times your speed, up to 5×, and your speed returns as soon as speech resumes. The ordinary gaps between phrases are left alone.
+*   **Volume Boost** — For shows where one voice is much quieter than the other. It brings quiet passages up toward loud ones rather than turning everything up. It has a hard ceiling, so it can't distort.
+*   **Voice Boost** — Makes voices clearer. It cuts low rumble such as traffic or air conditioning, lifts the range where consonants sit, and evens out speech slightly. Subtle by design, and it can't clip.
+*   **Normalize Loudness** — Keeps the volume steady between a quiet show and a loud one, and between a quiet guest and the host. It adjusts gradually over seconds, so speech never pumps, and holds its level through pauses.
+*   **Where the Effects Apply** — Each effect can be set per show in its Listening Profile, with a default in Settings → Playback. They aren't available on Apple Watch, in the web player, or on live or HLS streams, which play normally without processing.
+*   **When an Episode Counts as Finished** — A new setting under Skip Outro sets how close to the end counts as finished. The default is one minute; set it to zero to turn it off. It never shortens the audio. Pressing next past that point now marks the episode played, on every account type, though never before 80% of the episode. Skip Outro on the last episode in Up Next also counts, and History's "episodes finished" uses the same rule.
+
+### 🔄 Sync & Reliability
+*   **Episodes Finished in Other Apps Leave Up Next** — On Nextcloud and gpodder.net, an episode finished in another app is now removed from Up Next: when the app opens, when the episode changes, and after every sync. Before, it stayed until you played it, played a few seconds, and skipped. The episode that's playing is never removed. **After updating, Up Next episodes already marked played leave on the first sync.**
+*   **Finishes Show Up Sooner** — Other apps' listening history is fetched before feeds refresh, so their finishes appear within moments of opening YourPods, and a new episode you already finished elsewhere isn't auto-queued. On Nextcloud, YourPods also checks the last 72 hours, because apps like AntennaPod upload in batches hours later. On iPhone and iPad, reopening the app now runs a quick played-state check.
+*   **YourPods Stops Overwriting Other Apps** — A paused episode used to re-send its position about once a minute, each time stamped as new. On Nextcloud and gpodder.net that beat a later finish from another app. A pause is now sent once, stamped with the moment you paused, and nothing is sent after an episode is marked played. One trade-off: if the app is closed mid-listen, up to the last minute of progress waits on the device until you next play, pause, or seek.
+*   **Mark as Unplayed, Both Ways** — Nextcloud's gPodder Sync app doesn't keep the standard "unplayed" signal, so YourPods now sends one it does keep. A mark-unplayed made in another app now clears the episode here too, unless Conflict Resolution is Always Device. Pressing Play on a finished episode takes its finished mark off and tells your other devices.
+*   **Old History Can't Beat New Progress** — Nextcloud and gpodder.net send times without a time zone, and YourPods read them as "right now". A position from years ago could overwrite one from a minute ago, or raise a false conflict. Those times are now read as UTC, and an unreadable time counts as oldest.
+*   **No More Skipped Changes** — YourPods now only uses the sync checkpoint the server sends. Before, it guessed — sometimes from another device's fast clock — and skipped subscription changes and listening progress from other devices. A podcast the server no longer lists now leaves your library, with its downloads and positions kept. Settings → Force Pull from Server re-reads your whole history.
+*   **gpodder.net Device Fix** — If you'd changed your Device ID, playing something before the first sync could register a device named `yourpods-ios` and stop subscriptions from syncing for that session. Before removing a `yourpods-ios` device on gpodder.net, check your Device ID: if it reads `yourpods-ios`, that device is yours and holds your subscriptions.
+*   **Partly Played Stays Partly Played** — An episode paused partway through no longer flips to played after a sync because its stored length was too short. A finish from another app now counts even when the feed overstates the episode's length. Leaving an episode records where you left it. Marking an episode played on a show that publishes no length no longer resets its position to zero on your other devices.
+*   **Fewer Conflicts, Answers That Stick** — The conflict sheet no longer asks you to choose between this device and itself, or labels your own position "Other Device". Your answer is now queued and retried until the server confirms it. With Server Wins, a nearly finished episode from another app no longer jumps to its last seconds. Pull-to-refresh on All Recent Episodes and Siri's "Check for new episodes" now follow your Conflict Resolution setting.
+*   **Sync That Doesn't Stall** — A sync cut short by leaving the app, or by iOS ending a background refresh, no longer counts as done and blocks the next one for five minutes. The sync error banner names the real problem instead of "cancelled".
+*   **Your Library Is Never Thrown Away by Mistake** — If YourPods couldn't open its library at launch, for example when iOS started it in the background before the first unlock after a restart, it deleted the library as corrupt. Now only a library that is provably corrupt is ever reset.
+*   **Notes Save Safely** — Notes are written with the same crash protection as the rest of the library. If a note can't be saved, the sheet stays open and says so, and Siri's Bookmark This Moment tells you instead of confirming. Deleted notes no longer come back.
+*   **OPML Import Keeps Your Folders** — Importing an OPML file only put the first podcast of each folder into its group; every other podcast landed outside. All of them go in their folder now, and nested folders become groups of their own. To fix an earlier import, import the same file again. Nothing is duplicated, but the file's per-show speed and skip settings are applied again.
+*   **Moved Feeds Keep Working** — A podcast whose feed moved no longer stops updating, or disappears from your library for good when a save is interrupted.
+
+### 🚗 CarPlay & Apple Watch
+*   **Choose Your CarPlay Controls** — Pick three controls for CarPlay's Now Playing screen, in your own order, from eight: playback speed, previous and next chapter, mark played, Trim Silence, Volume Boost, favorite, and sleep timer. Speed is one button that shows the current rate and steps through speeds. CarPlay's More button lists the rest, with a back button. Settings → Appearance → CarPlay.
+*   **New in the Car** — Mark Played advances to the next episode just as it does on the phone. Favorite, Volume Boost, and a sleep timer (5, 15, 30, or 60 minutes) are reachable while driving for the first time. Tapping the podcast name on Now Playing opens the show.
+*   **CarPlay in Your Language** — Every CarPlay tab, heading, status line, empty state, and button label was English whatever your phone's language. All of it is now translated, with button labels shortened to fit where needed.
+*   **CarPlay Stays Where You Left It** — Auto-advancing or a background sync no longer throws you back to the tab bar. Up Next shows reorders and positions synced from other devices. Tapping an Up Next row resumes from the live position, not one captured when the list was drawn.
+*   **CarPlay Lists Match the Phone** — CarPlay now honours Hide Played and leaves out hidden episodes. Hides and unhides reach CarPlay and Apple Watch straight away.
+*   **CarPlay Fixes** — Tapping two episodes in quick succession no longer quits the app mid-drive. Replaying a finished episode starts it from the beginning instead of marking it finished again a second later. Chapter buttons are disabled on episodes without chapters. List artwork loads at row size, with an 8-second limit on weak connections.
+*   **Watch Artwork** — Episodes without their own image now show the podcast's artwork on Apple Watch, and a broken image falls back to it instead of a blank square. Now Playing keeps its artwork when the next episode starts. Covers are decoded at display size, so a huge one can't exhaust the watch's memory.
+*   **Watch Downloads** — A failed download, such as a server's "not found" page, was saved and played in place of the episode from then on. Now only a successful download is kept. Progress and mark-as-played from the watch keep the time they actually happened, even when they reach the iPhone hours later.
+
+### 🛡️ Privacy & Security
+*   **Private Feed Passwords Stay Private** — The username and password for a private feed were sent on to any server the feed or its audio redirected to, often several tracking companies per episode. YourPods now sends them only to the server you gave them to, never over a downgraded unencrypted connection. If a feed's audio is hosted elsewhere and that host refuses to serve it, you get a retryable playback error instead.
+*   **One Fixed User-Agent** — Streaming used to identify as generic AppleCoreMedia, while downloads carried a string that changed with every build. Every request now sends the same fixed identifier, `YourPods/1.0 (+https://yourpods.app/; iOS podcast app)`, with macOS and Apple Watch variants. The app's version is never sent to podcast hosts, so they can't use it to single you out.
+*   **P3 Strips More** — Privacy Preserving Playback now also removes a family of per-request advertising parameters left on the final audio address.
+*   **P3 Says What It Does** — The P3 screen, the per-show Privacy setting, and the App Store description no longer claim P3 bypasses dynamic ad insertion. It never did. P3 removes tracking redirects; it is not an ad blocker.
+*   **P3 on Handed-Over Episodes** — On YourPods Cloud accounts, an episode picked up from another device, or rebuilt by Up Next sync, played with P3 off and without its chapters. Both are now kept, using your per-show or global setting.
+
+### 🚀 Performance
+*   **Faster Feed Refresh** — Ten feeds load at once continuously, so one slow feed no longer holds up the rest, and a dead host is dropped after 30 seconds instead of 60. Background refreshes and cold launches skip feeds that haven't changed, because YourPods now remembers them across restarts.
+*   **Nextcloud Notes Sync Sends Only What Changed** — Each sync used to upload every note you'd ever written, one request at a time. Now only edited notes go up, matched by content rather than timestamp.
+*   **No More Whole-Library Scans** — Saving your position during playback, opening shared links, Siri's play commands, Apple Watch progress updates, and the post-sync Up Next cleanup each read your whole library. Now each one finds just the episode it needs. That also stops iOS killing long background listening sessions.
+*   **Smoother Screens** — A podcast's page sorts its episodes once per update instead of eighteen times. Download progress redraws just its row, and the mini player and Up Next no longer rebuild on every playback tick.
+*   **Artwork Off the Main Thread** — Artwork is read and decoded in the background at a bounded size, so scrolling past huge covers doesn't hitch. Skipping quickly no longer leaves a placeholder or the previous episode's image in the mini player.
+*   **Snappier Launch and Play** — Claiming the audio system no longer blocks the interface at launch, on play, or between episodes.
+*   **Now Playing Widget Battery** — The widget prepared 24 copies of itself, each with its own artwork, every time an episode played. It now prepares one, and its progress bar moves continuously instead of in 30-second steps.
+
+### ♿ Accessibility & Localization
+*   **VoiceOver Hears the Selection** — The playback speed grid, the Library filter row, and the Glass Style picker now announce which option is selected. Six icon-only toolbar buttons now have names: Add Podcast, View Options, Close Player, Refresh, New Group, and Export Notes. In Icon Only mode, tabs announce their real names.
+*   **More of the App in Your Language** — 66 pieces of text that skipped translation now appear in German, Spanish, French, Italian, and Dutch, including bulk-select controls, the Siri command list, swipe actions, and download menus. Playback, account, and sync errors are translated too, including on the Lock Screen and in CarPlay. New-episode notifications use each language's plural rules.
+
+### 🖥️ Mac
+*   **Mac Stability** — Opening Chapters or the Transcript on the Mac quit the app every time. So did opening the full player, first-run setup, profile switching, adding a profile, and the sync-conflict prompt. All of them open normally now.
+*   **iPad App on a Mac** — Every switch back to the window ran a full sync. Now a full sync runs at most once a minute, and other switches just ask what's playing, so handoff from your iPhone stays instant.
+*   **Narrow Windows** — Recently Updated no longer draws over the section below it in a narrow Mac window, Split View, or Stage Manager.
+
+### 🐛 Bug Fixes
+*   "Remove downloads after 1 week / 1 month" now actually removes them; it never worked in any earlier version. To avoid emptying your library at once, every existing download gets its full week or month from this update
+*   Playback recovers by itself when iOS restarts its audio system, which often happens around Siri or a spoken notification. You no longer have to force-quit to get sound back
+*   A dead stream stops after five attempts with "Playback failed" instead of retrying forever, and a single dropout shows "Reconnecting…" instead of failing early. A pending retry no longer restarts audio you paused, stopped, or switched away from, or that the sleep timer ended
+*   Tapping an episode while another is loading always plays the one you tapped, and starting an episode during a sync can no longer mix two episodes' audio and details
+*   Skip forward and back no longer jump to the start of an episode whose length isn't known yet
+*   A failed download offers Retry Download instead of spinning forever
+*   Password-protected feeds: Up Next downloads and playback keep the sign-in after a relaunch, and an interrupted download resumes at next launch. A refused download is never saved as the episode, and earlier ones repair themselves
+*   Episodes shorter than a show's Skip Outro setting play instead of being skipped and marked played instantly
+*   In Progress shows only started, unfinished episodes. Downloaded and In Progress no longer list shows that open to an empty page, and Unplayed includes episodes from feeds without usable dates
+*   Play Next on an episode already in Up Next moves it to the top, and marking the playing episode played from the Library's Episodes view advances like everywhere else
+*   Episodes added from search keep their feed identity, so their downloads, played state, and Up Next entries are recognised
+*   Episodes synced from another device show their chapters in the player, not only in Episode Details. A chapters or transcript server's error page is no longer cached for a day
+*   Titles from hosts such as libsyn no longer show "&amp;"; existing titles correct themselves when the feed next changes
+*   A feed with an impossibly long duration or chapter time no longer crashes every refresh
+*   Episode rows on small iPhones no longer break their date line into a column of single letters
+*   The "Queue Sync Strategy" setting, which was never connected to anything, has been removed
+
+### ☁️ YourPods Cloud (optional)
+*   **Nothing here affects gPodder, Nextcloud, or Vault Mode** — These are fixes for the optional YourPods Cloud account. Everything above works without one.
+*   **Requests That Now Arrive** — On Free Sync and Pro alike, several requests were sent in a form the server didn't read. Hides and unhides, iPhone listening for Stats, Change Password, sync-profile renames, and the listening history uploaded when you first connect an existing library all arrive now. Server times with fractional seconds are read correctly, so old positions no longer overwrite new ones.
+*   **Up Next and Handoff (Pro)** — Play Next keeps its place on your other devices. A fresh install can no longer empty the account's queue. When another device takes over, the episode you were paused on goes back to the top of Up Next instead of vanishing, and a paused episode no longer jumps to one from days ago.
+*   **Notes and Groups (Pro)** — Notes written on iPhone no longer appear twice, and libraries of more than 50, 200, or 1,000 notes now sync in full. The newer edit or delete wins. Podcast groups are no longer wiped by sync, and keep their order and icons on other devices.
+*   **Settings (Pro)** — Resetting a show's setting to Default now sticks on other devices. Settings sync no longer stops entirely when it meets a setting this version doesn't know. A Free account no longer repeatedly uploads what only Pro syncs.
+*   **What Pro Syncs This Release** — Arranging Home, the tab bar, Quick Actions, and CarPlay controls is free on every device. Pro also carries them, plus favorites, per-show audio effects, and episode order, between your devices.
+
+### 📱 Platform & Requirements
+*   **macOS 26 or later** — The Mac app now needs macOS 26, up from macOS 14. Macs on macOS 14 or 15 keep the version they have.
+*   **iOS 18 and watchOS 10** — Unchanged.
+*   **Home, tab bar, Quick Actions, and CarPlay layouts** — Arranged on iPhone and iPad.
+
+---
+
 # What's New in Version 26.8.0
 
 **August 2026** — Timestamped episode notes you can export anywhere, chapters read straight from the audio file, a Now Playing widget with real controls, five new languages, and sync that stops losing your place.

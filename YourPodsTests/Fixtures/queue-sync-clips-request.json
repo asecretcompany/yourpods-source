@@ -1,0 +1,120 @@
+{
+  "endpoint": "POST /api/yourpods/queue/sync",
+  "contract": "SYNC_CONTRACT.md §1 rule 6, §4",
+  "note": "A whole clip-aware push of one episode: the episode's own row, a moment row, a topic row, in that order. 'clips': true and 'topics': true declare that the client draws, plays and finishes clip and topic rows (§10.9, §10.11); a push with the flags replaces them, and 'topics': true without 'clips': true is 400 invalid body. A clip-aware push SHOULD carry baseVersion, the version of the queue the client just pulled, with items taken from that queue, because a clip row has no tombstone: a stale push without one re-inserts a clip the user has since removed or finished (a stale one with it answers 409). Every row repeats the episode's own fields, as the client that added the clip sent them. The server copies each clip's range, title and, for a topic, its parts from its own moment or topic, never from this body: it reads only clip.id, so the title, startSec, endSec and parts written here are what the client holds from its pull and a push cannot change them. (The test that drives this file seeds an account whose moment and topic carry these ids but a different title and range, and reads those back.) The clip key is present on a clip row only, never 'clip': null, and the episode's own row has none. 'parts' is present on a topic row only, never on a moment row and never null; the topic's startSec is its first part's start and its endSec its last part's end, the outer bounds and never a range to play (a client plays the parts, in order). The id's prefix must match what it resolves to: 'ultra-moment:' names a moment and carries no parts, 'ultra-topic:' names a topic and carries parts; a mismatch is dropped as clip_not_found. This endpoint's per-item parser reads both casings for the episode fields (see queue-sync-request.json), but inside 'clip' it reads only 'id', so the clip object has no snake_case spelling: this file is camelCase only, has no legacySnake, and is not in the casing guard. The ids are placeholders for an account's own moment and topic. canonicalUnknownClip is the same push with a fourth row, a moment row of another episode whose id names no moment of this account and no row is queued under that episodeUrl and id (§1 rule 6 keeps the stored row of an episode that was made again): the server stores the first three and reports the fourth in droppedItems with reason clip_not_found, as queue-sync-clips-response.json shows; queue-clips-response.json is the GET /queue answer after the canonical push.",
+  "canonical": {
+    "baseVersion": 7,
+    "clips": true,
+    "topics": true,
+    "items": [
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 0
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 1,
+        "clip": {
+          "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57",
+          "title": "Lasers in, fusion out",
+          "startSec": 300,
+          "endSec": 360
+        }
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 2,
+        "clip": {
+          "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31",
+          "title": "The suite that never ran",
+          "startSec": 100,
+          "endSec": 2000,
+          "parts": [
+            { "startSec": 100, "endSec": 400 },
+            { "startSec": 1700, "endSec": 2000 }
+          ]
+        }
+      }
+    ]
+  },
+  "canonicalUnknownClip": {
+    "baseVersion": 7,
+    "clips": true,
+    "topics": true,
+    "items": [
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 0
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 1,
+        "clip": {
+          "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57",
+          "title": "Lasers in, fusion out",
+          "startSec": 300,
+          "endSec": 360
+        }
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 2,
+        "clip": {
+          "id": "ultra-topic:c1a7e0b2-5d3f-4a96-b8e4-7f2a9d6c4b31",
+          "title": "The suite that never ran",
+          "startSec": 100,
+          "endSec": 2000,
+          "parts": [
+            { "startSec": 100, "endSec": 400 },
+            { "startSec": 1700, "endSec": 2000 }
+          ]
+        }
+      },
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/411.mp3",
+        "episodeGuid": "ep-411",
+        "title": "411: No stated length",
+        "podcastTitle": "The Long Road",
+        "artUrl": "https://cdn.example.com/long-road.jpg",
+        "sortOrder": 3,
+        "clip": {
+          "id": "ultra-moment:f0b8a3d6-1c27-4e95-9a4b-6d3e8c1f5a72",
+          "title": "The part that was made again",
+          "startSec": 30,
+          "endSec": 90
+        }
+      }
+    ]
+  }
+}

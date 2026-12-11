@@ -1,0 +1,11 @@
+{
+  "endpoint": "POST /api/yourpods/sync-conflicts/resolve-all",
+  "contract": "SYNC_CONTRACT.md §1.6 (rule 6; Request shapes: the vocabulary)",
+  "note": "One answer applied to every pending conflict: strategy is \"local\" or \"server\" (§1.6 names that vocabulary; \"device\" is accepted as a third spelling of \"local\"). The only key is one word, so there is no casing axis and legacySnake is the same body as canonical (the subscriptions-add-request.json precedent): the guard's entry proves the server takes this body and applies it, not that it reads both casings. The key name `strategy` is not written in SYNC_CONTRACT: it is what iOS sends (ProResolveAllConflictsRequest) and what the handler reads. The handler also reads `resolution` when `strategy` is empty (an older name for the field); this fixture does not pin that. The guard seeds a stored conflict whose local side (828) differs from the playback row (2167.4), so \"local\" must move the position to 828 and clear the conflict (rule 6), and the entry cannot pass by writing nothing.",
+  "canonical": {
+    "strategy": "local"
+  },
+  "legacySnake": {
+    "strategy": "local"
+  }
+}

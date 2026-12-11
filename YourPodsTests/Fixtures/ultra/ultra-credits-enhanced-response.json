@@ -1,0 +1,16 @@
+{
+  "balance": 1934,
+  "allowance": 2000,
+  "periodStart": "2026-10-01T09:00:00Z",
+  "refillAt": "2026-11-01T09:00:00Z",
+  "creditsPerMinute": 1.1,
+  "cacheHitFraction": 0.2,
+  "minCharge": 0,
+  "defaultEstimateMin": 60,
+  "supportedLanguages": ["en"],
+  "enhancedShares": {
+    "limit": 3,
+    "used": 1,
+    "resetsAt": "2026-11-01T09:00:00Z"
+  }
+}

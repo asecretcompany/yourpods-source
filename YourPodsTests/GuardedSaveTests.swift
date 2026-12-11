@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import os
 @testable import YourPods
 
 /// TDD tests for guarded ModelContext.save() in EpisodeActionSyncService.
@@ -19,8 +20,8 @@ final class GuardedSaveTests: XCTestCase {
     private var context: ModelContext!
     private let testProfileId = "guarded-save-test"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -28,11 +29,11 @@ final class GuardedSaveTests: XCTestCase {
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -48,7 +49,7 @@ final class GuardedSaveTests: XCTestCase {
     // MARK: - Helpers
     
     private func makeService(
-        storeHealthCheck: @escaping () -> Bool = { true }
+        storeHealthCheck: @escaping @Sendable () -> Bool = { true }
     ) -> EpisodeActionSyncService {
         let svc = EpisodeActionSyncService(
             modelContext: context,
@@ -193,9 +194,9 @@ final class GuardedSaveTests: XCTestCase {
         insertPodcast(url: "https://example.com/pod2", episodeCount: 2)
         insertPodcast(url: "https://example.com/pod3", episodeCount: 2)
         
-        var checkCount = 0
+        let checkCount = OSAllocatedUnfairLock(initialState: 0)
         let service = makeService(storeHealthCheck: {
-            checkCount += 1
+            checkCount.withLock { $0 += 1 }
             return true
         })
         
@@ -204,7 +205,7 @@ final class GuardedSaveTests: XCTestCase {
             cooperative: false
         )
         
-        XCTAssertGreaterThanOrEqual(checkCount, 1,
+        XCTAssertGreaterThanOrEqual(checkCount.withLock { $0 }, 1,
                        "Store health check must be called at least once (initial gate)")
     }
     

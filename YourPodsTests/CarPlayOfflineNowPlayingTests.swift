@@ -9,11 +9,22 @@ import MediaPlayer
 /// which is what CPNowPlayingTemplate renders.
 @MainActor
 final class CarPlayOfflineNowPlayingTests: XCTestCase {
+    private var managers: [AudioManager] = []
 
     override func setUp() async throws {
         // Now Playing center is process-global — start each test clean so
         // artwork/timing assertions can't pass on a previous test's leftovers.
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    override func tearDown() async throws {
+        // AVPlayer error callbacks can otherwise publish to the shared Now Playing center
+        // after this test returns and overwrite the next test's artwork.
+        let artworkTasks = managers.compactMap(\.testableArtworkResolutionTask)
+        for manager in managers { manager.stop() }
+        for task in artworkTasks { await task.value }
+        managers.removeAll()
+        try await super.tearDown()
     }
 
     /// Test QueueItem pointing at an unreachable host (fails fast, no real audio).
@@ -41,8 +52,14 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
         return item
     }
 
-    private func makeOfflineManager() -> AudioManager {
+    private func makeManager() -> AudioManager {
         let manager = AudioManager()
+        managers.append(manager)
+        return manager
+    }
+
+    private func makeOfflineManager() -> AudioManager {
+        let manager = makeManager()
         manager.networkMonitor = MockNetworkMonitor(isConnected: false)
         return manager
     }
@@ -164,19 +181,19 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
     /// Terminal failure (recovery exhausted) must also clear isBuffering and
     /// surface the failure text.
     func test_enterPlaybackFailedState_clearsBuffering_andSurfacesError() {
-        let manager = AudioManager()
+        let manager = makeManager()
         manager.currentItem = makeTestItem()
         manager.isBuffering = true
 
         manager.enterPlaybackFailedState()
 
         XCTAssertFalse(manager.isBuffering)
-        XCTAssertEqual(manager.errorMessage, "Playback failed. Check your connection.")
-        XCTAssertTrue(manager.nowPlayingStatusSubtitle.contains("Playback failed"),
+        XCTAssertEqual(manager.errorMessage, PlaybackErrorCopy.playbackFailed)
+        XCTAssertTrue(manager.nowPlayingStatusSubtitle.contains(PlaybackErrorCopy.playbackFailed),
                       "got: \(manager.nowPlayingStatusSubtitle)")
     }
 
-    // MARK: - I1: error/offline screen must publish a PAUSED rate (0) even if isPlaying is still true
+    // MARK: - Error/offline screen must publish a PAUSED rate (0) even if isPlaying is still true
 
     /// Clearing `isBuffering` (for an honest subtitle) leaves `isPlaying`
     /// true, and a paused-by-failure stall may never emit a rate=0 KVO — so the
@@ -190,14 +207,46 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
         typealias A = AudioManager
         // healthy, actively playing → real rate
         XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: false, errorMessage: nil, playbackRate: 1.5), 1.5)
-        // offline error, isPlaying still true → paused (THE I1 FIX)
-        XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: false, errorMessage: "No connection. Will retry when network returns.", playbackRate: 1.5), 0.0)
-        // terminal failure, isPlaying still true → paused (THE I1 FIX)
-        XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: false, errorMessage: "Playback failed. Check your connection.", playbackRate: 1.25), 0.0)
+        // offline error, isPlaying still true → paused (THE FIX)
+        // The rule under test is `errorMessage == nil`, so these two cases turn
+        // on the message being *present*, not on what it says. The real copy is
+        // used anyway, to name which failure each line stands for.
+        XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: false, errorMessage: PlaybackErrorCopy.offlineWillRetry, playbackRate: 1.5), 0.0)
+        // terminal failure, isPlaying still true → paused (THE FIX)
+        XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: false, errorMessage: PlaybackErrorCopy.playbackFailed, playbackRate: 1.25), 0.0)
         // buffering a healthy stream → paused ("Connecting…")
         XCTAssertEqual(A.nowPlayingRate(isPlaying: true, isBuffering: true, errorMessage: nil, playbackRate: 1.5), 0.0)
         // genuinely paused → paused
         XCTAssertEqual(A.nowPlayingRate(isPlaying: false, isBuffering: false, errorMessage: nil, playbackRate: 1.5), 0.0)
+    }
+
+    // MARK: - updateNowPlayingProgress must honor the now-playing rate rule
+
+    /// `updateNowPlayingProgress` runs on every position tick (seek / periodic
+    /// timer), independently of `updateNowPlayingInfo` and
+    /// `updateNowPlayingPlaybackState`. It must gate the published rate through
+    /// `nowPlayingRate` too, or a tick that lands during a stall re-publishes
+    /// rate=playbackRate right after the playback-state update correctly
+    /// published rate=0 — a creeping "playing" progress bar under "No
+    /// connection" on the very next tick. Read back via NSNumber, not `as?
+    /// Float`/`as? Double` — MPNowPlayingInfoCenter's NSNumber bridging makes
+    /// a direct cast unreliable.
+    func test_updateNowPlayingProgress_publishesZeroRate_whenBufferingDespiteIsPlaying() {
+        let manager = makeManager()
+        let item = makeTestItem()
+        manager.currentItem = item
+        // Seed a live nowPlayingInfo dict first — updateNowPlayingProgress
+        // merges into the existing dict and no-ops if none exists yet.
+        manager.testableUpdateNowPlayingInfo(for: item)
+        manager.isPlaying = true
+        manager.isBuffering = true
+        manager.playbackRate = 1.5
+
+        manager.testableUpdateNowPlayingProgress()
+
+        let rate = (MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.floatValue
+        XCTAssertEqual(rate, 0.0,
+                       "buffering must publish rate=0 even though isPlaying is still true")
     }
 
     // MARK: - Artwork fallback chain
@@ -239,6 +288,10 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
     /// Scenario: offline in the garage — the per-episode art URL is unreachable,
     /// but the podcast logo sits in the disk cache from normal app browsing.
     /// The Now Playing screen must show the cached logo.
+    ///
+    /// Re-pinned: the logo used to arrive through a synchronous disk read in the seed. The seed now reads
+    /// memory only, so it arrives from the off-main async load instead; the polled
+    /// expectation below is the contract (the logo still arrives), the synchronous part is no longer promised.
     func test_playEpisode_offline_appliesDiskCachedPodcastLogo_whenEpisodeArtUnreachable() async {
         let logoKey = "https://cached.example/logo-\(UUID().uuidString).jpg"
         ImageCacheStore.shared.saveToDisk(image: solidImage(side: 10), key: logoKey)
@@ -259,6 +312,408 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
             return art.bounds.size == CGSize(width: 10, height: 10)
         }, object: nil)
         await fulfillment(of: [logoApplied], timeout: 10)
+    }
+
+    private actor ParkedArtworkDownloads {
+        private var pending: [String: [CheckedContinuation<Data?, Never>]] = [:]
+        private var closed = false
+        private(set) var requests: [String] = []
+        private(set) var cancellations: [String] = []
+
+        func download(_ url: URL) async -> Data? {
+            guard !closed else { return nil }
+            let key = url.absoluteString
+            requests.append(key)
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { pending[key, default: []].append($0) }
+            } onCancel: {
+                Task { await self.recordCancellation(key) }
+            }
+        }
+        private func recordCancellation(_ key: String) { cancellations.append(key) }
+        func finish(_ key: String, data: Data?) {
+            let continuations = pending.removeValue(forKey: key) ?? []
+            continuations.forEach { $0.resume(returning: data) }
+        }
+        func close() {
+            closed = true
+            let continuations = pending.values.flatMap { $0 }
+            pending.removeAll()
+            continuations.forEach { $0.resume(returning: nil) }
+        }
+    }
+
+    // Concurrency-safety: the lock protects every read and mutation of the counters and writes.
+    private final class ArtworkMeasurement: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _requests = 0
+        private var _decodes = 0
+        private var _writes: [String] = []
+        var snapshot: (requests: Int, decodes: Int, writes: [String]) {
+            lock.withLock { (_requests, _decodes, _writes) }
+        }
+        func request() { lock.withLock { _requests += 1 } }
+        func decode(_ data: Data) -> PlatformImage? {
+            lock.withLock { _decodes += 1 }
+            return ImageCacheStore.downsampledImage(from: data, maxPixelSize: ImageCacheStore.maxPixelSize)
+        }
+        func write(_ key: String) { lock.withLock { _writes.append(key) } }
+    }
+
+    private func waitForArtwork(_ condition: @escaping () async -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while !(await condition()) {
+            if Date() >= deadline { return false }
+            await Task.yield()
+        }
+        return true
+    }
+
+    private func parkedArtworkIO(_ downloads: ParkedArtworkDownloads, measurement: ArtworkMeasurement) -> AudioManager.NowPlayingArtworkIO {
+        AudioManager.NowPlayingArtworkIO(
+            diskImage: { _ in nil },
+            download: { url in measurement.request(); return await downloads.download(url) },
+            decode: { measurement.decode($0) },
+            saveRawBytes: { _, key in measurement.write(key) })
+    }
+
+    func test_repeatedArtworkUpdates_shareOneRequest_andApplyToLatestUpdate() async {
+        let url = "https://artwork.example/\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let item = makeTestItem(id: "coalesced", artworkUrl: url, fallbackArtworkUrl: url)
+        manager.currentItem = item
+        defer { ImageCacheStore.shared.cache.removeObject(forKey: url as NSString) }
+
+        manager.testableUpdateNowPlayingInfo(for: item)
+        guard let task = manager.testableArtworkResolutionTask, let runID = manager.testableArtworkResolutionRunID else {
+            XCTFail("Expected owned artwork resolution")
+            await downloads.close()
+            return
+        }
+        let started = await waitForArtwork { await downloads.requests.count == 1 }
+        XCTAssertTrue(started)
+        guard started else {
+            await downloads.close()
+            await task.value
+            return
+        }
+        manager.testableUpdateNowPlayingInfo(for: item)
+        XCTAssertEqual(manager.testableArtworkResolutionRunID, runID, "repeated updates must retain the owned run")
+        await downloads.finish(url, data: TestImageFactory.makePNG(size: 19))
+        await task.value
+        let requestCount = await downloads.requests.count
+        XCTAssertEqual(requestCount, 1, "repeated updates must share the parked request")
+        let counts = measurement.snapshot
+        XCTAssertEqual(counts.requests, 1)
+        XCTAssertEqual(counts.decodes, 1)
+        XCTAssertEqual(counts.writes, [url])
+        let applied = await waitUntil { manager.currentArtworkKind == .episode }
+        XCTAssertTrue(applied, "the shared result must apply for the newest update")
+        let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertEqual(artwork?.bounds.size, CGSize(width: 19, height: 19))
+    }
+
+    func test_sharedArtworkRequest_usesLatestEpisodeArtworkClassification() async {
+        let url = "https://artwork.example/classification-\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let first = makeTestItem(id: "classification", artworkUrl: nil, fallbackArtworkUrl: url)
+        let latest = makeTestItem(id: first.id, artworkUrl: url)
+        manager.currentItem = first
+        defer { ImageCacheStore.shared.cache.removeObject(forKey: url as NSString) }
+        manager.testableUpdateNowPlayingInfo(for: first)
+        guard let task = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected owned artwork resolution")
+            await downloads.close()
+            return
+        }
+        let started = await waitForArtwork { await downloads.requests.contains(url) }
+        XCTAssertTrue(started)
+        guard started else {
+            await downloads.close()
+            await task.value
+            return
+        }
+        manager.currentItem = latest
+        manager.testableUpdateNowPlayingInfo(for: latest)
+        await downloads.finish(url, data: TestImageFactory.makePNG(size: 21))
+        await task.value
+        let applied = await waitUntil { manager.currentArtworkKind == .episode }
+        XCTAssertTrue(applied, "the shared image is episode artwork under the latest metadata")
+        let requests = await downloads.requests
+        XCTAssertEqual(requests.filter { $0 == url }.count, 1)
+    }
+
+    func test_replacingWithCachedArtwork_cancelsOldRequest_andRetainsNewImage() async {
+        let oldURL = "https://artwork.example/old-\(UUID().uuidString).png"
+        let newURL = "https://artwork.example/new-\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let old = makeTestItem(id: "cached-replacement", artworkUrl: oldURL)
+        let new = makeTestItem(id: old.id, artworkUrl: newURL)
+        manager.currentItem = old
+        ImageCacheStore.shared.cache.setObject(solidImage(side: 23), forKey: newURL as NSString)
+        defer {
+            ImageCacheStore.shared.cache.removeObject(forKey: oldURL as NSString)
+            ImageCacheStore.shared.cache.removeObject(forKey: newURL as NSString)
+        }
+        manager.testableUpdateNowPlayingInfo(for: old)
+        guard let task = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected owned artwork resolution")
+            await downloads.close()
+            return
+        }
+        let started = await waitForArtwork { await downloads.requests.contains(oldURL) }
+        XCTAssertTrue(started)
+        guard started else {
+            await downloads.close()
+            await task.value
+            return
+        }
+        manager.currentItem = new
+        manager.testableUpdateNowPlayingInfo(for: new)
+        let cancelled = await waitForArtwork { await downloads.cancellations.contains(oldURL) }
+        XCTAssertTrue(cancelled, "cached replacement must cancel the obsolete request")
+        await downloads.finish(oldURL, data: TestImageFactory.makePNG(size: 9))
+        await task.value
+        let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertEqual(artwork?.bounds.size, CGSize(width: 23, height: 23))
+        let writes = measurement.snapshot.writes
+        XCTAssertFalse(writes.contains(oldURL))
+    }
+
+    func test_chapterArtwork_cancelsPendingEpisodeArtwork_andKeepsPriority() async throws {
+        let url = "https://artwork.example/chapter-\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let item = makeTestItem(id: "chapter-priority", audioUrl: "https://example.com/\(UUID().uuidString).mp3", artworkUrl: url)
+        manager.currentItem = item
+        let key = try XCTUnwrap(ChapterArtworkStore.store(imageData: TestImageFactory.makePNG(size: 11), audioUrl: item.audioUrl, index: 0))
+        defer {
+            ImageCacheStore.shared.removeFromDisk(key: key)
+            ImageCacheStore.shared.cache.removeObject(forKey: url as NSString)
+        }
+        manager.testableUpdateNowPlayingInfo(for: item)
+        guard let task = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected owned artwork resolution")
+            await downloads.close()
+            return
+        }
+        let started = await waitForArtwork { await downloads.requests.contains(url) }
+        XCTAssertTrue(started)
+        guard started else {
+            await downloads.close()
+            await task.value
+            return
+        }
+        manager.applyChapterArtwork(key: key, chapterIndex: 0, forItemId: item.id)
+        let cancelled = await waitForArtwork { await downloads.cancellations.contains(url) }
+        XCTAssertTrue(cancelled, "chapter replacement must cancel the episode request")
+        await downloads.finish(url, data: TestImageFactory.makePNG(size: 9))
+        await task.value
+        XCTAssertEqual(manager.currentArtworkKind, .chapter)
+        let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertEqual(artwork?.bounds.size, CGSize(width: 11, height: 11))
+    }
+
+    func test_clearCancelsPendingArtwork_andRejectsLateResult() async {
+        let url = "https://artwork.example/clear-\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let item = makeTestItem(id: "clear-art", artworkUrl: url)
+        manager.currentItem = item
+        defer { ImageCacheStore.shared.cache.removeObject(forKey: url as NSString) }
+        manager.testableUpdateNowPlayingInfo(for: item)
+        guard let task = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected owned artwork resolution")
+            await downloads.close()
+            return
+        }
+        let started = await waitForArtwork { await downloads.requests.contains(url) }
+        XCTAssertTrue(started)
+        guard started else {
+            await downloads.close()
+            await task.value
+            return
+        }
+        manager.testableClearNowPlayingInfo()
+        let cancelled = await waitForArtwork { await downloads.cancellations.contains(url) }
+        XCTAssertTrue(cancelled, "clearing Now Playing must cancel the request")
+        await downloads.finish(url, data: TestImageFactory.makePNG(size: 9))
+        await task.value
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        let writes = measurement.snapshot.writes
+        XCTAssertFalse(writes.contains(url))
+    }
+
+    func test_oldCompletionDoesNotClearNewRequest_andFailureCanRetry() async {
+        let oldURL = "https://artwork.example/old-run-\(UUID().uuidString).png"
+        let newURL = "https://artwork.example/new-run-\(UUID().uuidString).png"
+        let downloads = ParkedArtworkDownloads()
+        let manager = makeOfflineManager()
+        let measurement = ArtworkMeasurement()
+        manager.artworkIO = parkedArtworkIO(downloads, measurement: measurement)
+        let old = makeTestItem(id: "old-item", artworkUrl: oldURL)
+        let new = makeTestItem(id: "new-item", artworkUrl: newURL)
+        manager.currentItem = old
+        defer {
+            ImageCacheStore.shared.cache.removeObject(forKey: oldURL as NSString)
+            ImageCacheStore.shared.cache.removeObject(forKey: newURL as NSString)
+        }
+        manager.testableUpdateNowPlayingInfo(for: old)
+        guard let oldTask = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected old artwork resolution")
+            await downloads.close()
+            return
+        }
+        let oldStarted = await waitForArtwork { await downloads.requests.contains(oldURL) }
+        XCTAssertTrue(oldStarted)
+        guard oldStarted else {
+            await downloads.close()
+            await oldTask.value
+            return
+        }
+        manager.currentItem = new
+        manager.testableUpdateNowPlayingInfo(for: new)
+        guard let newTask = manager.testableArtworkResolutionTask, let newRunID = manager.testableArtworkResolutionRunID else {
+            XCTFail("Expected new artwork resolution")
+            await downloads.close()
+            await oldTask.value
+            return
+        }
+        let newStarted = await waitForArtwork { await downloads.requests.contains(newURL) }
+        XCTAssertTrue(newStarted)
+        guard newStarted else {
+            await downloads.close()
+            await oldTask.value
+            await newTask.value
+            return
+        }
+        let cancelled = await waitForArtwork { await downloads.cancellations.contains(oldURL) }
+        XCTAssertTrue(cancelled)
+        await downloads.finish(oldURL, data: nil)
+        await oldTask.value
+        manager.testableUpdateNowPlayingInfo(for: new)
+        XCTAssertEqual(manager.testableArtworkResolutionRunID, newRunID)
+        let beforeRetry = await downloads.requests.filter { $0 == newURL }.count
+        XCTAssertEqual(beforeRetry, 1, "old completion must not clear the new pending request")
+        await downloads.finish(newURL, data: nil)
+        await newTask.value
+        manager.testableUpdateNowPlayingInfo(for: new)
+        guard let retryTask = manager.testableArtworkResolutionTask else {
+            XCTFail("Expected retry resolution")
+            await downloads.close()
+            return
+        }
+        let retried = await waitForArtwork { await downloads.requests.filter { $0 == newURL }.count > beforeRetry }
+        XCTAssertTrue(retried, "a failed run must be retryable")
+        guard retried else {
+            await downloads.close()
+            await retryTask.value
+            return
+        }
+        await downloads.finish(newURL, data: TestImageFactory.makePNG(size: 17))
+        await retryTask.value
+        let applied = await waitUntil { manager.currentArtworkKind == .episode }
+        XCTAssertTrue(applied)
+    }
+
+    // MARK: - Artwork I/O stays off the main actor
+
+    /// Yields (no sleeping) until `condition` holds or `timeout` passes. Used instead of `XCTNSPredicateExpectation`
+    /// where the condition reads main-actor state: XCTest evaluates an `NSPredicate` block on a queue of its own, and
+    /// a block that touches `AudioManager` there trips Swift 6's dynamic executor check (SIGTRAP, which killed the
+    /// whole test process a few seconds later in a long run).
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() >= deadline { return false }
+            await Task.yield()
+        }
+        return true
+    }
+
+    /// Records, per step, whether it ran on the main thread, and hands back canned bytes.
+    private final class ArtworkIORecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _mainThreadSteps: [String] = []
+        private var _saved: [(Data, String)] = []
+        private var _downloads = 0
+        var mainThreadSteps: [String] { lock.withLock { _mainThreadSteps } }
+        var saved: [(Data, String)] { lock.withLock { _saved } }
+        var downloads: Int { lock.withLock { _downloads } }
+        func note(_ step: String) { if Thread.isMainThread { lock.withLock { _mainThreadSteps.append(step) } } }
+        func recordSave(_ data: Data, _ key: String) { note("save"); lock.withLock { _saved.append((data, key)) } }
+        func recordDownload() { note("download"); lock.withLock { _downloads += 1 } }
+    }
+
+    /// The seed reads memory only. Disk and network are never touched on the main actor.
+    /// A cold 3000x3000 cover used to be decoded in full, JPEG re-encoded and written atomically on the main thread
+    /// (and inserted into the cache at cost 0). Now the disk read, the download, the ImageIO downsample and the
+    /// raw-byte write all run in a detached task; the main actor only applies the result.
+    func test_coldArtwork_isFetchedDecodedAndPersistedOffTheMainThread_storingTheRawBytes() async throws {
+        let url = "https://cold.example/cover-\(UUID().uuidString).png"
+        let cover = TestImageFactory.makePNG(size: 3000)
+        let recorder = ArtworkIORecorder()
+        let manager = makeOfflineManager()
+        manager.artworkIO = AudioManager.NowPlayingArtworkIO(
+            diskImage: { _ in recorder.note("disk"); return nil },
+            download: { _ in recorder.recordDownload(); return cover },
+            saveRawBytes: { data, key in recorder.recordSave(data, key) })
+        let item = makeTestItem(id: "cold-cover", artworkUrl: url)
+        manager.currentItem = item
+        defer { ImageCacheStore.shared.cache.removeObject(forKey: url as NSString) }
+
+        manager.testableUpdateNowPlayingInfo(for: item)
+        let applied = await waitUntil { manager.currentArtworkKind == .episode }
+        XCTAssertTrue(applied, "the cold cover was never applied")
+
+        XCTAssertEqual(recorder.downloads, 1)
+        XCTAssertTrue(recorder.mainThreadSteps.isEmpty, "these steps ran on the main thread: \(recorder.mainThreadSteps)")
+        XCTAssertEqual(recorder.saved.count, 1)
+        XCTAssertEqual(recorder.saved.first?.0, cover, "the raw bytes are persisted as received: no decode and JPEG re-encode")
+        XCTAssertEqual(recorder.saved.first?.1, url)
+        let art = try XCTUnwrap(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
+        XCTAssertLessThanOrEqual(max(art.bounds.width, art.bounds.height), CGFloat(ImageCacheStore.maxPixelSize),
+                                 "a 3000 px cover is downsampled by ImageIO, never held at full resolution")
+        XCTAssertNotNil(ImageCacheStore.shared.cache.object(forKey: url as NSString))
+    }
+
+    /// The synchronous seed reads the in-memory cache only; a cover that is only on disk arrives asynchronously.
+    /// After a cold launch CarPlay may show the branded placeholder for a moment, which is accepted.
+    func test_synchronousSeed_readsMemoryOnly_andADiskCachedCoverArrivesAsynchronously() async throws {
+        let key = "https://cached.example/disk-only-\(UUID().uuidString).jpg"
+        ImageCacheStore.shared.saveToDisk(image: solidImage(side: 13), key: key)
+        ImageCacheStore.shared.cache.removeObject(forKey: key as NSString)
+        defer {
+            ImageCacheStore.shared.removeFromDisk(key: key)
+            ImageCacheStore.shared.cache.removeObject(forKey: key as NSString)
+        }
+        XCTAssertNil(AudioManager.cachedImageSynchronously(key), "a disk-only cover is not read on the calling thread")
+
+        let manager = makeOfflineManager()
+        let item = makeTestItem(id: "disk-only", artworkUrl: key)
+        manager.currentItem = item
+        manager.testableUpdateNowPlayingInfo(for: item)
+        XCTAssertEqual(manager.currentArtworkKind, .placeholder, "nothing in memory: the placeholder is seeded first")
+
+        let arrived = await waitUntil {
+            manager.currentArtworkKind == .episode
+                && (MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)?
+                    .bounds.size == CGSize(width: 13, height: 13)
+        }
+        XCTAssertTrue(arrived, "the disk-cached cover never arrived")
     }
 
     /// Nothing cached and no URLs: apply the branded placeholder so CarPlay
@@ -332,7 +787,8 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
 
     func test_playEpisode_seedsEpisodeArt_synchronously_whenCached() async {
         let epKey = "https://cached.example/ep-\(UUID().uuidString).jpg"
-        ImageCacheStore.shared.saveToDisk(image: solidImage(side: 22), key: epKey)
+        // "Cached" means in memory: the synchronous seed never reads the disk.
+        ImageCacheStore.shared.cache.setObject(solidImage(side: 22), forKey: epKey as NSString)
         defer {
             ImageCacheStore.shared.removeFromDisk(key: epKey)
             ImageCacheStore.shared.cache.removeObject(forKey: epKey as NSString)
@@ -341,7 +797,7 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
         let item = makeTestItem(artworkUrl: epKey, fallbackArtworkUrl: nil)
         await manager.playEpisode(item)
 
-        // Read immediately — no expectation wait. The disk-cached episode art
+        // Read immediately — no expectation wait. The memory-cached episode art
         // must already be on the surface, proving the synchronous seed.
         let art = MPNowPlayingInfoCenter.default()
             .nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
@@ -352,7 +808,7 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
 
     func test_playEpisode_seedsCachedLogo_synchronously_whenEpisodeArtUncached() async {
         let logoKey = "https://cached.example/logo-\(UUID().uuidString).jpg"
-        ImageCacheStore.shared.saveToDisk(image: solidImage(side: 11), key: logoKey)
+        ImageCacheStore.shared.cache.setObject(solidImage(side: 11), forKey: logoKey as NSString)
         defer {
             ImageCacheStore.shared.removeFromDisk(key: logoKey)
             ImageCacheStore.shared.cache.removeObject(forKey: logoKey as NSString)
@@ -523,7 +979,7 @@ final class CarPlayOfflineNowPlayingTests: XCTestCase {
     /// before it — turns this red.
     func test_chapterArtworkRevert_actuallyReappliesEpisodeArt() throws {
         let epKey = "https://cached.example/ch-revert-ep-\(UUID().uuidString).jpg"
-        ImageCacheStore.shared.saveToDisk(image: solidImage(side: 20), key: epKey)
+        ImageCacheStore.shared.cache.setObject(solidImage(side: 20), forKey: epKey as NSString)
         defer {
             ImageCacheStore.shared.removeFromDisk(key: epKey)
             ImageCacheStore.shared.cache.removeObject(forKey: epKey as NSString)

@@ -1,0 +1,8 @@
+{
+  "fixture": "private-feed-cases.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/private-feed-cases.json at 6e08fae274968286a0fd2c2463277cdf46ac881f, vendored with its descriptive text shortened for this repository (sha256 d8d5b0312177bf3ae8df953352ff4623d3f369d746fe6e2a8522e318d394522c)",
+  "server_main_commit_checked": "6e08fae274968286a0fd2c2463277cdf46ac881f",
+  "server_commit_that_last_changed_the_fixture": "744553764ddcfec59a7856a786f4ffbd09274eb7",
+  "server_commit_that_added_the_fixture": "36e5ea51892b63602350415d74ba7e0af6aeaeba",
+  "used_by": "ShareLinkBuilderTests.test_shareGate_matchesTheServersPrivateFeedRule: ServerPrivateFeedRule.matches (the whole server rule, ported) agrees with every one of the 118 cases; every case the server calls private is private to ShareLinkBuilder.isPrivateFeed as the podcastUrl (episodeUrl nil, no stored credential); PaidFeedHost.matches is true for exactly the 13 paid-host cases; the 13 are private as the episodeUrl too; and every server-public case stays public to isPrivateFeed as the episodeUrl beside a public feed. ShareLinkBuilderTests.test_noteShare_publicFeed_everyFixtureEnclosure_followsTheServerRule: every case as a public feed's enclosure in an offline or capped note share; a private one never reaches the share server or the share sheet, a public one is shared as before."
+}

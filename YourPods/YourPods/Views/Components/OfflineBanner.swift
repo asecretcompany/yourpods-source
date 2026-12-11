@@ -9,6 +9,7 @@ import SwiftUI
 /// OfflineBanner(onRetry: { await refreshFeeds() })
 /// ```
 struct OfflineBanner: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(NetworkMonitor.self) private var networkMonitor
     @Environment(SettingsManager.self) private var settings
     
@@ -24,21 +25,26 @@ struct OfflineBanner: View {
         
         if shouldShow {
             HStack(spacing: 10) {
-                Image(systemName: "wifi.slash")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("No Connection")
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi.slash")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                    Text("Downloaded episodes are still available.")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.8))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No Connection")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Downloaded episodes are still available.")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(ContrastPreference.textOpacity(0.8, contrast: contrast)))
+                    }
+
+                    Spacer()
                 }
-                
-                Spacer()
-                
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("No network connection. Downloaded episodes are still available.")
+                .accessibilityAddTraits(.isStaticText)
+
                 if let onRetry {
                     Button {
                         onRetry()
@@ -65,14 +71,11 @@ struct OfflineBanner: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal)
-            .transition(.asymmetric(
+            .motionTransition(.asymmetric(
                 insertion: .move(edge: .top).combined(with: .opacity),
                 removal: .move(edge: .top).combined(with: .opacity)
             ))
             .animation(.easeInOut(duration: 0.3), value: shouldShow)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("No network connection. Downloaded episodes are still available.")
-            .accessibilityAddTraits(.isStaticText)
         }
     }
 }
@@ -87,19 +90,24 @@ struct PlaybackErrorBanner: View {
     var body: some View {
         if let message = errorMessage, !message.isEmpty {
             HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message)
-                        .font(.caption.weight(.medium))
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .lineLimit(2)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(message)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                    }
+
+                    Spacer()
                 }
-                
-                Spacer()
-                
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Playback error: \(message)")
+                .accessibilityAddTraits(.isStaticText)
+
                 if let onRetry {
                     Button {
                         onRetry()
@@ -126,13 +134,10 @@ struct PlaybackErrorBanner: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal)
-            .transition(.asymmetric(
+            .motionTransition(.asymmetric(
                 insertion: .move(edge: .top).combined(with: .opacity),
                 removal: .move(edge: .top).combined(with: .opacity)
             ))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Playback error: \(message)")
-            .accessibilityAddTraits(.isStaticText)
         }
     }
 }

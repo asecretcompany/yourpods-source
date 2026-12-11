@@ -2,7 +2,7 @@ import XCTest
 import SwiftData
 @testable import YourPods
 
-/// TDD tests for bidirectional completion ingest (Task B3).
+/// TDD tests for bidirectional completion ingest.
 ///
 /// Root cause: `applyCompletedChanges` only applied `completed:true` from the server delta.
 /// A relisten or re-add on another device pushes `completed:false` to the server, but iOS
@@ -20,8 +20,8 @@ final class BidirectionalCompletionTests: XCTestCase {
     private let testProfileId = "test-bidirectional"
     private let testDeviceId  = "test-device-bidirectional"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -30,11 +30,11 @@ final class BidirectionalCompletionTests: XCTestCase {
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: testCompletionOutboxURL)
         container = nil
         context = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
@@ -72,8 +72,13 @@ final class BidirectionalCompletionTests: XCTestCase {
     // MARK: - 1. parseRecentResponse emits UncompletedStateChange for completed:false
 
     func test_parseRecent_emitsUncompletedChange_forCompletedFalse() throws {
+        // `clientUpdatedAt` is load-bearing, not decoration: it is what makes this a
+        // deliberate un-complete rather than an empty row. Both writers that mean it
+        // stamp one (`/queue/add` via COALESCE(nil, NOW()), `/playback/uncomplete` with
+        // the client's own time); stub / gPodder-bridge / legacy rows leave it NULL and
+        // must NOT reach this channel. See `UncompleteRequiresEventTimeTests`.
         let json = #"""
-        {"states":[{"podcastUrl":"https://example.com/feed.xml","episodeUrl":"https://example.com/ep1.mp3","positionSec":0,"completed":false}]}
+        {"states":[{"podcastUrl":"https://example.com/feed.xml","episodeUrl":"https://example.com/ep1.mp3","positionSec":0,"completed":false,"clientUpdatedAt":"2026-08-20T10:15:00.123Z"}]}
         """#.data(using: .utf8)!
 
         let parsed = try YourPodsProClient.parseRecentResponse(json)
@@ -111,8 +116,10 @@ final class BidirectionalCompletionTests: XCTestCase {
     }
 
     func test_parseRecent_prefersEpisodeGuid_overEpisodeUrl() throws {
+        // Carries `clientUpdatedAt` for the same reason as above — this fixture describes
+        // a genuine un-complete, and a genuine one always has an event time.
         let json = #"""
-        {"states":[{"podcastUrl":"https://example.com/feed.xml","episodeUrl":"https://example.com/ep1.mp3","episodeGuid":"stable-guid-abc","positionSec":0,"completed":false}]}
+        {"states":[{"podcastUrl":"https://example.com/feed.xml","episodeUrl":"https://example.com/ep1.mp3","episodeGuid":"stable-guid-abc","positionSec":0,"completed":false,"clientUpdatedAt":"2026-08-20T10:15:00.123Z"}]}
         """#.data(using: .utf8)!
 
         let parsed = try YourPodsProClient.parseRecentResponse(json)
@@ -240,5 +247,83 @@ final class BidirectionalCompletionTests: XCTestCase {
 
         XCTAssertFalse(episode.isPlayed)
         XCTAssertEqual(episode.listenedSeconds, 0)
+    }
+
+    // MARK: - Audit 05.11: a pulled position outside Int's range is dropped, not a trap
+
+    func test_wholeSecondsFromWire_table() {
+        let rows: [(Double, Int?)] = [(1234.9, 1234), (0, 0), (-3, -3), (1e300, nil), (.infinity, nil), (.nan, nil)]
+        for (input, expected) in rows {
+            XCTAssertEqual(EpisodeActionSyncService.wholeSeconds(fromWire: input), expected, "input \(input)")
+        }
+    }
+
+    /// `Int(_: Double)` traps on an out-of-range value, and a trapping test wedges `xcodebuild`, so the two pull sites
+    /// are pinned by their source: neither may convert a wire `Double` with the trapping initializer.
+    func test_noTrappingIntConversionOfPulledSeconds() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let sites = [("YourPods/YourPods/Networking/YourPodsProClient.swift", "parseRecentResponse"),
+                     ("YourPods/YourPods/Services/Sync/EpisodeActionSyncService.swift", "seedPlaybackBaselines")]
+        for (file, function) in sites {
+            let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+            let body = try XCTUnwrap(MainActorLibraryTraversalGuardTests.functionBody(named: function, in: source))
+            XCTAssertNil(body.range(of: #"Int\((action|row)\.(positionSec|durationSec)\)|map \{ Int\(\$0\) \}|\? Int\(\$0\)"#,
+                                    options: .regularExpression), "\(function) converts a wire Double with a trapping Int(_:)")
+        }
+    }
+
+    func test_parseRecent_outOfRangePosition_emitsNoAction_andKeepsTheRowsOtherChannels() throws {
+        let json = #"""
+        {"states":[{"podcastUrl":"p","episodeUrl":"e","positionSec":1e300,"hidden":true},
+                   {"podcastUrl":"p","episodeUrl":"f","positionSec":12,"durationSec":1e300,"favorited":true}]}
+        """#.data(using: .utf8)!
+
+        let parsed = try YourPodsProClient.parseRecentResponse(json)
+
+        XCTAssertEqual(parsed.actions.map(\.episode), ["f"], "the unusable position carries no play action")
+        XCTAssertEqual(parsed.actions.first?.position, 12)
+        XCTAssertNil(parsed.actions.first?.total, "an unusable duration is no duration")
+        XCTAssertEqual(parsed.hidden.map(\.guid), ["e"], "the row's hidden change still arrives")
+        XCTAssertEqual(parsed.favorited.map(\.guid), ["f"])
+        XCTAssertNil(parsed.favorited.first?.snapshot?.durationSeconds)
+    }
+
+    /// The same rule for the player's two wire reads (audit 05.11 review): the queue pull's `QueueSyncItem` and the
+    /// now-playing read's `ProPlaybackState` carry the same unchecked doubles, and a trap in `reconcileNowPlaying` repeats on
+    /// every launch and foreground sync.
+    func test_noTrappingIntConversionOfWireSeconds_inPlayerManager() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("YourPods/YourPods/State/PlayerManager.swift"), encoding: .utf8)
+        let pattern = #"Int\((syncItem|state|serverState|loadedRow|fallback)\.(positionSec|durationSec)|"#
+            + #"[dD]urationSec\.map \{ Int\(\$0\) \}|Int\(\$0\.positionSec|Int\((prompt\.)?serverPosition\)"#
+        let offenders = source.components(separatedBy: "\n").enumerated()
+            .filter { $0.element.range(of: pattern, options: .regularExpression) != nil }
+            .map { "\($0.offset + 1): \($0.element.trimmingCharacters(in: .whitespaces).prefix(90))" }
+        XCTAssertEqual(offenders, [], "PlayerManager converts a wire Double with a trapping Int(_:)")
+    }
+
+    /// The same rule for the sites the first two guards did not name: every remaining `Int(_:)` of a `Double` that a server,
+    /// a feed or the paired phone can fill. `GET /sync-conflicts` rows and the stats figures are unchecked float64; an
+    /// `itunes:episode` of `1e300` parses as a `Double`; a gPodder action's `position` is an unbounded `Int` that the percent
+    /// multiplies; and a chapter start crosses WatchConnectivity to a Watch whose `Int` is 32 bits.
+    func test_noTrappingIntConversionOfWireDoubles_atTheRemainingSites() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let sites: [(file: String, pattern: String)] = [
+            ("YourPods/YourPods/Services/Sync/ProSyncOrchestrator.swift", #"Int\(sc\.|sc\.duration\.map \{ Int\("#),
+            ("YourPods/YourPods/Views/ProStatsView.swift", #"Int\(secs\)|Int\(trend"#),
+            ("YourPods/YourPods/Views/EpisodeRow.swift", #"episodeNumber\.map \{ Int\(|Int\(epNum\)"#),
+            ("YourPods/YourPods/Views/EpisodeDetailSheet.swift", #"episodeNumber\.map \{ Int\(|Int\(epNum\)"#),
+            ("YourPods/YourPods/Views/EpisodeActivityView.swift", #"Int\(Double\(position\)"#),
+            ("YourPodsWatch/PlayerView.swift", #"Int\(chapter\.startTime\)"#),
+        ]
+        var offenders: [String] = []
+        for site in sites {
+            let source = try String(contentsOf: root.appendingPathComponent(site.file), encoding: .utf8)
+            for (index, line) in source.components(separatedBy: "\n").enumerated()
+            where line.range(of: site.pattern, options: .regularExpression) != nil {
+                offenders.append("\(site.file):\(index + 1): \(line.trimmingCharacters(in: .whitespaces).prefix(80))")
+            }
+        }
+        XCTAssertEqual(offenders, [], "a wire, feed or Watch-payload Double is converted with a trapping Int(_:)")
     }
 }

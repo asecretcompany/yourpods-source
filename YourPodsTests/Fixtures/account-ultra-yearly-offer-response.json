@@ -1,0 +1,24 @@
+{
+  "endpoint": "GET /account/ultra",
+  "contract": "SYNC_CONTRACT.md §10.1",
+  "note": "A free account while the web sells the yearly plan: `yearlyPriceCents` (7999) sits beside `priceCents`, which stays 999 and keeps meaning the monthly price. A client reads an absent `yearlyPriceCents` as no yearly offer, so only an account on a server with the yearly price configured gets this answer; it is stated for every account then, subscriber or not. `appStoreYearlyOpen` is absent here (in-app yearly is not on sale), which a client reads as false. Hand-written 2026-12-05 from the Ultra yearly design, not captured from the server.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "salesOpen": true,
+        "appStoreSalesOpen": true,
+        "appStoreSandboxOk": false,
+        "priceCents": 999,
+        "yearlyPriceCents": 7999,
+        "allowance": 1584,
+        "hoursPerMonth": 24,
+        "episodesPerMonth": 24,
+        "trial": { "eligible": false, "days": 0, "allowance": 176, "hours": 2, "episodes": 2 },
+        "proVia": null,
+        "subscription": null,
+        "keptProUntil": null
+      }
+    }
+  ]
+}

@@ -34,12 +34,15 @@ final class WidgetUpNextArtworkTests: XCTestCase {
 
     override func tearDown() {
         removeAllWidgetArt()
+        // The shared service remembers which artwork files it has confirmed; tests delete files behind its back.
+        LiveActivityService.shared.clearWidgetData()
         super.tearDown()
     }
 
     // MARK: - Core bug: up-next items get resolved artwork paths
 
-    func test_upNextItems_resolveArtworkFromCache() throws {
+    @MainActor
+    func test_upNextItems_resolveArtworkFromCache() async throws {
         guard widgetArtContainer() != nil else {
             throw XCTSkip("App Group container unavailable in this test host")
         }
@@ -67,7 +70,9 @@ final class WidgetUpNextArtworkTests: XCTestCase {
             ]
         )
 
-        // THEN: the stored up-next items have resolved artwork paths (not nil)
+        // THEN: the stored up-next items have resolved artwork paths (not nil). Resolution is a background task
+        // since xdiag-5, so wait for it.
+        await LiveActivityService.shared.waitForPendingResolutions()
         let data = ComplicationDataStore.shared.read()
         XCTAssertEqual(data.upNextItems.count, 2)
 
@@ -115,7 +120,8 @@ final class WidgetUpNextArtworkTests: XCTestCase {
 
     // MARK: - Cleanup keeps up-next artwork files
 
-    func test_cleanup_keepsUpNextArtwork() throws {
+    @MainActor
+    func test_cleanup_keepsUpNextArtwork() async throws {
         guard let container = widgetArtContainer() else {
             throw XCTSkip("App Group container unavailable in this test host")
         }
@@ -148,6 +154,7 @@ final class WidgetUpNextArtworkTests: XCTestCase {
         )
 
         // THEN: all three artwork files exist in the container
+        await LiveActivityService.shared.waitForPendingResolutions()
         let npFile = container.appendingPathComponent(LiveActivityService.widgetArtFilename(for: "np-ep"))
         let uq1File = container.appendingPathComponent(LiveActivityService.widgetArtFilename(for: "uq-1"))
         let uq2File = container.appendingPathComponent(LiveActivityService.widgetArtFilename(for: "uq-2"))

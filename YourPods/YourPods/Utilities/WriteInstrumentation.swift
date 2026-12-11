@@ -18,6 +18,9 @@ import os
 ///
 /// **It must never itself write to disk** — all state is in memory and emitted
 /// to the unified log. Gated behind a runtime flag so it is zero-overhead off.
+// Concurrency-safety: every mutable property (the counters, `activeSources`, `emitTimer`,
+// `contextSaveObserver`) is read and written only while holding `lock`; `isEnabled` is a `let`.
+// `deinit` reads `contextSaveObserver` unlocked, which is safe because nothing else holds a reference.
 final class WriteInstrumentation: @unchecked Sendable {
 
     /// Per-source save accounting.
@@ -54,6 +57,9 @@ final class WriteInstrumentation: @unchecked Sendable {
     static let flagKey = "DEBUG_WRITE_INSTRUMENTATION"
 
     /// Mutable so tests can inject an enabled recorder (mirrors `SuspensionGuard.shared`).
+    // Concurrency-safety: production code only reads `shared`; it is assigned only by tests, which
+    // restore the original. Same contract as `SuspensionGuard.shared`: the swap is not synchronized
+    // with readers on other threads, so a test must have no write in flight when it swaps.
     nonisolated(unsafe) static var shared = WriteInstrumentation(
         enabled: UserDefaults.standard.bool(forKey: flagKey)
     )
@@ -247,9 +253,10 @@ final class WriteInstrumentation: @unchecked Sendable {
     }
 
     /// Emit the current accounting to the unified log and reset for the next interval.
-    func emitReport(reason: String, fileSizes: [String: Int64]) {
+    func emitReport(reason: String, fileSizes: @autoclosure () -> [String: Int64]) {
         guard isEnabled else { return }
-        Self.logger.notice("[\(reason, privacy: .public)] \(self.formatReport(fileSizes: fileSizes), privacy: .public)")
+        let report = formatReport(fileSizes: fileSizes())
+        Self.logger.notice("[\(reason, privacy: .public)] \(report, privacy: .public)")
         reset()
     }
 

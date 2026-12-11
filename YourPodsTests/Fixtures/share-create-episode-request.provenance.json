@@ -1,0 +1,8 @@
+{
+  "fixture": "share-create-episode-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/share-create-episode-request.json at 737cde18d63f429eebdd8c61bdc1ffb0ef16c243, vendored byte for byte (sha256 f9e376ae0238bb4e0299e3b0bc5aa9eb25a595f9c5a1d41904bfa8e656811339, 2296 bytes)",
+  "server_main_commit_checked": "737cde18d63f429eebdd8c61bdc1ffb0ef16c243",
+  "server_commit_that_last_changed_the_fixture": "8cac7c9d3b32d542ce3638241bb3392db53d2453",
+  "server_commit_that_added_the_fixture": "020fa2de8e242151aec924e2f615662914918dab",
+  "used_by": "ShareClientTests (a note share body equals the fixture canonical through both real request builders; responses.privateFeed maps to ShareClientError.privateFeed)"
+}

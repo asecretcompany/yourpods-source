@@ -1,0 +1,14 @@
+{
+  "endpoint": "POST /api/yourpods/subscriptions/add",
+  "note": "The body is a JSON array of feed URL strings, two or more, at most 100 per request by agreement, written in one transaction. It has no keys, so `legacySnake` is the same body as `canonical`. The entry proves the server takes the array, not that it reads both casings. A single add keeps the object form `{\"podcastUrl\": …}`.",
+  "canonical": [
+    "https://feeds.example.com/alpha.xml",
+    "https://feeds.example.com/beta.xml",
+    "https://feeds.example.com/gamma.xml"
+  ],
+  "legacySnake": [
+    "https://feeds.example.com/alpha.xml",
+    "https://feeds.example.com/beta.xml",
+    "https://feeds.example.com/gamma.xml"
+  ]
+}

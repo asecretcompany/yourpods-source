@@ -103,7 +103,7 @@ final class WatchAudioManagerBackgroundLifecycleTests: XCTestCase {
     /// episode while still backgrounded) must NOT resurrect the timer. Without
     /// this, the 1Hz UI timer restarts on every track transition and runs for
     /// the rest of the background listening session — the confirmed battery
-    /// drain this task fixes. Mirrors WatchAudioManager.startTimer()'s
+    /// drain this fixes. Mirrors WatchAudioManager.startTimer()'s
     /// isInBackground gate.
     func test_timerState_playWhileInBackground_staysSuspended() {
         var state = WatchAudioState()

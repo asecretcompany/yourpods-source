@@ -1,0 +1,8 @@
+{
+  "fixture": "playback-current-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/playback-current-response.json at f32fdeafcffa876154c9360cbb9ac13014dfc859, vendored with its descriptive text shortened for this repository (sha256 0f2b6113854dddec8a974ed0a11ae0b469a89ae315ed552ffa835532cbb868d6)",
+  "server_main_commit_checked": "f32fdeafcffa876154c9360cbb9ac13014dfc859",
+  "server_commit_that_last_changed_the_fixture": "34432a21dc0d1f66d5dd65a8e44e0d1ff78a7a68",
+  "server_commit_that_added_the_fixture": "34432a21dc0d1f66d5dd65a8e44e0d1ff78a7a68",
+  "used_by": "PlaybackSyncFixtureTests.test_theCurrentResponseFixture_everyAnswerDecodesThroughTheClient_table and test_theCurrentResponseFixture_byEpisodeUrl_isTheQueryThePerEpisodeReadSends: each answer served to getCurrentPlayback / getPlaybackState"
+}

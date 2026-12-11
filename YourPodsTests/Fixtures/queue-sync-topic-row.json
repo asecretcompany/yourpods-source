@@ -1,0 +1,26 @@
+{
+  "endpoint": "POST /api/yourpods/queue/sync",
+  "contract": "SYNC_CONTRACT.md §1 rule 6",
+  "note": "A topic row as a topic-aware client pushes and reads it. clip.parts is present only on a topic row.",
+  "canonical": {
+    "items": [
+      {
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+        "episodeUrl": "https://cdn.example.com/412.mp3",
+        "clip": {
+          "id": "ultra-topic:6d2f1b4e-0c3a-4f7e-9a1b-5e8c2d7f3a10",
+          "title": "Why the tests were green",
+          "startSec": 110,
+          "endSec": 2100,
+          "parts": [
+            { "startSec": 110, "endSec": 420 },
+            { "startSec": 1800, "endSec": 2100 }
+          ]
+        }
+      }
+    ],
+    "baseVersion": 7,
+    "clips": true,
+    "topics": true
+  }
+}

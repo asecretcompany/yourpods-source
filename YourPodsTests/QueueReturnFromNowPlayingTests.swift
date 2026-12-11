@@ -33,16 +33,16 @@ final class QueueReturnFromNowPlayingTests: XCTestCase {
     private let serverGuidsKey = PlayerManager.proQueueSyncServerGuidsKey
     private let syncCompletedKey = "proQueueSyncCompleted"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         defaults.removeObject(forKey: serverGuidsKey)
         defaults.removeObject(forKey: syncCompletedKey)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removeObject(forKey: serverGuidsKey)
         defaults.removeObject(forKey: syncCompletedKey)
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", position: Int = 0) -> QueueItem {

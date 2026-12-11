@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-refusals.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-refusals.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 461d93fe6b790de14b68b7b36dee790ca534d2281c22ae786f6d81210a23b331, 3376 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "e374803e640b4b1fae007c0f07dc7e2f38972f72",
+  "server_commit_that_added_the_fixture": "4cb38501ac990fa4e3512f2f6c17e10b71efbf2a",
+  "used_by": "UltraFixturesTests.test_theRefusalsFixture_holdsTheFifteenRefusals_ofSpec12_2AndContract10_12 (the refusal set); UltraPaymentRequiredWireTests.test_everyRefusalInTheFixture_isClassifiedTheSameWayOnEveryRoute (the status and body of each, through validateResponse on every route); UltraClientWireTests.test_ultraRequest_throwsUltraRefusal_forEveryNon402FixtureEntry (every non-402 entry replayed through the Ultra client)"
+}

@@ -1,0 +1,21 @@
+{
+  "endpoint": "GET /api/yourpods/ultra/credits",
+  "contract": "SYNC_CONTRACT.md §10.6",
+  "note": "A yearly subscriber's first month, as of 2026-12-20: the plan began 2026-12-05 and is paid until 2027-12-05, and `refillAt` is one month after `periodStart`, not the end of the paid year. The allowance is the monthly one on either plan, so the answer has the shape and the numbers of `ultra-credits-response.json` (no request yet this period, so `balance` is the whole allowance); only the story differs. `refillAt` comes from the account's allowance anchor (`users.ultra_since`) in steps of the period length, never from the subscription's period end. Hand-written 2026-12-05 from the Ultra yearly design, not captured from the server.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "balance": 2000,
+        "allowance": 2000,
+        "periodStart": "2026-12-05T09:00:00Z",
+        "refillAt": "2027-01-05T09:00:00Z",
+        "creditsPerMinute": 1.1,
+        "cacheHitFraction": 0.2,
+        "minCharge": 0,
+        "defaultEstimateMin": 60,
+        "supportedLanguages": ["en"]
+      }
+    }
+  ]
+}

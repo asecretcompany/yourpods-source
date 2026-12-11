@@ -17,8 +17,8 @@ final class EpisodeActionSinceTokenTests: XCTestCase {
     private let testDeviceId = "test-device-since"
     private var testOutboxURL: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -29,13 +29,14 @@ final class EpisodeActionSinceTokenTests: XCTestCase {
             .appendingPathComponent("test-since-\(UUID().uuidString).json")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
+        EpisodeActionWireStub.reset()
         try? FileManager.default.removeItem(at: testOutboxURL)
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -219,6 +220,202 @@ final class EpisodeActionSinceTokenTests: XCTestCase {
                        "preservingDevice must keep the incoming timestamp")
     }
 
+    // MARK: - 2.4 Real wire format — GPodderClient
+
+    /// `2026-06-12T10:00:01Z`. Derived independently:
+    /// `date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "2026-06-12T10:00:01Z" "+%s"` → 1781258401,
+    /// cross-checked against Python
+    /// `datetime(2026,6,12,10,0,1,tzinfo=timezone.utc).timestamp()` → 1781258401.
+    /// Same constant `GPodderSubscriptionCursorTests` uses for the sibling cursor.
+    private static let isoEpoch = 1_781_258_401
+
+    /// One wire action, resolvable against the podcast `insertPodcast()` creates.
+    private static func wireAction(timestamp: String) -> String {
+        #"{"podcast":"https://example.com/pod1","episode":"https://example.com/ep-ep-1.mp3","guid":"ep-1","action":"play","position":100,"total":3600,"timestamp":\#(timestamp)}"#
+    }
+
+    /// Every response shape `/index.php/apps/gpoddersync/episode_action` (Nextcloud) and
+    /// `/api/2/episodes/{user}.json` (gpodder.net) return. The action count is asserted
+    /// alongside the cursor so each row is pinned to the branch it is meant to exercise —
+    /// a payload that silently fell through to a different branch cannot produce a
+    /// coincidentally-correct timestamp.
+    ///
+    /// Drives the real `getEpisodeActionsPage` through `any SyncClient` (the protocol witness,
+    /// so a signature drift would show up here too) over a stubbed `URLProtocol` — never a spy
+    /// and never a second copy of the parsing.
+    func test_getEpisodeActionsPage_cursorComesFromServer_neverClientClock() async throws {
+        let cases: [(name: String, body: String, timestamp: Int?, actionCount: Int)] = [
+            (
+                "wrapper, integer timestamp",
+                #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":1753300000}"#,
+                1_753_300_000,
+                1
+            ),
+            (
+                "wrapper, ISO-8601 string timestamp (Z)",
+                #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":"2026-06-12T10:00:01Z"}"#,
+                Self.isoEpoch,
+                1
+            ),
+            (
+                "wrapper, timezone-less ISO-8601 string (Nextcloud gpoddersync PHP shape)",
+                #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":"2026-06-12T10:00:01"}"#,
+                Self.isoEpoch,
+                1
+            ),
+            (
+                "wrapper, empty action list — cursor still advances",
+                #"{"actions":[],"timestamp":1753300000}"#,
+                1_753_300_000,
+                0
+            ),
+            (
+                "wrapper under the alternate `data` key",
+                #"{"data":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":1753300000}"#,
+                1_753_300_000,
+                1
+            ),
+            (
+                "wrapper, no timestamp at all",
+                #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))]}"#,
+                0,
+                1
+            ),
+            (
+                "wrapper, garbled timestamp",
+                #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":"yesterday"}"#,
+                0,
+                1
+            ),
+            (
+                "bare array (no wrapper)",
+                #"[\#(Self.wireAction(timestamp: "1700000000"))]"#,
+                0,
+                1
+            )
+        ]
+
+        for c in cases {
+            EpisodeActionWireStub.responseBody = Data(c.body.utf8)
+
+            let client: any SyncClient = makeWireClient()
+            let page = try await client.getEpisodeActionsPage(since: 0)
+
+            XCTAssertEqual(
+                page.actions.count, c.actionCount,
+                "\(c.name): payload must be read by the branch this row exercises"
+            )
+            XCTAssertEqual(
+                page.serverTimestamp, c.timestamp,
+                """
+                \(c.name): the episode-action cursor must come from the server, never the \
+                client clock and never the actions' own event times. Got \
+                \(page.serverTimestamp.map(String.init) ?? "nil") \
+                (now is ~\(Int(Date().timeIntervalSince1970)), \
+                the action's own event time is 1700000000).
+                """
+            )
+        }
+    }
+
+    /// Scenario: another device with a clock running fast uploads an action stamped in 2033.
+    /// The cursor must land on the server's own timestamp, not on that event time — advancing
+    /// past the server's clock makes it skip every row it has not sent yet, permanently.
+    func test_syncEpisodeActions_cursorIsServerTimestamp_notASkewedActionEventTime() async throws {
+        insertPodcast()
+        let skewedEventTime = 2_000_000_000   // 2033-05-18T03:33:20Z — ahead of any real server
+        let serverTs = 1_753_300_000
+        EpisodeActionWireStub.responseBody = Data(
+            #"{"actions":[\#(Self.wireAction(timestamp: String(skewedEventTime)))],"timestamp":\#(serverTs)}"#.utf8
+        )
+
+        let service = makeService(client: makeWireClient())
+        service.loadActionMap()
+        _ = try await service.syncEpisodeActions(force: false, strategy: .serverWins)
+
+        let savedSince = UserDefaults.standard.integer(forKey: "lastEpisodeActionSync_\(testProfileId)")
+        XCTAssertEqual(savedSince, serverTs,
+                       "Cursor must be the server's returned timestamp")
+        XCTAssertNotEqual(savedSince, skewedEventTime,
+                          "Cursor must never be an action's own event time — a fast client clock would push it past undelivered rows")
+        XCTAssertLessThan(savedSince, Int(Date().timeIntervalSince1970),
+                          "Cursor must never end up in the future")
+    }
+
+    /// The upgrade transition. An install whose cursor was pushed into the future by the old
+    /// client-clock advancement only recovers because the server's timestamp is adopted
+    /// *verbatim*. Flooring it (`max(since, serverTs)`) would leave that install permanently
+    /// blind to everything the server has, so the rewind is pinned here.
+    func test_syncEpisodeActions_cursorRewindsToServerTimestamp_whenStoredCursorIsAhead() async throws {
+        insertPodcast()
+        let staleClientClockCursor = 2_000_000_000
+        let serverTs = 1_753_300_000
+        UserDefaults.standard.set(staleClientClockCursor, forKey: "lastEpisodeActionSync_\(testProfileId)")
+        EpisodeActionWireStub.responseBody = Data(
+            #"{"actions":[\#(Self.wireAction(timestamp: "1700000000"))],"timestamp":\#(serverTs)}"#.utf8
+        )
+
+        let service = makeService(client: makeWireClient())
+        service.loadActionMap()
+        _ = try await service.syncEpisodeActions(force: false, strategy: .serverWins)
+
+        let savedSince = UserDefaults.standard.integer(forKey: "lastEpisodeActionSync_\(testProfileId)")
+        XCTAssertEqual(savedSince, serverTs,
+                       "Server timestamp must be adopted verbatim, so a cursor stranded in the future rewinds")
+        XCTAssertLessThan(savedSince, staleClientClockCursor,
+                          "Cursor must be allowed to move backwards — flooring it strands the skewed install forever")
+    }
+
+    /// The cursor is only worth deriving correctly if it reaches the wire, and nothing in the
+    /// suite asserted that it ever does: a reviewer mutated `?since=\(since)` to `?since=0` in
+    /// **both** flavours and 34 of 35 tests stayed green. Across the whole test target there
+    /// was no assertion on a `since=` query parameter at all. This asserts the whole query
+    /// string, so it pins the *value* — a bare "contains since=" would survive that mutation
+    /// whenever the cursor happens to be 0, which is every first sync.
+    func test_getEpisodeActionsPage_sendsTheCursorAsTheSinceQueryParameter() async throws {
+        let cursor = 1_753_300_042
+
+        for flavor in [GPodderClient.ServerFlavor.nextcloud, .gpodderNet] {
+            EpisodeActionWireStub.reset()
+            EpisodeActionWireStub.responseBody = Data(#"{"actions":[],"timestamp":1}"#.utf8)
+
+            let client: any SyncClient = makeWireClient(flavor: flavor)
+            _ = try await client.getEpisodeActionsPage(since: cursor)
+
+            // gpodder.net also runs login + device registration through the same stub; pick out
+            // the episode-action GET rather than assuming it is the only request.
+            let actionURLs = EpisodeActionWireStub.requestedURLs.filter {
+                $0.path.contains("episode_action") || $0.path.contains("/episodes/")
+            }
+            XCTAssertEqual(actionURLs.count, 1,
+                           "\(flavor.rawValue): expected exactly one episode-action request, got \(EpisodeActionWireStub.requestedURLs.map(\.absoluteString))")
+
+            XCTAssertEqual(
+                actionURLs.first?.query, "since=\(cursor)",
+                """
+                \(flavor.rawValue): the cursor must be sent to the server as `since`. A cursor \
+                that is computed correctly and never transmitted leaves the server returning \
+                full history forever. Got \(actionURLs.first?.query ?? "no query").
+                """
+            )
+        }
+    }
+
+    /// `.nextcloud` so `ensureAuthenticated()` is a no-op and the only request the stub has to
+    /// serve is the episode-action GET.
+    private func makeWireClient(flavor: GPodderClient.ServerFlavor = .nextcloud) -> GPodderClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [EpisodeActionWireStub.self]
+        return GPodderClient(
+            baseUrl: "https://cloud.example.com",
+            username: "user",
+            password: "pass",
+            deviceId: "test-device",
+            flavor: flavor,
+            session: URLSession(configuration: config)
+        )
+    }
+
     // MARK: - Helpers
 
     private func makeAction(guid: String, position: Int, timestamp: Int = 0) -> EpisodeAction {
@@ -234,6 +431,37 @@ final class EpisodeActionSinceTokenTests: XCTestCase {
             device: testDeviceId
         )
     }
+}
+
+// MARK: - Transport stub for the real-wire-format tests
+
+/// File scope rather than nested: the enclosing test case is `@MainActor`, and a `URLProtocol`
+/// subclass has to be callable off the main actor.
+private final class EpisodeActionWireStub: URLProtocol {
+    nonisolated(unsafe) static var responseBody = Data()
+    /// Every URL the client actually put on the wire, in order. Without this the suite can
+    /// only prove what the client does with the cursor it gets back, never that it sends one.
+    nonisolated(unsafe) static var requestedURLs: [URL] = []
+
+    static func reset() {
+        responseBody = Data()
+        requestedURLs = []
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        if let url = request.url { Self.requestedURLs.append(url) }
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.responseBody)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 // MARK: - Mock SyncClient with server timestamp support

@@ -343,7 +343,106 @@ final class EpisodeAccessibilityTests: XCTestCase {
         }
     }
 
+    // MARK: - Favorite state
+
+    /// `EpisodeRow` is `.accessibilityElement(children: .ignore)`, so the star
+    /// button's own label is unreachable — the composed label is the only place
+    /// a VoiceOver user can learn that an episode is starred. Without this a
+    /// favorited episode and an unfavorited one read *identically*; the only
+    /// difference is the name of a custom action, which you have to go looking
+    /// for in the rotor to find.
+    ///
+    /// Downloaded and In Up Next are already spoken for exactly this reason.
+    /// Favorites arrived in 26.9.0 without joining them.
+    func test_episodeLabel_speaksFavoritedState() {
+        let label = EpisodeAccessibility.episodeLabel(
+            title: "Episode 1",
+            podcastTitle: "My Podcast",
+            pubDate: nil,
+            durationSeconds: 3600,
+            listenedSeconds: 0,
+            isPlayed: false,
+            isPlaying: false,
+            isDownloaded: false,
+            isFavorite: true
+        )
+        XCTAssertTrue(label.contains("Favorited"),
+                      "a starred episode must say so — the star itself is not reachable")
+    }
+
+    func test_episodeLabel_omitsFavorited_whenNotFavorited() {
+        let label = EpisodeAccessibility.episodeLabel(
+            title: "Episode 1",
+            podcastTitle: "My Podcast",
+            pubDate: nil,
+            durationSeconds: 3600,
+            listenedSeconds: 0,
+            isPlayed: false,
+            isPlaying: false,
+            isDownloaded: false,
+            isFavorite: false
+        )
+        XCTAssertFalse(label.contains("Favorited"),
+                       "an unstarred episode must not claim to be starred")
+    }
+
+    /// A helper that *can* speak the state proves nothing if the only row that
+    /// calls it never passes the state in. This is the same shape as the
+    /// SyncStore mapper fork: verify the behaviour where it actually runs.
+    func test_episodeRow_passesFavoriteStateIntoTheLabel() throws {
+        let source = try String(contentsOf: Self.repoFile("YourPods/YourPods/Views/EpisodeRow.swift"),
+                                encoding: .utf8)
+        let call = try XCTUnwrap(
+            source.range(of: "EpisodeAccessibility.episodeLabel(").map { String(source[$0.upperBound...].prefix(600)) },
+            "EpisodeRow no longer builds its label with EpisodeAccessibility.episodeLabel")
+        let arguments = String(call.prefix(while: { $0 != ")" }))
+        XCTAssertTrue(arguments.contains("isFavorite:"),
+                      "EpisodeRow builds the label without isFavorite — the row knows the state and drops it")
+    }
+
+    // MARK: - Ultra mark (plan 4 task 8)
+
+    /// The label takes the Ultra words as a plain string (the Watch compiles this file and has no Ultra types), so these tests build the
+    /// words where the app does, `UltraMark.spoken`.
+    func test_ultraSpoken_isAppendedToBothLabels_andNilAppendsNothing() {
+        let ready = UltraMark.spoken(.ready)
+        let working = UltraMark.spoken(.working(stage: "transcribing"))
+        XCTAssertEqual(ready, "Unlocked with Ultra")
+        XCTAssertEqual(working, "Ultra is working on this episode: Transcribing")
+
+        func episode(_ spoken: String?) -> String {
+            EpisodeAccessibility.episodeLabel(title: "T", podcastTitle: "P", pubDate: nil, durationSeconds: 600, listenedSeconds: 0,
+                                              isPlayed: false, isPlaying: false, isDownloaded: false, ultraSpoken: spoken)
+        }
+        func queued(_ spoken: String?) -> String {
+            EpisodeAccessibility.queueItemLabel(title: "T", podcastTitle: "P", durationSeconds: 600, positionSeconds: 0,
+                                                isNowPlaying: false, progress: 0, ultraSpoken: spoken)
+        }
+        let sep = EpisodeAccessibility.listSeparator
+        for (label, plain) in [(episode, episode(nil)), (queued, queued(nil))] {
+            XCTAssertEqual(label(ready), plain + sep + ready)
+            XCTAssertEqual(label(working), plain + sep + working)
+            XCTAssertEqual(label(nil), plain, "no mark: the label is what it was")
+        }
+    }
+
+    func test_ultraSpoken_sitsBeforeTheSizeOnDisk() {
+        let label = EpisodeAccessibility.episodeLabel(title: "T", podcastTitle: nil, pubDate: nil, durationSeconds: nil, listenedSeconds: 0,
+                                                      isPlayed: false, isPlaying: false, isDownloaded: false,
+                                                      ultraSpoken: "Unlocked with Ultra", sizeOnDisk: "42 MB")
+        XCTAssertEqual(label, ["T", "Unlocked with Ultra", "42 MB"].joined(separator: EpisodeAccessibility.listSeparator))
+    }
+
     // MARK: - Scanner (shared by the real scan and its self-check)
+
+    /// Repo-relative path → URL, for the scans that read a production file
+    /// other than `EpisodeAccessibility.swift` itself.
+    static func repoFile(_ relativePath: String) -> URL {
+        var root = URL(fileURLWithPath: #filePath)  // …/YourPodsTests/ThisFile.swift
+        root.deleteLastPathComponent()              // …/YourPodsTests
+        root.deleteLastPathComponent()              // repo root
+        return root.appendingPathComponent(relativePath)
+    }
 
     private static func sourceURL() -> URL {
         var root = URL(fileURLWithPath: #filePath)  // …/YourPodsTests/ThisFile.swift
@@ -373,5 +472,14 @@ final class EpisodeAccessibilityTests: XCTestCase {
             out.append("\(i + 1): \(trimmed)")
         }
         return out
+    }
+
+    /// UTIL-15 (audit 14.8): a zero or negative feed duration is not spoken.
+    func test_episodeLabel_speaksNoDuration_whenTheFeedDurationIsZeroOrNegative() {
+        for (duration, listened) in [(0, 0), (0, 30), (-5, 0)] {
+            let label = EpisodeAccessibility.episodeLabel(title: "T", podcastTitle: "P", pubDate: nil, durationSeconds: duration,
+                                                          listenedSeconds: listened, isPlayed: false, isPlaying: false, isDownloaded: false)
+            XCTAssertEqual(label, ["T", "P"].joined(separator: EpisodeAccessibility.listSeparator), "duration \(duration), listened \(listened)")
+        }
     }
 }

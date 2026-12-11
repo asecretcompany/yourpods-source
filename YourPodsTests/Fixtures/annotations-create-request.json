@@ -1,0 +1,30 @@
+{
+  "endpoint": "POST /api/yourpods/annotations",
+  "contract": "SYNC_CONTRACT.md §1.8 rule 7, §1.12 rule 4",
+  "note": "The web's note create. camelCase only: the handler decodes with encoding/json, so a snake_case `note_text` or `episode_url` matches no field and the note is refused (a 400), which is why this file has no legacySnake and is not in the server's casing-parity test; the server's contract test posts it and reads the note and the episode snapshot back. The key set is the web's CreateAnnotationData, which the SYNC_CONTRACT sections above do not list: episodeUrl, podcastUrl and noteText are required, the rest optional. `snapshot` is the episode's display metadata, stored with the account's first note on the episode. The server stamps client_updated_at = NOW() (§1.8 rule 7), so the note takes part in the stale-push guard. The answer is 201 {\"id\", \"snapshotId\"}; at the 100-episode limit a note on a new episode is a 403 (§1.12 rule 4), which no fixture holds. The snapshot's pubDate is left out: the handler decodes it and stores nothing.",
+  "canonical": {
+    "episodeUrl": "https://cdn.example.com/note-create-ep.mp3",
+    "podcastUrl": "https://feeds.example.com/note-create-show.xml",
+    "episodeGuid": "note-create-ep-guid",
+    "timestampSec": 1234.5,
+    "noteText": "The part about retention.",
+    "chapterTitle": "Retention",
+    "chapterStartSec": 1200,
+    "transcriptText": "retention is the whole game",
+    "transcriptStartSec": 1230,
+    "transcriptEndSec": 1241.5,
+    "color": "yellow",
+    "tags": ["idea", "growth"],
+    "snapshot": {
+      "podcastTitle": "The Example Show",
+      "episodeTitle": "Episode 42: Retention",
+      "artUrl": "https://cdn.example.com/note-create-art.jpg",
+      "description": "Why listeners stay.",
+      "durationSec": 3600,
+      "link": "https://example.com/episodes/42",
+      "chaptersJson": "[{\"startTime\":1200,\"title\":\"Retention\"}]",
+      "transcriptText": "full transcript text",
+      "transcriptUrl": "https://example.com/episodes/42/transcript.vtt"
+    }
+  }
+}

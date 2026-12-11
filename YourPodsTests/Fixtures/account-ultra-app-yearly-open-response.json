@@ -1,0 +1,25 @@
+{
+  "endpoint": "GET /account/ultra",
+  "contract": "SYNC_CONTRACT.md §10.1",
+  "note": "A free account that the app may sell the yearly plan to: both in-app switches are on, so `appStoreYearlyOpen` is true, and there is no subscription. The web sells yearly too here, so `yearlyPriceCents` is present; the app does not need it (it is the web's price) and offers yearly on `appStoreYearlyOpen` and the product resolving from the store. A `pending` account gets the same answer. Hand-written 2026-12-06 from SYNC_CONTRACT.md §10.1 at iOS's request, not captured from the server.",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "salesOpen": true,
+        "appStoreSalesOpen": true,
+        "appStoreSandboxOk": false,
+        "appStoreYearlyOpen": true,
+        "priceCents": 999,
+        "yearlyPriceCents": 7999,
+        "allowance": 1584,
+        "hoursPerMonth": 24,
+        "episodesPerMonth": 24,
+        "trial": { "eligible": false, "days": 0, "allowance": 176, "hours": 2, "episodes": 2 },
+        "proVia": null,
+        "subscription": null,
+        "keptProUntil": null
+      }
+    }
+  ]
+}

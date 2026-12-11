@@ -195,15 +195,20 @@ struct ChapterArtworkView: View {
     /// don't change which chapter this row represents. Deferring it into
     /// `.task(id: chapter.embeddedImageKey)` — cached in `@State`
     /// afterward — means the lookup runs once per row per chapter, not once
-    /// per re-evaluation. This still executes on the calling task's actor
-    /// (no explicit background-thread hop, e.g. `Task.detached`): that
-    /// matches `CachedAsyncImage.loadImage()`'s own disk-cache-hit path
-    /// immediately above in `content`, which makes the same trade for the
-    /// same reason, and keeps this view's output deterministically
-    /// observable by `ImageRenderer`-based tests (confirmed empirically: a
-    /// `Task.detached` hop does not reliably complete within
-    /// `ImageRenderer`'s synchronous snapshot window, which would make the
-    /// embedded-path pixel tests un-writable).
+    /// per re-evaluation. This deliberately still executes on the calling
+    /// task's actor (no explicit background-thread hop, e.g.
+    /// `Task.detached`) — a choice made independently of, and no longer
+    /// matching, `CachedAsyncImage.loadImage()`'s disk-cache-hit path, which
+    /// was moved onto `Task.detached` for the phone UI's own scroll-hitch
+    /// reasons. This function stays synchronous-on-actor because that keeps
+    /// this view's output deterministically observable by `ImageRenderer`-
+    /// based tests (confirmed empirically: a `Task.detached` hop does not
+    /// reliably complete within `ImageRenderer`'s synchronous snapshot
+    /// window, which would make the embedded-path pixel tests un-writable).
+    /// `ChapterArtworkStore.image(forKey:)`'s own disk-miss path is cheap
+    /// relative to `CachedAsyncImage`'s (chapter art is already downsampled
+    /// to ≤900 px at extraction time in `store()`), so the trade this makes
+    /// is narrower in scope than the one `CachedAsyncImage` needed.
     private func loadEmbeddedImage() async {
         let key = chapter.embeddedImageKey
         guard let key else {

@@ -1,0 +1,8 @@
+{
+  "fixture": "annotations-create-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/annotations-create-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 1a8482ca04e212d5e18da6fc63d9948a493932f507d87c6f390a7f75ede4b2e4, 2063 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "none: iOS does not call POST /annotations (web-only); vendored with its Wave 2 set"
+}

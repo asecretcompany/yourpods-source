@@ -1,349 +1,742 @@
 import SwiftUI
+import SwiftData
+import os
 
 /// Episode list for a specific podcast. Port of episode_list_screen.dart.
 struct PodcastDetailView: View {
     @Environment(PodcastManager.self) private var podcastManager
     @Environment(PlayerManager.self) private var playerManager
     @Environment(DownloadManager.self) private var downloadManager
+    @Environment(\.requestDownload) private var requestDownload
     @Environment(SettingsManager.self) private var settingsManager
     @Environment(NavigationState.self) private var navigationState
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.transcriptPresentation) private var transcriptPresentation
+    @Environment(\.transcriptTools) private var transcriptTools
+    @Environment(\.ultraStore) private var ultraStore
+    @Environment(\.ultraRun) private var ultraRun
+    @Environment(\.savedListLibrary) private var savedListLibrary
+    @Environment(\.dismiss) private var dismiss
+    private static let ultraLog = Logger(subsystem: "com.yourpods", category: "ultra")
     let podcast: Podcast
+    /// Whether the show was a stored row when the page opened. After a delete is saved the model reports
+    /// `isDeleted == false` and no context, so provenance is captured at open (`EpisodeExportLiveness`).
+    @State private var wasStored: Bool
+
+    init(podcast: Podcast) {
+        self.podcast = podcast
+        _wasStored = State(initialValue: podcast.modelContext != nil)
+    }
+
+    /// True for an account without Ultra whose session's showcase list names this podcast. The keyed task below
+    /// runs again when this flips, so a list that lands after the page opened still starts the read. An Ultra account's page already
+    /// reads its states through `UltraAutoChip`. The body reads this on every pass, so the cheap `mayShowResults` check comes before
+    /// the one that parses the podcast's URL: a Vault or gPodder profile's page parses nothing.
+    private var showcaseStatesKey: Bool {
+        ultraStore?.isEnabled != true && ultraStore?.mayShowResults == true && ultraStore?.isShowcase(feedUrl: podcast.url) == true
+    }
+
+    /// Reads a showcase podcast's episode states, so its rows can draw their marks. Held states are not read again. Every guard that
+    /// fires is logged.
+    @MainActor
+    private func loadShowcaseStates() async {
+        // A sync may delete the show between the task being keyed and it running: never read the model's URL then.
+        guard !podcastIsGone, showcaseStatesKey, let store = ultraStore else {
+            Self.ultraLog.debug("⟦ULTRA⟧ podcast page: no showcase states read (Ultra is on, not a showcase podcast, or the show is gone)")
+            return
+        }
+        await store.loadFeed(feedUrl: podcast.url, fresh: false)
+        Self.ultraLog.debug("⟦ULTRA⟧ podcast page: showcase states read")
+    }
+
+    /// True once a sync (a remote unsubscribe) deleted the show this page opened on.
+    private var podcastIsGone: Bool {
+        EpisodeExportLiveness.isGone(wasStored: wasStored, isDeleted: podcast.isDeleted,
+                                     hasContext: podcast.modelContext != nil)
+    }
     
     @State private var showSettings = false
+    /// Whether TipKit allows tip 5 now: its inline row is in the list only then (an empty list row still draws a cell).
+    @State private var settingsTipDisplayable = false
     @State private var isRefreshing = false
     @State private var episodeSheetItem: EpisodeSheetItem?
+    @State private var savedListSheetItem: SavedListSheetItem?
     @State private var showMarkAllConfirmation = false
     @State private var showHideOlderConfirmation = false
     @State private var episodeToDeleteDownload: Episode?
     @State private var isDescriptionExpanded = false
+    /// The description rendered with its links, and the description it was rendered from. Computed in a task because the render
+    /// is WebKit-backed.
+    @State private var formattedDescription: (source: String, text: AttributedString)?
     @AppStorage("skipDeleteDownloadConfirmation") private var skipDeleteConfirmation = false
     @AppStorage("showHiddenEpisodes") private var showHidden = false
-    
-    private var allEpisodes: [Episode] {
-        podcast.episodes
-            .filter { !$0.isStale }
-            .sorted(by: episodesByFeedOrder)
-    }
-    
-    private var visibleEpisodes: [Episode] {
-        var eps = allEpisodes
-        if settingsManager.hidePlayedEpisodes {
-            // When Hide Played is on, show unplayed episodes.
-            // If Show Hidden is also on, additionally include hidden episodes.
-            if showHidden {
-                eps = eps.filter { !$0.isPlayed || podcastManager.episodeActionSync.isHidden(guid: $0.guid) }
-            } else {
-                eps = eps.filter { !$0.isPlayed }
-            }
-        } else if !showHidden {
-            // When Hide Played is off, filter out hidden episodes (they appear played)
-            // unless Show Hidden is on
-            eps = eps.filter { !podcastManager.episodeActionSync.isHidden(guid: $0.guid) || !$0.isPlayed }
-        }
-        return eps
-    }
-    
-    private var playedCount: Int {
-        allEpisodes.filter { $0.isPlayed }.count
-    }
+
+    /// Multi-select mode, entered from the toolbar's Select button.
+    @State private var isSelecting = false
+    /// Chosen episodes, by guid. Guids rather than `Episode` so a feed refresh
+    /// that re-materialises the models mid-selection cannot strand a stale
+    /// object reference in the set.
+    @State private var selectedGuids: Set<String> = []
+    @State private var showBulkUnhideConfirmation = false
+    /// Bumped after every bulk action so the undo row re-reads the durable
+    /// store. `BulkActionUndoStore` is backed by `UserDefaults`, which SwiftUI
+    /// does not observe.
+    @State private var undoRevision = 0
     
     private var hiddenCount: Int {
         podcastManager.episodeActionSync.hiddenGuids(for: podcast).count
     }
-    
-    private var unplayedCount: Int {
-        allEpisodes.count - playedCount
+
+    /// Hidden-ness lives in `EpisodeActionSyncService`, not on the model.
+    private func isEpisodeHidden(_ ep: Episode) -> Bool {
+        podcastManager.episodeActionSync.isHidden(guid: ep.guid)
     }
-    
+
+    /// This podcast's chosen episode order, with "never chosen" resolved to the
+    /// app-wide default so an upgrade reorders nothing.
+    private var sortOrder: EpisodeSortOrder {
+        podcast.effectiveSettings.resolvedEpisodeSortOrder
+    }
+
+    /// The most recent reversible action for this podcast.
+    ///
+    /// Reads `undoRevision` so the row refreshes after an action lands.
+    private var pendingUndo: BulkActionUndo? {
+        _ = undoRevision
+        return podcastManager.mostRecentBulkAction(for: podcast)
+    }
+
+    private func selectedEpisodes(from episodes: [Episode]) -> [Episode] {
+        episodes.filter { selectedGuids.contains($0.guid) }
+    }
+
+    /// Leaves selection mode and clears the selection.
+    private func endSelection() {
+        isSelecting = false
+        selectedGuids.removeAll()
+    }
+
+    /// Runs a bulk action, then leaves selection mode and refreshes the undo row.
+    private func performBulk(_ action: () -> Void) {
+        action()
+        undoRevision += 1
+        endSelection()
+    }
+
+    /// Applies the Hide Played / Show Hidden visibility rules to an
+    /// already-computed episode list. Takes `allEpisodes` as a parameter
+    /// (rather than reading a stored/computed property) so callers control how
+    /// often the expensive filter+sort behind it re-runs — see the
+    /// comment on `body`.
+    private func computeVisibleEpisodes(from allEpisodes: [Episode]) -> [Episode] {
+        EpisodeVisibility.visible(
+            allEpisodes,
+            hidePlayed: settingsManager.hidePlayedEpisodes,
+            showHidden: showHidden,
+            isHidden: isEpisodeHidden
+        )
+    }
+
+    /// The toolbar's gear, which opens this show's Podcast Settings.
+    private var settingsGearButton: some View {
+        Button { showSettings = true } label: {
+            Label("Podcast Settings", systemImage: "gearshape")
+        }
+        .accessibilityLabel("Podcast Settings")
+        .macTooltip("Podcast Settings")
+    }
+
     var body: some View {
-        List {
-            // Podcast header
-            Section {
-                HStack(spacing: 16) {
-                    ZStack(alignment: .bottomTrailing) {
-                        CachedAsyncImage(url: URL(string: podcast.logoUrl ?? "")) { image in
-                            image.resizable().aspectRatio(contentMode: .fill)
-                        } placeholder: {
-                            RoundedRectangle(cornerRadius: 12).fill(.quaternary)
-                        }
-                        .frame(width: 100, height: 100)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+        if podcastIsGone {
+            // A sync deleted the show: close before any read of the deleted model (the documented trap class).
+            Color.clear.onAppear { dismiss() }
+        } else {
+            // `allEpisodes`/`playedCount`/`unplayedCount`/`visibleEpisodes`
+            // used to be computed properties, each re-running (or, for playedCount/
+            // unplayedCount/visibleEpisodes, re-triggering via allEpisodes) the full
+            // `podcast.episodes.filter{!$0.isStale}.sorted(by: episodesByFeedOrder)`
+            // on every access. Measured (source-site enumeration, following the
+            // chain through each property's own internal re-reads, in the common
+            // case of a podcast with both played and unplayed episodes): 18 full
+            // filter+sort passes over the episode relationship per single render —
+            // not the audit brief's approximate "~8x" (which only counted textual
+            // `allEpisodes` call sites, not the multiplicative chain through the
+            // other three properties, nor which sites actually run during a render
+            // vs. only on a later tap). unplayedCount was the worst offender: each
+            // of its 5 in-body reference sites re-ran allEpisodes.count *and*
+            // playedCount (which itself re-ran allEpisodes) — 2 full sorts per
+            // reference, ×5. Bind each once here instead; every reference below
+            // (including inside the confirmationDialog closures, which run on every
+            // render regardless of isPresented — confirmed empirically, not
+            // assumed) now just reads the local.
+            // Sorted by this podcast's own chosen order rather than always
+            // newest-first. `.newestFirst` is bit-identical to the previous
+            // `episodesByFeedOrder` call, so a library that has never chosen sees
+            // no change.
+            let allEpisodes = EpisodeOrdering.sorted(
+                podcast.episodes.filter { !$0.isStale },
+                by: sortOrder
+            )
+            let playedCount = EpisodeVisibility.playedCount(allEpisodes, isHidden: isEpisodeHidden)
+            // Two counts, because the two actions do not target the same set, and
+            // a button that names a number it will not act on is the bug this
+            // branch exists to fix.
+            //
+            // This replaces a single `unplayedCount = allEpisodes.count - playedCount`
+            // that both buttons shared. It was a *display* figure derived from the
+            // visible played count, so it counted hidden episodes — fine for "how
+            // much of this show is left", wrong for either action, and it is not
+            // displayed anywhere.
+            //
+            //  - Mark All as Played touches every episode that is not already
+            //    played, hidden or not; a hidden-and-played episode counted as
+            //    unplayed under the old figure (it is excluded from `playedCount`)
+            //    but the action would skip it.
+            //  - Hide All Unplayed additionally skips episodes already hidden — and
+            //    must, or re-hiding them would bank them into the undo record as
+            //    "was visible", so a later Undo would reveal episodes the user
+            //    shelved by hand long before this action.
+            let markableCount = allEpisodes.filter { !$0.isPlayed }.count
+            let hideableCount = allEpisodes.filter { !$0.isPlayed && !isEpisodeHidden($0) }.count
+            let visibleEpisodes = computeVisibleEpisodes(from: allEpisodes)
+            // Read once per render, not once per visible row. Up Next only: the
+            // playing row is read by each row, so the ~5 s position tick re-runs rows, not this body.
+            let upNext = playerManager.upNextEpisodeGuids
+            // Tip 5 (a show's own settings): a popover on the gear where the gear always stays in the toolbar, a row at the top
+            // of the page where it can collapse into the overflow (iOS 27 and later). Both open the gear's own sheet.
+            let tipPlacement = TipPlacement.forCollapsibleToolbarItem(toolbarCanCollapse: TipPlacement.toolbarCanCollapse)
+            let openSettings = $showSettings
+
+            List {
+                if tipPlacement == .inline && settingsTipDisplayable && !PodcastSettingsTipRow.isHeldBack {
+                    PodcastSettingsTipRow { openSettings.wrappedValue = true }
+                        // The tip draws its own card.
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                // Podcast header
+                Section {
+                    HStack(spacing: 16) {
+                        ZStack(alignment: .bottomTrailing) {
+                            CachedAsyncImage(url: URL(string: podcast.logoUrl ?? "")) { image in
+                                image.resizable().aspectRatio(contentMode: .fill)
+                            } placeholder: {
+                                RoundedRectangle(cornerRadius: 12).fill(.quaternary)
+                            }
+                            .frame(width: 100, height: 100)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         
-                        if podcast.requiresAuth {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.white)
-                                .padding(4)
-                                .background(Color.orange, in: Circle())
-                                .offset(x: 4, y: 4)
-                        }
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(podcast.title)
-                                .font(.headline)
                             if podcast.requiresAuth {
                                 Image(systemName: "lock.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(4)
+                                    .background(Color.orange, in: Circle())
+                                    .offset(x: 4, y: 4)
                             }
                         }
-                        if let author = podcast.author {
-                            Text(author)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let publisher = podcast.publisher, publisher != podcast.author {
-                            Text(String(localized: "podcast.byPublisher",
-                                        defaultValue: "by \(publisher)",
-                                        comment: "Attribution under a podcast title, as in 'by NPR'. Argument 1 is the publisher name and is never translated. German renders this as 'von NPR'."))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                        HStack(spacing: 6) {
-                            Text("\(allEpisodes.count) episodes")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                            if playedCount > 0 {
-                                Text(verbatim: "·")
-                                    .foregroundStyle(.tertiary)
-                                Text("\(playedCount) played")
+                    
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(podcast.title)
+                                    .font(.headline)
+                                if podcast.requiresAuth {
+                                    Image(systemName: "lock.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            if let author = podcast.author {
+                                Text(author)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let publisher = podcast.publisher, publisher != podcast.author {
+                                Text(String(localized: "podcast.byPublisher",
+                                            defaultValue: "by \(publisher)",
+                                            comment: "Attribution under a podcast title, as in 'by NPR'. Argument 1 is the publisher name and is never translated. German renders this as 'von NPR'."))
                                     .font(.caption)
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(.tertiary)
                             }
-                        }
+                            HStack(spacing: 6) {
+                                Text("\(allEpisodes.count) episodes")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                if playedCount > 0 {
+                                    Text(verbatim: "·")
+                                        .foregroundStyle(.tertiary)
+                                    Text("\(playedCount) played")
+                                        .font(.caption)
+                                        .foregroundStyle(.green)
+                                }
+                            }
                         
-                        // Spec metadata badges
-                        metadataBadges
+                            // Metadata badges
+                            metadataBadges
+                        }
+                    }
+                
+                    // Podcast description (tap to expand). Selectable, and its links open through the show notes' filter. The
+                    // stripped text shows until the task's HTML render lands.
+                    if let desc = podcast.podcastDescription, !desc.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Group {
+                                if let formattedDescription, formattedDescription.source == desc {
+                                    Text(formattedDescription.text)
+                                } else {
+                                    Text(desc.strippingHTML())
+                                }
+                            }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(isDescriptionExpanded ? nil : 4)
+                                .textSelection(.enabled)
+                                .environment(\.openURL, EpisodeDetailSheet.showNotesLinks)
+                                .animation(.easeInOut(duration: 0.2), value: isDescriptionExpanded)
+                        
+                            Button {
+                                withAnimation { isDescriptionExpanded.toggle() }
+                            } label: {
+                                Text(isDescriptionExpanded ? "Show Less" : "Show More")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .task(id: desc) {
+                            // WebKit-backed: only ever in a task, never in body. The header is a List row, whose task starts
+                            // again each time it scrolls back into view, so an unchanged description is not rendered again.
+                            guard formattedDescription?.source != desc else { return }
+                            formattedDescription = (desc, desc.showDescriptionAttributedString())
+                        }
+                    }
+                
+                    // Hosts and guests from the feed's podcast:person credits
+                    FeedPersonsView(json: podcast.personsJSON, style: .podcast)
+
+                    // Podcast links section
+                    podcastLinksSection
+                
+                    // V4V info card
+                    if podcast.supportsValue4Value {
+                        Label {
+                            Text("This show supports Value4Value (⚡ Lightning). Direct listener support via compatible apps.")
+                                .font(.caption)
+                        } icon: {
+                            Image(systemName: "bolt.fill")
+                                .foregroundStyle(.yellow)
+                        }
+                        .padding(10)
+                        .background(Color.yellow.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                
+                    // Live badge
+                    if podcast.hasLiveItem {
+                        liveItemBanner
+                    }
+
+                    // Ultra: whether new episodes are processed automatically; a press opens the settings, where the switch is.
+                    // Gated here as well as in the chip, so a browsed podcast gets no empty row.
+                    if ultraStore?.isEnabled == true, ultraStore?.isInLibrary(feedUrl: podcast.url) == true {
+                        UltraAutoChip(feedUrl: podcast.url) { showSettings = true }
                     }
                 }
+            
+                // Controls
+                Section {
+                    Toggle(isOn: Bindable(settingsManager).hidePlayedEpisodes) {
+                        Label("Hide Played", systemImage: "eye.slash")
+                    }
                 
-                // Podcast description (tap to expand)
-                if let desc = podcast.podcastDescription, !desc.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(desc.strippingHTML())
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(isDescriptionExpanded ? nil : 4)
-                            .animation(.easeInOut(duration: 0.2), value: isDescriptionExpanded)
-                        
+                    if hiddenCount > 0 {
+                        Toggle(isOn: $showHidden) {
+                            Label("Show Hidden (\(hiddenCount))", systemImage: "eye")
+                        }
+                    }
+                
+                    if hiddenCount > 0 {
                         Button {
-                            withAnimation { isDescriptionExpanded.toggle() }
+                            showBulkUnhideConfirmation = true
                         } label: {
-                            Text(isDescriptionExpanded ? "Show Less" : "Show More")
-                                .font(.caption.bold())
-                                .foregroundStyle(Color.accentColor)
+                            Label("Unhide All Episodes (\(hiddenCount))", systemImage: "eye.fill")
                         }
-                        .buttonStyle(.plain)
+                        .accessibilityHint("Makes every hidden episode of this podcast visible again.")
                     }
-                }
-                
-                // Podcast links section
-                podcastLinksSection
-                
-                // V4V info card
-                if podcast.supportsValue4Value {
-                    Label {
-                        Text("This show supports Value4Value (⚡ Lightning). Direct listener support via compatible apps.")
-                            .font(.caption)
-                    } icon: {
-                        Image(systemName: "bolt.fill")
-                            .foregroundStyle(.yellow)
-                    }
-                    .padding(10)
-                    .background(Color.yellow.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                
-                // Live badge
-                if podcast.hasLiveItem {
-                    liveItemBanner
-                }
-            }
-            
-            // Controls
-            Section {
-                Toggle(isOn: Bindable(settingsManager).hidePlayedEpisodes) {
-                    Label("Hide Played", systemImage: "eye.slash")
-                }
-                
-                if hiddenCount > 0 {
-                    Toggle(isOn: $showHidden) {
-                        Label("Show Hidden (\(hiddenCount))", systemImage: "eye")
-                    }
-                }
-                
-                if unplayedCount > 0 {
-                    Button(role: .destructive) {
-                        showHideOlderConfirmation = true
-                    } label: {
-                        Label("Hide Older Episodes (\(unplayedCount))", systemImage: "eye.slash.fill")
-                    }
-                }
-                
-                if unplayedCount > 0 {
-                    Button(role: .destructive) {
-                        showMarkAllConfirmation = true
-                    } label: {
-                        Label("Mark All as Played (\(allEpisodes.count))", systemImage: "checkmark.circle.fill")
-                    }
-                } else {
-                    HStack {
-                        Label("All Episodes Played", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Spacer()
-                    }
-                }
-            }
-            
-            // Episodes
-            Section("\(visibleEpisodes.count) episodes") {
-                ForEach(visibleEpisodes) { episode in
-                    let isHidden = podcastManager.episodeActionSync.isHidden(guid: episode.guid)
-                    let isInQueue = playerManager.queuedEpisodeGuids.contains(episode.guid)
-                    EpisodeRow(
-                        episode: episode,
-                        isPlaying: episode.guid == playerManager.currentEpisodeGuid,
-                        isDownloaded: downloadManager.isDownloaded(episode.guid),
-                        isDownloading: downloadManager.activeDownloads[episode.guid] != nil,
-                        isHidden: isHidden,
-                        isInQueue: isInQueue,
-                        onDownloadTap: { downloadAction(episode) },
-                        onMenuAction: { action in handleMenuAction(action, episode: episode) },
-                        onTap: { episodeSheetItem = EpisodeSheetItem(episode: episode) },
-                        swipeLeading: settingsManager.episodeSwipeLeading,
-                        swipeTrailing: settingsManager.episodeSwipeTrailing
-                    )
-                    .opacity(isHidden && showHidden ? 0.5 : 1.0)
-                    .contextMenu {
-                        Button { handleMenuAction(.play, episode: episode) } label: {
-                            Label("Play", systemImage: "play.fill")
+
+                    if hideableCount > 0 {
+                        Button(role: .destructive) {
+                            showHideOlderConfirmation = true
+                        } label: {
+                            // Named for what it does. It was "Hide Older Episodes",
+                            // which has no age component at all — the action hides
+                            // every unplayed episode regardless of when it aired.
+                            Label("Hide All Unplayed Episodes (\(hideableCount))", systemImage: "eye.slash.fill")
                         }
-                        Button { handleMenuAction(.playNext, episode: episode) } label: {
-                            Label("Play Next", systemImage: "text.insert")
+                    }
+                
+                    if markableCount > 0 {
+                        Button(role: .destructive) {
+                            showMarkAllConfirmation = true
+                        } label: {
+                            // `markableCount`, not `allEpisodes.count`. The action
+                            // only touches episodes that are not already played, so
+                            // the old label overcounted by exactly `playedCount` —
+                            // on a mostly-played show it promised to change ten
+                            // times as many episodes as it would.
+                            Label("Mark All as Played (\(markableCount))", systemImage: "checkmark.circle.fill")
                         }
-                        if isInQueue {
-                            Button { handleMenuAction(.removeFromQueue, episode: episode) } label: {
-                                Label("Remove from Queue", systemImage: "minus.circle")
-                            }
-                        } else {
-                            Button { handleMenuAction(.addToQueue, episode: episode) } label: {
-                                Label("Add to Queue", systemImage: "text.append")
+                    } else {
+                        HStack {
+                            Label("All Episodes Played", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                        }
+                    }
+
+                    // Durable undo, rather than a toast that is gone before a user
+                    // realises what a mis-tap did. Survives relaunch, and is scoped
+                    // to this podcast so a newer action on another show can never
+                    // be offered here.
+                    if let undo = pendingUndo {
+                        Button {
+                            podcastManager.undoBulkAction(undo)
+                            undoRevision += 1
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Undo")
+                                    Text(undo.undoDescription)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "arrow.uturn.backward")
                             }
                         }
-                        Divider()
-                        Button { handleMenuAction(.download, episode: episode) } label: {
-                            Label(
-                                EpisodeDownloadHelper.downloadLabel(isDownloaded: downloadManager.isDownloaded(episode.guid)),
-                                systemImage: EpisodeDownloadHelper.downloadIcon(isDownloaded: downloadManager.isDownloaded(episode.guid))
-                            )
-                        }
-                        Button { handleMenuAction(.markPlayed, episode: episode) } label: {
-                            Label(
-                                episode.isPlayed ? "Mark as Unplayed" : "Mark as Played",
-                                systemImage: episode.isPlayed ? "circle" : "checkmark.circle"
-                            )
-                        }
-                        Divider()
-                        Button { handleMenuAction(.hide, episode: episode) } label: {
-                            Label(
-                                isHidden ? "Unhide" : "Hide",
-                                systemImage: isHidden ? "eye" : "eye.slash"
-                            )
-                        }
-                        Divider()
-                        Button { handleMenuAction(.details, episode: episode) } label: {
-                            Label("Details", systemImage: "info.circle")
-                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Undo. \(undo.undoDescription)")
+                        .accessibilityHint("Restores every affected episode to the state it had before that action.")
+                    }
+                }
+            
+                // Episodes
+                Section("\(visibleEpisodes.count) episodes") {
+                    ForEach(visibleEpisodes) { episode in
+                        let isHidden = podcastManager.episodeActionSync.isHidden(guid: episode.guid)
+                        DownloadObservingEpisodeRow(
+                            episode: episode,
+                            isDownloaded: downloadManager.isDownloaded(episode.guid),
+                            isHidden: isHidden,
+                            isFavorite: podcastManager.episodeActionSync.isFavorite(guid: episode.guid),
+                            isInUpNext: upNext.contains(episode.guid),
+                            ultraMark: ultraStore?.mark(for: UltraSubject(episode: episode)),
+                            isSelecting: isSelecting,
+                            isSelected: selectedGuids.contains(episode.guid),
+                            onDownloadTap: { downloadAction(episode) },
+                            onMenuAction: { action in handleMenuAction(action, episode: episode) },
+                            onTap: {
+                                if isSelecting {
+                                    if selectedGuids.contains(episode.guid) {
+                                        selectedGuids.remove(episode.guid)
+                                    } else {
+                                        selectedGuids.insert(episode.guid)
+                                    }
+                                } else {
+                                    episodeSheetItem = EpisodeSheetItem(episode: episode)
+                                }
+                            },
+                            swipeLeading: settingsManager.episodeSwipeLeading,
+                            swipeTrailing: settingsManager.episodeSwipeTrailing
+                        )
+                        .opacity(isHidden && showHidden ? 0.5 : 1.0)
+                        // The long-press context menu lives inside
+                        // DownloadObservingEpisodeRow: its Download item has to name
+                        // the action the tap will perform, which means reading
+                        // `activeDownloads` — and this closure is part of `body`'s
+                        // tracked scope.
                     }
                 }
             }
-        }
-        .navigationTitle(podcast.title)
-        #if os(iOS)
-        .inlineNavigationBarTitle()
-        #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showSettings = true } label: {
-                    Image(systemName: "gearshape")
+            .miniPlayerScrollInset()
+            .navigationTitle(podcast.title)
+            #if os(iOS)
+            .inlineNavigationBarTitle()
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker(selection: Binding(
+                            get: { sortOrder },
+                            set: { podcastManager.setEpisodeSortOrder($0, for: podcast) }
+                        )) {
+                            ForEach(EpisodeSortOrder.allCases) { order in
+                                Label(String(localized: order.title), systemImage: order.systemImage)
+                                    .tag(order)
+                            }
+                        } label: {
+                            Text("Sort Episodes")
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Sort Episodes", systemImage: "arrow.up.arrow.down")
+                    }
+                    .accessibilityLabel("Sort Episodes")
+                    .macTooltip("Sort Episodes")
+                    .accessibilityValue(String(localized: sortOrder.title))
+                    .accessibilityHint("Chooses the order episodes are listed in for this podcast.")
+                }
+                .prioritizeToolbarAction()
+                ToolbarItem(placement: .primaryAction) {
+                    AdaptiveToolbarButton(isSelecting ? "Done" : "Select",
+                                          systemImage: isSelecting ? "checkmark" : "checkmark.circle",
+                                          semantic: .action) {
+                        if isSelecting { endSelection() } else { isSelecting = true }
+                    }
+                    .accessibilityLabel(isSelecting ? "Done selecting" : "Select episodes")
+                    .accessibilityHint(isSelecting
+                                       ? "Leaves selection mode and clears the selection."
+                                       : "Lets you choose several episodes and act on them together.")
+                }
+                .prioritizeToolbarAction()
+                ToolbarItem(placement: .primaryAction) {
+                    if tipPlacement == .popover {
+                        settingsGearButton.podcastSettingsTipPopover { openSettings.wrappedValue = true }
+                    } else {
+                        settingsGearButton
+                    }
+                }
+                .prioritizeToolbarAction(false)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionActionBar(visibleEpisodes: visibleEpisodes)
                 }
             }
-        }
-        .refreshable {
-            let strategy = settingsManager.syncConflictStrategy
-            let conflicts = await podcastManager.refreshAndSync(
-                playerManager: playerManager,
-                downloadManager: downloadManager,
-                settingsManager: settingsManager,
-                strategy: strategy
-            )
-            playerManager.deliverConflicts(conflicts, strategy: strategy)
-        }
-        .sheet(isPresented: $showSettings) {
-            PodcastSettingsSheet(podcast: podcast)
-        }
-        .sheet(item: $episodeSheetItem) { item in
-            EpisodeDetailSheet(episode: item.episode)
-                .environment(playerManager)
-                .environment(podcastManager)
-                .environment(downloadManager)
-                .environment(settingsManager)
-                .environment(navigationState)
-                .modelContext(modelContext)
-        }
-        .confirmationDialog(
-            "Mark All as Played",
-            isPresented: $showMarkAllConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Mark \(allEpisodes.count) Episodes as Played", role: .destructive) {
-                podcastManager.markAllEpisodesAsPlayed(for: podcast)
+            .refreshable {
+                let strategy = settingsManager.syncConflictStrategy
+                let conflicts = await podcastManager.refreshAndSync(
+                    playerManager: playerManager,
+                    downloadManager: downloadManager,
+                    settingsManager: settingsManager,
+                    strategy: strategy
+                )
+                playerManager.deliverConflicts(conflicts, strategy: strategy)
             }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("This will mark all \(allEpisodes.count) episodes as fully played and sync to the server. This cannot be undone.")
-        }
-        .confirmationDialog(
-            "Delete Download?",
-            isPresented: Binding(
-                get: { episodeToDeleteDownload != nil },
-                set: { if !$0 { episodeToDeleteDownload = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                if let ep = episodeToDeleteDownload {
-                    downloadManager.deleteDownload(guid: ep.guid)
-                    episodeToDeleteDownload = nil
+            .task(id: showcaseStatesKey) { await loadShowcaseStates() }
+            // A visit to this show's page counts toward tip 5: once per page opened, not per render.
+            .task(id: podcast.url) { TipsCenter.shared.record(.showPageVisited) }
+            .podcastSettingsTipDisplayable($settingsTipDisplayable)
+            .sheet(isPresented: $showSettings) {
+                PodcastSettingsSheet(podcast: podcast)
+                    // A macOS sheet inherits nothing: the Ultra section of the sheet reads the store's flag, and the
+                    // Archive on Complete switch reads the global default.
+                    .environment(\.ultraStore, ultraStore)
+                    .environment(\.savedListLibrary, savedListLibrary)
+                    .environment(settingsManager)
+            }
+            .sheet(item: $episodeSheetItem) { item in
+                EpisodeDetailSheet(episode: item.episode)
+                    .environment(playerManager)
+                    .environment(podcastManager)
+                    .environment(downloadManager)
+                    .environment(settingsManager)
+                    .environment(navigationState)
+                    .environment(\.transcriptPresentation, transcriptPresentation)
+                    .environment(\.transcriptTools, transcriptTools)
+                    .environment(\.ultraStore, ultraStore)
+                    .environment(\.ultraRun, ultraRun)
+                    .environment(\.savedListLibrary, savedListLibrary)
+                    .modelContext(modelContext)
+            }
+            .sheet(item: $savedListSheetItem) { item in
+                AddToSavedListSheet(draft: item.draft)
+                    .environment(\.savedListLibrary, savedListLibrary)
+            }
+            .confirmationDialog(
+                "Mark All as Played",
+                isPresented: $showMarkAllConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Mark \(markableCount) Episodes as Played", role: .destructive) {
+                    performBulk { podcastManager.markAllEpisodesAsPlayed(for: podcast) }
                 }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                // Both the count and the last sentence were wrong. The action only
+                // touches unplayed episodes, and it *is* undoable now — the old
+                // copy told users the opposite of the truth about their own data.
+                Text("This will mark the \(markableCount) unplayed episodes as fully played and sync to the server. You can reverse this with Undo.")
             }
-            Button("Delete & Don't Ask Again", role: .destructive) {
-                skipDeleteConfirmation = true
-                if let ep = episodeToDeleteDownload {
-                    downloadManager.deleteDownload(guid: ep.guid)
-                    episodeToDeleteDownload = nil
+            .confirmationDialog(
+                "Delete Download?",
+                isPresented: Binding(
+                    get: { episodeToDeleteDownload != nil },
+                    set: { if !$0 { episodeToDeleteDownload = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    if let ep = episodeToDeleteDownload {
+                        downloadManager.deleteDownload(guid: ep.guid)
+                        episodeToDeleteDownload = nil
+                    }
                 }
+                Button("Delete & Don't Ask Again", role: .destructive) {
+                    skipDeleteConfirmation = true
+                    if let ep = episodeToDeleteDownload {
+                        downloadManager.deleteDownload(guid: ep.guid)
+                        episodeToDeleteDownload = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) { episodeToDeleteDownload = nil }
+            } message: {
+                Text("This will remove the downloaded episode from your device.")
             }
-            Button("Cancel", role: .cancel) { episodeToDeleteDownload = nil }
-        } message: {
-            Text("This will remove the downloaded episode from your device.")
-        }
-        .confirmationDialog(
-            "Hide Older Episodes",
-            isPresented: $showHideOlderConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Hide \(unplayedCount) Unplayed Episodes", role: .destructive) {
-                let unplayed = allEpisodes.filter { !$0.isPlayed }
-                podcastManager.hideEpisodes(unplayed)
+            .confirmationDialog(
+                "Hide All Unplayed Episodes",
+                isPresented: $showHideOlderConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Hide \(hideableCount) Unplayed Episodes", role: .destructive) {
+                    performBulk {
+                        // Already-hidden episodes are excluded: re-hiding them
+                        // would bank them into the undo record as "was visible",
+                        // so a later undo would reveal episodes the user had
+                        // shelved by hand long before this action.
+                        let unplayed = allEpisodes.filter { !$0.isPlayed && !isEpisodeHidden($0) }
+                        podcastManager.hideEpisodes(unplayed)
+                    }
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("This will hide all \(hideableCount) unplayed episodes from this podcast. They won't appear in your feed but can be shown again with the Show Hidden toggle, or reversed with Undo.")
             }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("This will hide all \(unplayedCount) unplayed episodes from this podcast. They won't appear in your feed but can be shown again with the Show Hidden toggle.")
+            .confirmationDialog(
+                "Unhide All Episodes",
+                isPresented: $showBulkUnhideConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Unhide \(hiddenCount) Episodes") {
+                    performBulk {
+                        podcastManager.unhideEpisodes(allEpisodes.filter(isEpisodeHidden))
+                    }
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("This will bring all \(hiddenCount) hidden episodes back into this podcast's list.")
+            }
         }
+    }
+
+    // MARK: - Multi-Select Action Bar
+
+    /// Actions for the current selection.
+    ///
+    /// Every action is scoped to the selection and reversible via the undo row
+    /// above — which is why these are not behind confirmation dialogs the way
+    /// the whole-podcast actions are.
+    @ViewBuilder
+    private func selectionActionBar(visibleEpisodes: [Episode]) -> some View {
+        let chosen = selectedEpisodes(from: visibleEpisodes)
+        let allVisibleSelected = !visibleEpisodes.isEmpty && chosen.count == visibleEpisodes.count
+
+        VStack(spacing: 8) {
+            HStack {
+                Button(allVisibleSelected ? "Deselect All" : "Select All") {
+                    if allVisibleSelected {
+                        selectedGuids.removeAll()
+                    } else {
+                        selectedGuids = Set(visibleEpisodes.map(\.guid))
+                    }
+                }
+                .font(.subheadline)
+
+                Spacer()
+
+                Text("\(chosen.count) selected")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(Self.selectionCountLabel(chosen.count))
+            }
+
+            HStack(spacing: 12) {
+                // Hints are applied here rather than passed into
+                // `selectionAction`: a hint arriving as a parameter is opaque to
+                // `LocalizationAccessibilityGuardTests`, which can only see that
+                // the argument is not a literal. Keeping each one at its call
+                // site keeps it scannable — and the alternative, allowlisting a
+                // name as generic as `hint`, is exactly the hole that guard
+                // exists to close.
+                selectionAction("Played", systemImage: "checkmark.circle",
+                                enabled: chosen.contains { !$0.isPlayed }) {
+                    podcastManager.markEpisodesAsPlayed(chosen.filter { !$0.isPlayed }, for: podcast)
+                }
+                .accessibilityHint("Marks the selected episodes as fully played.")
+
+                selectionAction("Unplayed", systemImage: "circle",
+                                enabled: chosen.contains(where: \.isPlayed)) {
+                    podcastManager.markEpisodesAsUnplayed(chosen.filter(\.isPlayed), for: podcast)
+                }
+                .accessibilityHint("Clears the played state of the selected episodes.")
+
+                selectionAction("Hide", systemImage: "eye.slash",
+                                enabled: chosen.contains { !isEpisodeHidden($0) }) {
+                    podcastManager.hideEpisodes(chosen.filter { !isEpisodeHidden($0) })
+                }
+                .accessibilityHint("Hides the selected episodes from this podcast's list.")
+
+                selectionAction("Unhide", systemImage: "eye",
+                                enabled: chosen.contains(where: isEpisodeHidden)) {
+                    podcastManager.unhideEpisodes(chosen.filter(isEpisodeHidden))
+                }
+                .accessibilityHint("Brings the selected hidden episodes back into the list.")
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    /// "N episodes selected", for VoiceOver.
+    ///
+    /// One key carrying real plural variations rather than a bare interpolation
+    /// — VoiceOver read "1 episodes selected" from the latter, and a `%lld`
+    /// string with no plural rules forces every language onto English's
+    /// one/other split. Goes through `String(localized:)`, which is what earns
+    /// it a place in `LocalizationAccessibilityGuardTests.approvedProducers`.
+    static func selectionCountLabel(_ count: Int) -> String {
+        String(localized: "podcast.selection.countSelected",
+               defaultValue: "\(count) episodes selected",
+               comment: "VoiceOver announcement for the multi-select bar on a podcast's episode list. Argument 1 is how many episodes the user has chosen.")
+    }
+
+    /// One action button in the selection bar.
+    ///
+    /// Disabled when it would change nothing — "Unhide" over a selection with
+    /// nothing hidden would otherwise bank an undo entry for a no-op and push
+    /// the undo row's real entry out of reach.
+    @ViewBuilder
+    private func selectionAction(
+        _ titleKey: LocalizedStringKey,
+        systemImage: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            performBulk(action)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .imageScale(.large)
+                Text(titleKey)
+                    .font(.caption2)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+        .disabled(!enabled)
     }
     
     private func downloadAction(_ episode: Episode) {
@@ -353,21 +746,27 @@ struct PodcastDetailView: View {
             } else {
                 episodeToDeleteDownload = episode
             }
-        } else if downloadManager.activeDownloads[episode.guid] == nil,
-                  let audioUrl = episode.audioUrl {
-            let authHeaders: [String: String]? = episode.podcast?.requiresAuth == true
-                ? KeychainHelper.shared.buildBasicAuthHeader(forPodcastUrl: episode.podcast!.url)
-                    .map { ["Authorization": $0] }
-                : nil
-            let privacyMode = episode.podcast?.effectiveSettings.privacyMode ?? settingsManager.p3Enabled
-            downloadManager.downloadEpisode(guid: episode.guid, audioUrl: audioUrl, authHeaders: authHeaders, privacyMode: privacyMode)
+        } else if EpisodeDownloadHelper.shouldStartDownload(for: downloadManager.activeDownloads[episode.guid]),
+                  // This used to check
+                  // `activeDownloads[episode.guid] == nil` directly, which is
+                  // always false for a `.failed` entry (only success removes
+                  // one in DownloadManager) — so once the button
+                  // unlocked for a failed download, every tap, context-menu
+                  // action, and VoiceOver custom action still dead-ended
+                  // here silently. `shouldStartDownload` matches
+                  // DownloadManager.downloadEpisode's own re-entrancy guard
+                  // (`existing.status != .failed`) so this can't disagree.
+                  let request = DownloadRequest.make(episode: episode, p3Default: settingsManager.p3Enabled) {
+            requestDownload(request, using: downloadManager)
         }
     }
     
     private func handleMenuAction(_ action: EpisodeMenuAction, episode: Episode) {
         switch action {
         case .play:
-            playerManager.playEpisode(episode)
+            playerManager.playEpisode(episode, position: EpisodePlayHelper.startPosition(isPlayed: episode.isPlayed))
+        case .favorite:
+            podcastManager.toggleFavorite(episode: episode)
         case .playNext:
             playerManager.addToQueue(episode, playNext: true)
         case .addToQueue:
@@ -399,6 +798,8 @@ struct PodcastDetailView: View {
             podcastManager.toggleHidden(episode: episode)
         case .details:
             episodeSheetItem = EpisodeSheetItem(episode: episode)
+        case .addToPlaylist:
+            savedListSheetItem = SavedListSheetItem(episode: episode, library: savedListLibrary)
         }
     }
 }
@@ -552,308 +953,145 @@ extension PodcastDetailView {
                     }
                 }
             }
+            // One menu for the whole card: the card is one List row, and SwiftUI hoists a menu on a row inside it to the card, so a
+            // menu on each row made a long press on RSS Feed copy the website.
+            .contextMenu {
+                if let websiteStr = podcast.website, let url = URL(string: websiteStr) {
+                    copyLinkButton(url, title: String(localized: "podcast.copyWebsiteLink", defaultValue: "Copy Website Link",
+                                                      comment: "Context menu item on the show page's links. Copies the show's full website address to the clipboard."))
+                }
+                if let feedUrl = URL(string: podcast.url) {
+                    copyLinkButton(feedUrl, title: String(localized: "podcast.copyFeedLink", defaultValue: "Copy RSS Feed Link",
+                                                          comment: "Context menu item on the show page's links. Copies the show's RSS feed address to the clipboard. Keep 'RSS' as is."))
+                }
+            }
+        }
+    }
+
+    /// A links-card menu item that copies the full address; the website row shows only its host.
+    private func copyLinkButton(_ url: URL, title: String) -> some View {
+        Button {
+            Clipboard.copy(url.absoluteString, what: "podcast link")
+        } label: {
+            Label(title, systemImage: "doc.on.doc")
         }
     }
 }
 
-// MARK: - Episode Menu Action
+// MARK: - Download-Observing Row Wrapper
 
-enum EpisodeMenuAction {
-    case play, playNext, addToQueue, removeFromQueue, download, markPlayed, hide, details
-}
-
-// MARK: - Episode Row
-
-struct EpisodeRow: View {
+/// Wraps `EpisodeRow`, reading `DownloadManager.activeDownloads` itself instead
+/// of `PodcastDetailView.body`'s `ForEach` closure reading it once per row.
+///
+/// `activeDownloads` is mutated at download-progress-tick frequency
+/// (`DownloadManager.swift:341`). Reading it directly inside
+/// `PodcastDetailView.body` invalidated the *entire* parent body on every tick
+/// — `body` is one tracked scope, and `ForEach`'s row closure is part of that
+/// same call, not a separately-tracked one — forcing the full filter+sort,
+/// header counts, and `visibleEpisodes` to re-run on every tick regardless of
+/// which row (if any) was actually downloading. Making this a genuinely
+/// separate `View`-conforming type gives it its own tracked `body` call, so a
+/// tick no longer forces `PodcastDetailView.body` itself to re-run.
+///
+/// This does NOT isolate the observation to just the downloading row: under
+/// `@Observable`, the dependency is tracked on the `activeDownloads` property
+/// itself, not the subscripted key, so every row instance's body still
+/// re-renders on every tick. True per-row isolation would need a different
+/// storage shape in `DownloadManager` (e.g. one `@Observable` per episode) —
+/// out of scope for this fix. The win here is narrower but real: a tick's cost
+/// is now bounded to re-rendering the (cheap) row views, not re-running the
+/// parent's expensive per-pass work.
+private struct DownloadObservingEpisodeRow: View {
+    @Environment(DownloadManager.self) private var downloadManager
+    @Environment(PlayerManager.self) private var playerManager
+    /// Optional key, read only to decide whether the long-press menu offers Add to Playlist.
+    @Environment(\.savedListLibrary) private var savedListLibrary
     let episode: Episode
-    let isPlaying: Bool
     let isDownloaded: Bool
-    var isDownloading: Bool = false
-    var isHidden: Bool = false
-    var isInQueue: Bool = false
-    var onDownloadTap: () -> Void = {}
-    var onMenuAction: (EpisodeMenuAction) -> Void = { _ in }
-    var onTap: () -> Void = {}
-    /// Episode lens: show an always-visible add/remove-from-queue button.
-    var showQueueButton: Bool = false
-    /// Leading (swipe-from-left) action. nil = no leading swipe (preserves call sites that don't opt in).
-    var swipeLeading: EpisodeSwipeAction? = nil
-    /// Trailing (swipe-from-right) action. nil = no trailing swipe.
-    var swipeTrailing: EpisodeSwipeAction? = nil
+    let isHidden: Bool
+    let isFavorite: Bool
+    let isInUpNext: Bool
+    let ultraMark: UltraMarkState?
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onDownloadTap: () -> Void
+    let onMenuAction: (EpisodeMenuAction) -> Void
+    let onTap: () -> Void
+    let swipeLeading: EpisodeSwipeAction?
+    let swipeTrailing: EpisodeSwipeAction?
+
+    /// Read here, in the row's own scope, so the ~5 s position tick re-runs rows and not the parent's body (audit 11.3).
+    private var isPlaying: Bool { playerManager.currentEpisodeGuid == episode.guid }
+    /// Up Next or playing now: the same value the parent used to pass.
+    private var isInQueue: Bool { isInUpNext || isPlaying }
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 10) {
-                artwork
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(episode.title)
-                        .font(.subheadline.bold())
-                        .foregroundColor(titleColor)
-                        .lineLimit(2)
-
-                    metadataBadges
-
-                    listenProgressBar
+        // Busy means actively downloading, not "has an entry" — a failed
+        // entry is never removed (by DownloadManager), so mirroring
+        // `!= nil` left the spinner + disabled control forever.
+        let activeDownload = downloadManager.activeDownloads[episode.guid]
+        let isDownloadFailed = EpisodeDownloadHelper.isDownloadFailed(activeDownload)
+        if isSelecting {
+            // The row's own controls are inert while selecting: a click, Space or Return anywhere on
+            // the row toggles the checkbox instead of playing, downloading, or opening the detail
+            // sheet.
+            Button { onTap() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .imageScale(.large)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    row(activeDownload: activeDownload, isDownloadFailed: isDownloadFailed)
+                        .allowsHitTesting(false)
+                        #if os(macOS)
+                        // `allowsHitTesting(false)` is pointer-only: the inner buttons would still
+                        // take keyboard focus and fire.
+                        .disabled(true)
+                        #endif
                 }
-
-                Spacer()
-
-                downloadButton
-
-                if showQueueButton {
-                    queueButton
-                }
-
-                menuButton
-
-                // Playing indicator
-                if isPlaying {
-                    Image(systemName: "speaker.wave.2.fill")
-                        .foregroundColor(.accentColor)
-                        .font(.caption)
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            #if os(macOS)
+            .accessibilityHint(isSelected ? "Deselects this episode." : "Selects this episode.")
+            #else
+            .accessibilityHint(isSelected ? "Double tap to deselect." : "Double tap to select.")
+            #endif
+        } else {
+            row(activeDownload: activeDownload, isDownloadFailed: isDownloadFailed)
+                .contextMenu { contextMenuItems(isDownloadFailed: isDownloadFailed) }
         }
-        .buttonStyle(.plain)
-        .padding(.vertical, 4)
-        // MARK: VoiceOver Accessibility
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(EpisodeAccessibility.episodeLabel(
-            title: episode.title,
-            podcastTitle: episode.podcastTitle,
-            pubDate: episode.pubDate,
-            durationSeconds: episode.durationSeconds,
-            listenedSeconds: episode.listenedSeconds,
-            isPlayed: episode.isPlayed,
+    }
+
+    @ViewBuilder
+    private func row(activeDownload: DownloadTask?, isDownloadFailed: Bool) -> some View {
+        EpisodeRow(
+            episode: episode,
             isPlaying: isPlaying,
             isDownloaded: isDownloaded,
+            isDownloading: EpisodeDownloadHelper.isDownloadInProgress(activeDownload),
+            isDownloadFailed: isDownloadFailed,
             isHidden: isHidden,
-            isInQueue: isInQueue
-        ))
-        .accessibilityHint(EpisodeAccessibility.episodeHint())
-        .accessibilityAddTraits(isPlaying ? [.isSelected, .startsMediaSession] : .startsMediaSession)
-        .accessibilityAction(named: "Play") { onMenuAction(.play) }
-        .accessibilityAction(named: "Play Next") { onMenuAction(.playNext) }
-        .accessibilityAction(named: isInQueue ? "Remove from Queue" : "Add to Queue") {
-            onMenuAction(isInQueue ? .removeFromQueue : .addToQueue)
-        }
-        .accessibilityAction(named: isDownloaded ? "Remove Download" : "Download") { onMenuAction(.download) }
-        .accessibilityAction(named: episode.isPlayed ? "Mark as Unplayed" : "Mark as Played") { onMenuAction(.markPlayed) }
-        .accessibilityAction(named: isHidden ? "Unhide" : "Hide") { onMenuAction(.hide) }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if let swipeLeading { swipeButton(swipeLeading) }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if let swipeTrailing { swipeButton(swipeTrailing) }
-        }
+            isInQueue: isInQueue,
+            isFavorite: isFavorite,
+            ultraMark: ultraMark,
+            onDownloadTap: onDownloadTap,
+            onMenuAction: onMenuAction,
+            onTap: onTap,
+            swipeLeading: swipeLeading,
+            swipeTrailing: swipeTrailing
+        )
     }
 
-    // MARK: - Sub-views
-    // EpisodeRow.body was a single large expression that Swift 6.4 (Xcode 27) could
-    // not type-check in reasonable time. Splitting it into these sub-views keeps each
-    // expression small enough to compile. No behavior change.
-
-    private var titleColor: Color {
-        if episode.isPlayed { return .secondary }
-        return isPlaying ? .accentColor : .primary
-    }
-
+    /// Moved here from `PodcastDetailView.body`'s ForEach closure: the Download
+    /// item must name the action the tap performs, and the only way to know
+    /// that is `activeDownloads` — a read the parent's tracked scope cannot
+    /// afford. Not offered in selection mode, where a long press would
+    /// otherwise act on one episode while the user is choosing several.
     @ViewBuilder
-    private var artwork: some View {
-        let imageUrl = episode.imageUrl ?? episode.podcast?.logoUrl
-        ZStack(alignment: .bottomTrailing) {
-            CachedAsyncImage(url: URL(string: imageUrl ?? "")) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-                    .overlay {
-                        Image(systemName: "waveform")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-            }
-            .frame(width: 48, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            // Played badge
-            if episode.isPlayed {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 14))
-                    .foregroundColor(.green)
-                    .background(Circle().fill(.white).padding(-1))
-                    .offset(x: 4, y: 4)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var metadataBadges: some View {
-        HStack(spacing: 8) {
-            // Season/Episode label
-            if let seasonNum = episode.seasonNumber {
-                let epNum = episode.episodeNumber.map { Int($0) }
-                let label = episode.episodeDisplay
-                    ?? (epNum != nil ? "S\(seasonNum)E\(epNum!)" : "S\(seasonNum)")
-                Text(label)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.indigo)
-            } else if let epNum = episode.episodeNumber {
-                Text(episode.episodeDisplay ?? "Ep \(Int(epNum))")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.indigo)
-            }
-
-            // Episode type badge
-            if let type = episode.episodeType, type != "full" {
-                Text(type.capitalized)
-                    .font(.system(size: 9, weight: .bold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(type == "trailer" ? Color.orange.opacity(0.15) : Color.purple.opacity(0.15))
-                    .foregroundStyle(type == "trailer" ? .orange : .purple)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-
-            // Explicit badge
-            if episode.explicit == true {
-                Text(String(localized: "badge.explicit.short",
-                            defaultValue: "E",
-                            comment: "One- or two-character badge marking explicit content, shown in a small red pill beside a title. Keep it as short as possible — the pill does not grow. English uses 'E'; use whatever short form your language's store convention uses."))
-                    .font(.system(size: 8, weight: .black))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.red.opacity(0.12))
-                    .foregroundStyle(.red)
-                    .clipShape(RoundedRectangle(cornerRadius: 2))
-            }
-
-            // In Queue badge
-            if isInQueue {
-                HStack(spacing: 2) {
-                    Image(systemName: "text.line.first.and.arrowforward")
-                        .font(.system(size: 8))
-                    Text("Queued")
-                        .font(.system(size: 9, weight: .bold))
-                }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(Color.accentColor.opacity(0.12))
-                .foregroundStyle(Color.accentColor)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-
-            if let pubDate = episode.pubDate {
-                Text(pubDate, style: .date)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            durationLabel
-        }
-    }
-
-    @ViewBuilder
-    private var durationLabel: some View {
-        if let duration = episode.durationSeconds {
-            if episode.listenedSeconds > 0 && !episode.isPlayed {
-                // Show remaining time
-                let remaining = max(0, duration - episode.listenedSeconds)
-                Text(DurationFormatting.remaining(TimeInterval(remaining)))
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            } else {
-                Text(PlayerManager.formatDuration(TimeInterval(duration)))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var listenProgressBar: some View {
-        // Listen progress bar for in-progress episodes
-        if episode.listenedSeconds > 0 && !episode.isPlayed {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(height: 3)
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: max(0, geo.size.width * episode.listenProgress), height: 3)
-                }
-            }
-            .frame(height: 3)
-        }
-    }
-
-    @ViewBuilder
-    private var downloadButton: some View {
-        Button(action: onDownloadTap) {
-            if isDownloading {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                let downloadIcon = isDownloaded ? "arrow.down.circle.fill" : "arrow.down.circle"
-                let downloadColor: Color = isDownloaded ? .green : .secondary
-                Image(systemName: downloadIcon)
-                    .font(.body)
-                    .foregroundColor(downloadColor)
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(isDownloading)
-    }
-
-    @ViewBuilder
-    private var queueButton: some View {
-        Button {
-            onMenuAction(isInQueue ? .removeFromQueue : .addToQueue)
-        } label: {
-            Image(systemName: isInQueue ? "checkmark.circle.fill" : "plus.circle")
-                .font(.title3)
-                .foregroundColor(isInQueue ? .green : .accentColor)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isInQueue ? "Remove from Queue" : "Add to Queue")
-    }
-
-    @ViewBuilder
-    private func swipeButton(_ action: EpisodeSwipeAction) -> some View {
-        // State-aware label/tint for toggles; static otherwise.
-        // Computed via an immediately-invoked plain closure (not @ViewBuilder) so this
-        // switch is ordinary control flow — inline inside the @ViewBuilder function body,
-        // an assignment-only switch case gets misinterpreted as a view-building expression.
-        let (title, icon): (String, String) = {
-            switch action {
-            case .markPlayed:
-                return (episode.isPlayed ? "Unplayed" : "Played", episode.isPlayed ? "circle" : "checkmark.circle")
-            case .hide:
-                return (isHidden ? "Unhide" : "Hide", isHidden ? "eye" : "eye.slash")
-            default:
-                return (action.displayName, action.systemImage)
-            }
-        }()
-        Button {
-            onMenuAction(action.menuAction)
-        } label: {
-            Label(title, systemImage: icon)
-        }
-        .tint(swipeTint(action))
-    }
-
-    private func swipeTint(_ action: EpisodeSwipeAction) -> Color {
-        switch action {
-        case .addToQueue, .playNext, .playNow: return .accentColor
-        case .markPlayed:                      return .green
-        case .hide:                            return .gray
-        }
-    }
-
-    @ViewBuilder
-    private var menuButton: some View {
-        Menu {
+    private func contextMenuItems(isDownloadFailed: Bool) -> some View {
+        Group {
             Button { onMenuAction(.play) } label: {
                 Label("Play", systemImage: "play.fill")
             }
@@ -869,11 +1107,18 @@ struct EpisodeRow: View {
                     Label("Add to Queue", systemImage: "text.append")
                 }
             }
+            // The same action the row's ⋯ menu sends, handled by the page's one Add to Playlist sheet. Drawn only while the
+            // window holds the library (a Mac sheet nobody seeded does not).
+            if savedListLibrary != nil {
+                Button { onMenuAction(.addToPlaylist) } label: {
+                    Label("Add to Playlist…", systemImage: "text.badge.plus")
+                }
+            }
             Divider()
             Button { onMenuAction(.download) } label: {
                 Label(
-                    isDownloaded ? "Remove Download" : "Download",
-                    systemImage: isDownloaded ? "trash" : "arrow.down.circle"
+                    EpisodeDownloadHelper.downloadLabel(isDownloaded: isDownloaded, isFailed: isDownloadFailed),
+                    systemImage: EpisodeDownloadHelper.downloadIcon(isDownloaded: isDownloaded, isFailed: isDownloadFailed)
                 )
             }
             Button { onMenuAction(.markPlayed) } label: {
@@ -883,14 +1128,16 @@ struct EpisodeRow: View {
                 )
             }
             Divider()
+            Button { onMenuAction(.hide) } label: {
+                Label(
+                    isHidden ? "Unhide" : "Hide",
+                    systemImage: isHidden ? "eye" : "eye.slash"
+                )
+            }
+            Divider()
             Button { onMenuAction(.details) } label: {
                 Label("Details", systemImage: "info.circle")
             }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body)
-                .foregroundColor(.secondary)
-                .frame(width: 30, height: 30)
         }
     }
 }

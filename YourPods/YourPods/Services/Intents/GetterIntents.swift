@@ -17,9 +17,10 @@ struct SiriIntentError: Error, CustomLocalizedStringResourceConvertible {
 }
 
 struct GetCurrentEpisodeIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Current Episode"
-    static var description = IntentDescription("Returns the episode that's currently playing, with its position, duration, and link.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Get Current Episode"
+    static let description = IntentDescription("Returns the episode that's currently playing, with its position, duration, and link.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get the current episode") }
 
     @MainActor
@@ -34,9 +35,10 @@ struct GetCurrentEpisodeIntent: AppIntent {
 }
 
 struct GetQueueIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Queue"
-    static var description = IntentDescription("Returns the episodes in your Up Next queue.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Get Queue"
+    static let description = IntentDescription("Returns the episodes in your Up Next queue.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get my queue") }
 
     @MainActor
@@ -51,9 +53,10 @@ struct GetQueueIntent: AppIntent {
 }
 
 struct GetPodcastsIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Podcasts"
-    static var description = IntentDescription("Returns the podcasts you follow.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Get Podcasts"
+    static let description = IntentDescription("Returns the podcasts you follow.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get my podcasts") }
 
     @MainActor
@@ -68,9 +71,10 @@ struct GetPodcastsIntent: AppIntent {
 }
 
 struct WhatsNextIntent: AppIntent {
-    static var title: LocalizedStringResource = "What's Next in Queue"
-    static var description = IntentDescription("Tells you the next episode in your queue and returns it.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "What's Next in Queue"
+    static let description = IntentDescription("Tells you the next episode in your queue and returns it.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get what's next in my queue") }
 
     @MainActor
@@ -85,9 +89,10 @@ struct WhatsNextIntent: AppIntent {
 }
 
 struct GetListeningStatsIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Listening Stats"
-    static var description = IntentDescription("Returns your listening time and streaks as numbers you can use in shortcuts.")
-    static var openAppWhenRun: Bool = false
+    static let title: LocalizedStringResource = "Get Listening Stats"
+    static let description = IntentDescription("Returns your listening time and streaks as numbers you can use in shortcuts.")
+    @available(macOS 26, iOS 26, *)
+    static var supportedModes: IntentModes { [.background] }
     static var parameterSummary: some ParameterSummary { Summary("Get my listening stats") }
 
     @MainActor

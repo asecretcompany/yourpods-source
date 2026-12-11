@@ -1,0 +1,35 @@
+{
+  "endpoint": "POST /api/yourpods/playback/sync",
+  "contract": "SYNC_CONTRACT.md §1.5",
+  "note": "Accepts a single object or an array of them. positionSec also accepts the bare key `position`, durationSec `duration`, episodeUrl `url`, episodeGuid `guid`, podcastUrl `feedUrl`/`feed_url` — those extra aliases are legacy tolerance, not part of the canonical shape. baseVersion is a pointer on purpose: absent means a legacy unconditional write, 0 means 'I believe no row exists' — which is what these bodies use, so they land against a fresh account. A client that already holds a row sends the version it last saw. Omitting durationSec is NOT the same as sending 0 — see §1.6 rule 9.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/show.xml",
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "episodeGuid": "ep-42-guid",
+    "positionSec": 828,
+    "durationSec": 3600,
+    "nowPlaying": false,
+    "completed": false,
+    "title": "Episode 42",
+    "podcastTitle": "Example Show",
+    "artUrl": "https://cdn.example.com/art.jpg",
+    "deviceId": "yourpods-ios",
+    "clientUpdatedAt": "2026-07-30T02:00:00Z",
+    "baseVersion": 0
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/show.xml",
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "episode_guid": "ep-42-guid",
+    "position_sec": 828,
+    "duration_sec": 3600,
+    "now_playing": false,
+    "completed": false,
+    "title": "Episode 42",
+    "podcast_title": "Example Show",
+    "art_url": "https://cdn.example.com/art.jpg",
+    "device_id": "yourpods-ios",
+    "client_updated_at": "2026-07-30T02:00:00Z",
+    "base_version": 0
+  }
+}

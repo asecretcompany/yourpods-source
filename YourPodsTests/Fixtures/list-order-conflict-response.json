@@ -1,0 +1,29 @@
+{
+  "error": "list_version_conflict",
+  "list": {
+    "id": "7d1f0c9e-2a4b-4c6d-8e0f-1a2b3c4d5e6f",
+    "name": "Fusion",
+    "version": 5,
+    "updatedAt": "2026-11-17T18:09:03.551870Z",
+    "items": [
+      {
+        "id": "5f0e8a52-9d3c-4b7a-a1e6-3c2d1f0e9b8a", "kind": "episode",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+        "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+        "locked": false
+      },
+      {
+        "id": "2a3b4c5d-6e7f-4809-9a1b-2c3d4e5f6071", "kind": "episode",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/413.mp3", "episodeGuid": "ep-413",
+        "title": "413: What the Reactor Taught Us", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+        "locked": false
+      },
+      {
+        "id": "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "kind": "episode",
+        "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/414.mp3", "episodeGuid": "ep-414",
+        "title": "414: Ten Years of Plasma", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+        "locked": false
+      }
+    ]
+  }
+}

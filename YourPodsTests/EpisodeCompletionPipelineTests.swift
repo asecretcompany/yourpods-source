@@ -5,18 +5,18 @@ import SwiftData
 @MainActor
 final class EpisodeCompletionPipelineTests: XCTestCase {
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func makeItem(id: String, title: String = "Episode", podcastUrl: String = "https://example.com/feed") -> QueueItem {
@@ -98,9 +98,10 @@ final class EpisodeCompletionPipelineTests: XCTestCase {
                        "When no per-podcast override, global default should apply")
     }
     
-    func test_autoAdvance_firesCompletionForCorrectEpisode() {
+    func test_autoAdvance_firesCompletionForCorrectEpisode() async throws {
         // GIVEN: A queue with 3 episodes, ep1 at the end
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         var completedIds: [String] = []
         manager.onEpisodeCompleted = { item in
             completedIds.append(item.id)

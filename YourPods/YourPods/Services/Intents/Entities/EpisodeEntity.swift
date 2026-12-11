@@ -1,9 +1,10 @@
 import AppIntents
 import Foundation
+import OSLog
 
 struct EpisodeEntity: AppEntity {
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Episode")
-    static var defaultQuery = EpisodeEntityQuery()
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Episode")
+    static let defaultQuery = EpisodeEntityQuery()
 
     /// Composite key: "<podcastFeedUrl>|<episodeGuid>" — both halves are the canonical
     /// keys used by PodcastManager.markEpisodeAsPlayed(podcastUrl:episodeGuid:).
@@ -33,7 +34,9 @@ struct EpisodeEntity: AppEntity {
         self.remainingSeconds = max(0, snapshot.durationSeconds - snapshot.positionSeconds)
         self.isPlayed = snapshot.isPlayed
         self.publishDate = snapshot.pubDate
-        var link = URLComponents(string: "yourpods://episode")!
+        var link = URLComponents()
+        link.scheme = "yourpods"
+        link.host = "episode"
         link.queryItems = [URLQueryItem(name: "feed", value: snapshot.podcastUrl),
                            URLQueryItem(name: "guid", value: snapshot.guid)]
         self.deepLink = link.url?.absoluteString ?? "yourpods://episode"
@@ -59,7 +62,13 @@ struct EpisodeEntityQuery: EntityQuery {
     private func queueEntities() async -> [EpisodeEntity] {
         let outcome = await SiriIntentBridge.shared.perform(.getQueue)
         guard case .episodes(let snaps, _) = outcome else { return [] }
-        return snaps.map(EpisodeEntity.init(snapshot:))
+        // A clip row's guid is the clip's id, which names no episode a Shortcut could resolve or play.
+        let episodes = snaps.filter { !$0.isClipRow }
+        if episodes.count != snaps.count {
+            Logger(subsystem: "com.yourpods", category: "ultra")
+                .info("⟦CLIPROW⟧ episode entities leave out \(snaps.count - episodes.count) clip row(s)")
+        }
+        return episodes.map(EpisodeEntity.init(snapshot:))
     }
 
     func entities(for identifiers: [String]) async throws -> [EpisodeEntity] {

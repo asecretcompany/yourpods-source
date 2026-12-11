@@ -1,0 +1,45 @@
+{
+  "guid": "ep-412",
+  "enclosureUrl": "https://cdn.example.com/412.mp3",
+  "state": "ready",
+  "generation": 1,
+  "language": "en",
+  "measuredDurationSec": 3541,
+  "contentLength": 56012345,
+  "summary": "The lab's ignition shot produced more fusion energy than the lasers delivered to the fuel, but far less than the building drew. The episode separates the physics milestone from a working power plant.",
+  "keyPoints": [
+    "Ignition means the fuel gave out more energy than the lasers put into it, not more than the facility used.",
+    "The gap between the two is about a factor of a hundred.",
+    "Magnet-based designs face a different problem: holding the plasma long enough."
+  ],
+  "moments": [
+    {
+      "id": "ultra-moment:9f2c1e0a-5b7d-4c3e-8a1f-2d6b4e9c7a10",
+      "startSec": 754,
+      "endSec": 819,
+      "title": "We lit the match, not the fire",
+      "quote": "It means the fuel gave out more energy than the lasers put into it. Not more than the building used.",
+      "played": false
+    },
+    {
+      "id": "ultra-moment:1b6d3f7a-2c4e-4a9b-9d0c-5e8f1a2b3c4d",
+      "startSec": 1635,
+      "endSec": 1683,
+      "title": "The magnet that changed the maths",
+      "quote": "One superconducting tape made small reactors plausible.",
+      "played": false
+    },
+    {
+      "id": "ultra-moment:c7a1e9d2-8f3b-4d6a-b5c0-7e2f9a4d1b6c",
+      "startSec": 2462,
+      "endSec": 2542,
+      "title": "Who pays for the first plant",
+      "quote": "Nobody builds the first one for the return.",
+      "played": false
+    }
+  ],
+  "transcriptUrl": "https://cdn.yourpods.app/transcripts/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.json",
+  "chaptersUrl": "https://cdn.yourpods.app/chapters/2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae.json",
+  "charged": 65,
+  "cacheHit": false
+}

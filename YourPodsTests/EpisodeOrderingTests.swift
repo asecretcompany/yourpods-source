@@ -69,6 +69,21 @@ final class EpisodeOrderingTests: XCTestCase {
         XCTAssertEqual(first.map(\.guid), third.map(\.guid), "Sort must be stable across shuffles")
     }
 
+
+    // MARK: - Comparator: total across shows
+
+    /// The same feed subscribed under http and https gives two episodes with equal date, numbers, index and
+    /// guid. The order must not depend on the input order.
+    func test_identicalEpisodesFromTwoFeeds_sortByFeedURL() {
+        func episode(_ url: String) -> Episode {
+            let e = makeStub(guid: "same", pubDate: date("2026-06-10"), feedItemIndex: 0)
+            e.podcast = Podcast(url: url, title: "Show")
+            return e
+        }
+        let http = episode("http://example.com/feed"), https = episode("https://example.com/feed")
+        XCTAssertEqual([http, https].sorted(by: episodesByFeedOrder).map(\.podcastUrl),
+                       [https, http].sorted(by: episodesByFeedOrder).map(\.podcastUrl))
+    }
     // MARK: - Helpers
 
     private func date(_ s: String) -> Date {

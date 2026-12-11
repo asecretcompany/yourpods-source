@@ -3,7 +3,7 @@ import XCTest
 
 /// TDD tests for watch background URL session crash fix — CAROUSEL watchdog kills.
 ///
-/// Root cause: Both crash reports (F5230ADA, D9447DC9) show the same termination:
+/// Root cause: Both crash reports show the same termination:
 ///   Namespace CAROUSEL, Code 3306925314
 ///   CSLHandleBackgroundURLSessionAction watchdog transgression
 ///   Exhausted wall time allowance of 15.00 seconds
@@ -23,7 +23,7 @@ final class WatchBackgroundSessionTests: XCTestCase {
             WatchBackgroundSessionConfig.watchdogLimit,
             "Safety timeout (\(WatchBackgroundSessionConfig.safetyTimeout)s) must be " +
             "strictly less than CAROUSEL watchdog limit (\(WatchBackgroundSessionConfig.watchdogLimit)s). " +
-            "See crashes F5230ADA, D9447DC9."
+            "See the CAROUSEL watchdog crash reports."
         )
     }
 

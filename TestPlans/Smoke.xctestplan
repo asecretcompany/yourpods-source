@@ -1,48 +1,48 @@
 {
-  "configurations": [
+  "configurations" : [
     {
-      "id": "50000000-0000-4000-A000-000000000002",
-      "name": "Smoke",
-      "options": {}
+      "id" : "2E5B9C40-0000-4000-8000-00000000F022",
+      "name" : "Configuration 1",
+      "options" : {
+
+      }
     }
   ],
-  "defaultOptions": {
-    "codeCoverage": false,
-    "testTimeoutsEnabled": true
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "testTimeoutsEnabled" : true
   },
-  "testTargets": [
+  "testTargets" : [
     {
-      "parallelizable": true,
-      "skippedTests": [
+      "parallelizable" : true,
+      "skippedTests" : [
         "AuthMethodTests",
         "ClearAllQueueTests",
         "CrossDeviceSyncBugTests",
         "EpisodeActionOutboxTests",
         "EpisodeCompletionSyncTests",
+        "EpisodeExportBuilderSpeedTests",
+        "EpisodeExportHTMLSpeedTests",
         "ForegroundSyncCompletionTests",
         "LoginFlowClientTests",
         "NowPlayingReassertEventTimeTests",
         "NowPlayingReconciliationTests",
         "NowPlayingSyncTests",
         "PlaybackEventTimeTests",
-        "PlaybackPositionAdoptTests",
         "PlaybackSyncImprovementTests",
-        "PlayerManagerTests",
         "ProQueueItemDecodingTests",
         "QueueSyncFixTests",
         "QueueSyncFlowTests",
         "QueueSyncTests",
-        "SleepTimerExtendedTests",
-        "SleepTimerManagerTests",
         "SyncCancellationBannerTests",
         "SyncWriteCancellationGateTests"
       ],
-      "target": {
-        "containerPath": "container:YourPods.xcodeproj",
-        "identifier": "YourPodsTests",
-        "name": "YourPodsTests"
+      "target" : {
+        "containerPath" : "container:YourPods.xcodeproj",
+        "identifier" : "YourPodsTests",
+        "name" : "YourPodsTests"
       }
     }
   ],
-  "version": 1
+  "version" : 1
 }

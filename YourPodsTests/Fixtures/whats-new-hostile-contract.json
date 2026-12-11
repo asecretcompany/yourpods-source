@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "locale": "en",
+  "releases": [
+    {
+      "version": "26.9.0",
+      "date": "2026-10",
+      "dateText": "October 2026",
+      "url": "https://evil.example/whats-new/#v26-9-0",
+      "highlights": [
+        {
+          "id": "26.9.0-hostile-protocol-relative-web-link",
+          "icon": "🧪",
+          "title": "Hostile: protocol-relative links.web",
+          "description": "links.web starts with two slashes, which a browser reads as another host. Show the highlight without the link.",
+          "platforms": ["ios", "web"],
+          "links": { "web": "//evil.example/settings" }
+        },
+        {
+          "id": "26.9.0-hostile-backslash-web-link",
+          "icon": "🧪",
+          "title": "Hostile: backslash links.web",
+          "description": "links.web is a slash then a backslash, which browsers normalise to two slashes. Show the highlight without the link.",
+          "platforms": ["ios", "web"],
+          "links": { "web": "/\\evil.example/settings" }
+        },
+        {
+          "id": "26.9.0-hostile-absolute-web-link",
+          "icon": "🧪",
+          "title": "Hostile: absolute links.web",
+          "description": "links.web is a full URL, not a path. Show the highlight without the link.",
+          "platforms": ["ios", "web"],
+          "links": { "web": "https://evil.example/settings" }
+        },
+        {
+          "id": "26.9.0-hostile-app-link-scheme",
+          "icon": "🧪",
+          "title": "Hostile: links.app is not yourpods://",
+          "description": "links.app uses another scheme. Show the highlight without the link.",
+          "platforms": ["ios", "mac"],
+          "links": { "app": "https://evil.example/open" }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "fixture": "settings-profile-podcasts-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/settings-profile-podcasts-request.json at 6d463caa7188eabc9024009c81814b3d4adf7d0a, vendored with its descriptive text shortened for this repository (sha256 983f7e999c0ebbe4cf645a30db57bdd33ffc832a679489feb8eafaf807ce8908, 2078 bytes)",
+  "server_main_commit_checked": "6d463caa7188eabc9024009c81814b3d4adf7d0a",
+  "server_commit_that_last_changed_the_fixture": "0dd2a0171060229b1d03eb7e571abb6aa6b02275",
+  "server_commit_that_added_the_fixture": "9ec4c1915e86945a9cad2342139ddb8ceae27b5f",
+  "used_by": "PerPodcastSkipDistanceRequestFixtureTests: the real YourPodsProClient's batch body equals canonical, its single body equals canonicalSingle, and a cleared override's single body equals canonicalSingleReset"
+}

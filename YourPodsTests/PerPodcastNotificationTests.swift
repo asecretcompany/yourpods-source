@@ -18,8 +18,8 @@ final class PerPodcastNotificationTests: XCTestCase {
     private var mockCenter: MockNotificationCenter!
     private var settingsManager: SettingsManager!
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
@@ -32,14 +32,14 @@ final class PerPodcastNotificationTests: XCTestCase {
         settingsManager = SettingsManager(defaults: UserDefaults(suiteName: "PerPodcastNotificationTests")!)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults(suiteName: "PerPodcastNotificationTests")?.removePersistentDomain(forName: "PerPodcastNotificationTests")
         settingsManager = nil
         service = nil
         mockCenter = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - Helpers

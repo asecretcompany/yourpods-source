@@ -7,7 +7,7 @@ together — the user sees one app, not four chunks.
 
 Two checks, because they catch different things:
 
-*Glossary drift* — for each term in TRANSLATION.md's glossary, collect every
+*Glossary drift* — for each term in the GLOSSARY below, collect every
 translation of a string containing it and show the distinct renderings. Noisy by
 nature (a term inside a longer sentence legitimately inflects), so it reports
 rather than fails.
@@ -25,7 +25,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-#: English glossary terms whose rendering must not drift, from TRANSLATION.md §3.
+#: English glossary terms whose rendering must not drift.
 GLOSSARY = [
     "Queue", "Up Next", "episode", "podcast", "chapter", "group", "library",
     "download", "stream", "sync", "feed", "transcript", "sleep timer",

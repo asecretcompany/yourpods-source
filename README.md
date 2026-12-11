@@ -18,13 +18,13 @@
 ---
 
 > [!IMPORTANT]
-> **YourPods 26.8.0 — Latest Release**
+> **YourPods 26.11.0 — Latest Release**
 >
-> YourPods is built natively in **Swift and SwiftUI**.
+> YourPods is built natively in **Swift and SwiftUI**, for iPhone, iPad, Mac, Apple Watch and CarPlay.
 >
-> Versions now follow a calendar scheme — `yy.mm.vv`, for the year, the month, and the release's index within that month. 26.8.0 is what 2.0.5 would have been.
+> Versions follow a calendar scheme — `yy.mm.vv`, for the year, the month, and the release's index within that month. 26.8.0 was the first; it is what 2.0.5 would have been.
 >
-> **gPodder and Nextcloud sync are subscription-free — and always will be.** So is local Vault Mode. Everything YourPods does with your own server is free, in this release and in every release after it.
+> **The App Store app is now free to download.** Vault Mode (everything on your device) is free, with every listening feature. Syncing with your own **gPodder or Nextcloud** server is a **one-time Sync Unlock** — never a subscription — at the price the app used to cost. **If you already bought YourPods, sync is included**: nothing to pay, nothing to do. The Mac app has an optional one-time **Mac Extras** unlock. And as always, you can build YourPods yourself from this repository under the GPL.
 
 YourPods is a gPodder-compatible [Nextcloud-gpodder](https://github.com/thrillfall/nextcloud-gpodder) or [Nextcloud-Nextpod](https://github.com/pbek/nextcloud-nextpod), privacy-first, and self-hosted podcast player. Sync your subscriptions and listening progress across all your devices using your own Nextcloud server, manage multiple profiles, and keep your data 100% yours. Check out [Repod](https://git.crystalyx.net/Xefir/repod/) for podcast listening via your Nextcloud install.
 
@@ -39,9 +39,9 @@ YourPods is a gPodder-compatible [Nextcloud-gpodder](https://github.com/thrillfa
 
 ## Installation
 
-The current codebase corresponds to the 26.8.0 release in the [Apple App Store](https://apps.apple.com/us/app/yourpods/id6757721236).
+The current codebase corresponds to the 26.11.0 release in the [Apple App Store](https://apps.apple.com/us/app/yourpods/id6757721236).
 
-- **App Store**: Get automatic updates and hassle-free installation. Purchasing the App Store version directly funds YourPods development! 🙏
+- **App Store**: A free download with automatic updates. The one-time Sync Unlock (and, on the Mac, Mac Extras) directly funds YourPods development! 🙏
 - **TestFlight**: Join the [TestFlight Beta](https://testflight.apple.com/join/jF18YknW) to test new features for free.
 - **Source**: Build it yourself from this repository using the [developer instructions](#getting-started-for-developers).
 
@@ -50,6 +50,89 @@ For the most up-to-date features, check our [website](https://yourpods.app).
 ## Feature Highlights
 
 YourPods seamlessly integrates with gPodder-compatible servers (such as Nextcloud & NextPod) to keep your library in sync without relying on third-party clouds.
+
+### What's New in 26.11.0
+
+> **There is no 26.10.** Version 26.10 was folded into 26.11 and never shipped on its own, so 26.11.0 is the first update after 26.9.0 and this list covers everything since then.
+
+#### 💸 Free to Download
+- **The App Store app is free.** Vault Mode keeps everything on your device with nothing to sign up for, and every listening feature is included.
+- **Sync with your own server is a one-time Sync Unlock** — Nextcloud, most gPodder-compatible servers, or gpodder.net. Never a subscription, and shareable through Family Sharing.
+- **Already bought YourPods? Sync is included** — the app recognises your original purchase, and anyone who was already syncing keeps syncing.
+
+#### 🖥️ YourPods for Mac
+- **A native Mac app** with your library, Up Next and sync, a Dock menu, a full menu bar, keyboard shortcuts and background refresh.
+- **Mac Extras (optional one-time unlock):** a menu bar player, Live Captions, transcript search and export, and **Local Agent Access** — let a trusted desktop AI agent read your library and, only if you allow it, control playback or edit Up Next, over a local MCP connection with per-agent grants you can revoke.
+
+#### 📝 Transcripts, Notes & Export
+- **Transcripts made on your device** (iOS 26 and later, and on the Mac) alongside publisher transcripts, with speaker names, search and export.
+- **Translate an episode** on your device.
+- **Your notes appear in the transcript**, and you can share them or **export a whole episode as Markdown**.
+- **Select and copy text** in show notes, descriptions and transcripts; plain web addresses become links.
+
+#### 🎧 Listening
+- **Playlists you build yourself**, a **download manager** with every download in one place and a storage limit, and **skip distances per show**.
+- **Import your podcasts from another app**, including Apple Podcasts, plus OPML from AntennaPod, Overcast, Pocket Casts, Castro and gpodder.net.
+- **Password-protected podcasts on Apple Watch**.
+- **Top Shows** for discovery, and new podcasts file themselves into groups by genre.
+- **Touch and hold Home** to reach every screen, a **Getting Started** card, and tips as you go.
+- **Play from a chapter or transcript line**, see **who hosts a show**, and **Archive on Complete** on iPhone, iPad and Mac.
+- **Settings opens on categories**, the Library remembers its filter, and Wi-Fi Only asks before a download uses cellular.
+- **Check a feed from Apple Watch** when your iPhone is out of reach, straight from the podcast's own feed.
+
+#### 🔄 Sync & Reliability
+- **Downloads that finished but never appeared** now show up.
+- **Switching accounts no longer mixes up playback positions.**
+- **Lock Screen widgets update** when playback starts or stops, and **Cache Duration** in Settings does what it says.
+
+#### ☁️ Optional Hosted Tiers
+- **YourPods Ultra** (requires a subscription): AI-enhanced transcripts, chapters, topics and summaries for the episodes you choose. Private and paid feeds never leave your device for Ultra.
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full list.
+
+---
+
+### What's New in 26.9.0
+
+#### 🏠 Make It Yours
+- **Arrange Home and the tab bar** — reorder or switch off Home's sections, add Downloaded, Unplayed, In Progress, Favorites, or podcast-group sections, and choose which tabs appear. iPhone and iPad.
+- **Quick Actions you pick** — any of eleven buttons in any order, including new Resume and Shuffle Up Next.
+- **Recently Updated** in one to four rows, with optional small artwork; **Liquid Glass on iOS 27** follows Apple's new tint slider.
+
+#### ⭐ Episodes & Library
+- **Favorites** — star any episode for a tab, a Home section, and a Library filter. Stars survive playing, hiding, and unsubscribing.
+- **Per-show episode order** — Newest First, Oldest First, Season & Episode, or Unplayed First.
+- **Multi-select with Undo** — mark or hide any set of episodes, and undo any bulk action for 30 days.
+- **Hiding is no longer playing** — new subscriptions stop reporting hundreds of episodes you never heard as played, and affected libraries are repaired once.
+- **A real Downloads screen** with playable rows grouped by show, date, or size, plus **library sort**, a **play button on every row**, **clip links**, and **group icons**.
+
+#### 🎚️ Playback & Audio
+- **Per-show speed** with a default in Settings — the player's speed control no longer changes every show.
+- **Trim Silence actually trims**, plus three new effects: **Volume Boost**, **Voice Boost**, and **Normalize Loudness**, per show or as a default.
+- **Choose when an episode counts as finished** — and pressing next past that point now marks it played.
+
+#### 🔄 gPodder & Nextcloud Sync
+- **Episodes finished in other apps leave Up Next**, including late batch uploads from apps like AntennaPod.
+- **YourPods stops overwriting other apps** with stale paused positions, and **Mark as Unplayed works both ways**, even on Nextcloud.
+- **Old history can't beat new progress** — timezone-less server times are read as UTC, and checkpoints come only from the server, so no changes are skipped.
+- **OPML import keeps every podcast in its folder**, nested folders included.
+- **Fewer phantom conflicts**, and your answers are retried until the server confirms them.
+
+#### 🚗 CarPlay & ⌚ Apple Watch
+- **Pick your three CarPlay controls** from eight, including new Mark Played, Favorite, Volume Boost, and Sleep Timer.
+- **CarPlay speaks your language**, stays on the screen you opened, and honours Hide Played and hidden episodes.
+- **Watch artwork shows up reliably**, and a failed watch download no longer replaces the episode with an error page.
+
+#### 🛡️ Privacy & Reliability
+- **Private-feed passwords go only to the server you gave them to**, never to redirect hops.
+- **One fixed User-Agent** — podcast hosts no longer see your app version.
+- **Download retention works** — "remove after 1 week / 1 month" never did before.
+- **Faster refresh** — ten feeds load at once, and unchanged feeds are skipped even after a restart.
+- **Requires macOS 26** on the Mac; iOS 18 and watchOS 10 unchanged.
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full list.
+
+---
 
 ### What's New in 26.8.0
 
@@ -227,19 +310,23 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full list.
 - **Unified Search** — iTunes or PodcastIndex
 - **Appearance** — system, light, or dark theme; configurable tab bar style and start page
 
-## A Note on YourPods Cloud
+## How YourPods Is Paid For
 
-YourPods also offers an optional hosted account for people who don't want to run a server. **YourPods Free Sync** is free and keeps subscriptions and listening positions in sync. **YourPods Pro** is a paid tier that adds a web player, cross-device Up Next handoff, and notes sync — pricing lives on the App Store listing.
+- **Free download.** The App Store app costs nothing. Vault Mode — subscriptions, Up Next, downloads, notes, transcripts, chapters, P3, CarPlay and the Apple Watch app — needs no account and no purchase.
+- **Sync Unlock: one time, never a subscription.** Syncing with your own Nextcloud, gPodder-compatible server or gpodder.net is a single purchase at the price YourPods used to cost. Everyone who bought the paid app keeps sync at no charge, and so does anyone who was already syncing when the change arrived.
+- **Mac Extras: one time, Mac only.** Mac development takes time and money, so the Mac app's extras (menu bar player, Live Captions, transcript search and export, Local Agent Access) are a separate one-time unlock.
+- **Optional hosted tiers.** For people who don't want to run a server, **YourPods Pro** syncs through our servers and adds a web player, cross-device Up Next, settings, groups and playlists. **YourPods Ultra** adds AI features for the episodes you choose. Both are optional subscriptions; pricing lives on the App Store listing.
+- **Build it yourself.** This is the same source as the App Store app, under the GPL. The purchase checks are part of that source, and your own build is yours to change.
 
-That is a separate, optional product. **gPodder, Nextcloud, and Vault Mode are complete, free, and always will be**, and episode notes, notes export to Markdown/Obsidian/Nextcloud, P3, transcripts, chapters, CarPlay, and the Apple Watch app all work with no YourPods account at all. The Firebase and RevenueCat dependencies below exist solely to authenticate and entitle that optional account; nothing on the self-hosted path touches them.
+Firebase is used only to sign in to the optional hosted account. Apple's StoreKit and RevenueCat handle the one-time unlocks and subscriptions. Nothing on the self-hosted path sends your listening data anywhere but your own server.
 
 ## Getting Started for Developers
 
-1.  **Prerequisites**: Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+1.  **Prerequisites**: Xcode 27+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 2.  **Clone**: `git clone https://github.com/asecretcompany/yourpods-source.git`
 3.  **Generate project**: `xcodegen generate`
 4.  **Open**: `open YourPods.xcodeproj`
-5.  **Run**: Select the `YourPods` scheme and build for an iOS Simulator or device.
+5.  **Run**: Select the `YourPods` scheme and build for an iOS Simulator or device, or the `YourPodsMac` scheme for the Mac app.
 
 > [!NOTE]
 > The project uses `project.yml` (XcodeGen) to generate the Xcode project. Do not edit `YourPods.xcodeproj` directly — make changes in `project.yml` and re-run `xcodegen generate`.
@@ -254,15 +341,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details and for running the test plan
 
 | | |
 |---|---|
-| **Language** | Swift 5.10 |
+| **Language** | Swift 6 |
 | **UI** | SwiftUI |
 | **Storage** | SwiftData |
 | **Audio** | AVFoundation / AVAudioEngine |
 | **Sync** | gPodder-compatible (Nextcloud gpodder-sync), with Nextcloud Login Flow v2 for browser sign-in. Optional YourPods Cloud backend |
 | **Localization** | String Catalogs — English source, translated to de, es, fr, it, nl |
-| **Minimum Targets** | iOS 18.0, macOS 14.0, watchOS 10.0 |
+| **Minimum Targets** | iOS 18.0, macOS 26.0, watchOS 10.0 |
 | **Build System** | XcodeGen (`project.yml`) + Swift Package Manager |
-| **Dependencies** | Firebase (Auth + App Check), RevenueCat — optional YourPods Cloud account only |
+| **Dependencies** | Firebase (Auth + App Check) for the optional hosted account; RevenueCat for purchases; the [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk) for Local Agent Access on the Mac |
 
 ### Architecture
 
@@ -276,14 +363,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details and for running the test plan
 - `YourPods/YourPods/Services/Sync/` — Sync orchestrators, playback reconciler, baseline store
 - `YourPods/YourPods/State/` — State managers (Player, Podcast, Settings, Navigation, Sleep Timer)
 - `YourPods/YourPods/Views/` — SwiftUI views and reusable components
+- `YourPods/YourPods/Mac/` — Mac-only app code: windows, menus, Dock, menu bar, Live Captions, Agent Access settings
 - `YourPods/YourPods/Utilities/`, `YourPods/YourPods/Utils/` — Shared helpers and extensions
 - `YourPodsWatch/` — watchOS app with standalone playback
 - `YourPodsWidgets/` — Now Playing widget, Live Activities, and Lock Screen widgets
 - `YourPodsComplication/` — watchOS complications
-- `YourPodsTests/` — Unit tests
+- `YourPodsMenuBarKit/` — the Mac menu bar player
+- `YourPodsAgentKit/` — Swift package: the access policy, grants and transport behind Local Agent Access
+- `YourPodsMCP/` — the `yourpods-mcp` helper a desktop agent launches to talk to the Mac app
+- `YourPodsTests/` — Unit tests; `YourPodsMacTests/` and `YourPodsMenuBarKitTests/` for the Mac
 - `TestPlans/` — `Full.xctestplan` (merge gate) and `Smoke.xctestplan` (faster inner loop)
 - `Translations/` — Localization data and the Python tooling that maintains it
-- `fastlane/metadata/` — App Store listing copy, one directory per locale
 
 
 

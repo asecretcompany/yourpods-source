@@ -1,0 +1,8 @@
+{
+  "fixture": "episodes-hide-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/episodes-hide-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 1273042ca5c3ddd7af58e6735b1e9375d775aa7ee00b6406226cc5db4c6c997e, 1358 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_episodesHideRequest_matchesCanonical_itemForItem: the real hideEpisodes(_:) body through any SyncClient equals canonical, item for item (iOS always sends the array form, so canonicalSingle does not apply)"
+}

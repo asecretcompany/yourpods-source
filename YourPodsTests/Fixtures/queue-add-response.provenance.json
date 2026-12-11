@@ -1,0 +1,8 @@
+{
+  "fixture": "queue-add-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/queue-add-response.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 2aa18f4001dc480ec88fff10c47790f2d97e8ca175f9c9c8024ffb2cd7979b19, 42 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "5b07f62cce2a24334a3a5e11057e39aeb9932de7",
+  "server_commit_that_added_the_fixture": "5b07f62cce2a24334a3a5e11057e39aeb9932de7",
+  "used_by": "AddToQueueClientTests.test_addToQueue_decodesServerSuppliedVersionFixture_throughSyncClientProtocol (version 43 through any SyncClient)"
+}

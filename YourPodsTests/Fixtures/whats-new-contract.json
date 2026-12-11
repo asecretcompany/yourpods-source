@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "locale": "en",
+  "releases": [
+    {
+      "version": "26.9.0",
+      "date": "2026-10",
+      "dateText": "October 2026",
+      "url": "https://yourpods.app/whats-new/#v26-9-0",
+      "footnote": "None of these need an account or a subscription. With YourPods Pro, your Home, tab bar, favorites, and per-show settings also sync across devices.",
+      "highlights": [
+        {
+          "id": "26.9.0-make-yourpods-yours",
+          "icon": "🏠",
+          "title": "Make YourPods Yours",
+          "description": "Rearrange Home, choose your tabs, and pick your Quick Actions from eleven buttons. Nothing moves until you move it.",
+          "platforms": ["ios"],
+          "footnote": true,
+          "links": {
+            "app": "yourpods://screen?name=fixture-home-screen",
+            "web": "/settings/fixture-category"
+          }
+        },
+        {
+          "id": "26.9.0-favorite-episodes",
+          "icon": "⭐",
+          "title": "Favorite Episodes",
+          "description": "Star any episode to keep it. Favorites get their own tab, Home section, Library filter, and swipe action, and the list never empties itself as you listen.",
+          "platforms": ["ios", "web"],
+          "footnote": true,
+          "links": {
+            "app": "yourpods://screen?name=fixture-favorites"
+          }
+        },
+        {
+          "id": "26.9.0-a-real-downloads-screen",
+          "icon": "⬇️",
+          "title": "A Real Downloads Screen",
+          "description": "Play straight from your downloads, see how far into each one you are, and group them by podcast, by date, or by size when you are freeing up space.",
+          "platforms": ["ios", "watch"]
+        }
+      ]
+    },
+    {
+      "version": "2.0.1",
+      "date": "2026-03",
+      "dateText": "March 2026",
+      "url": "https://yourpods.app/whats-new/#v2-0-1",
+      "highlights": []
+    },
+    {
+      "version": "2.0",
+      "url": "https://yourpods.app/whats-new/#v2-0",
+      "highlights": []
+    }
+  ]
+}

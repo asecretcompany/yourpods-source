@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-episode-feedback-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-episode-feedback-response.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored byte for byte (sha256 58c18ec3448d86bcef1fdb31ee647616398eb048461f88e502964ec517c591e0, 2214 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8bc81f97fc76459bc5bbef56cedfdabafc0a1a50",
+  "server_commit_that_added_the_fixture": "8bc81f97fc76459bc5bbef56cedfdabafc0a1a50",
+  "used_by": "UltraModelsDecodeTests.test_theEpisodeFeedbackFixture_decodesRatingsOpen_andTheServedVotes; UltraClientWireTests.test_episode_readsRatingsOpenAndTheServedVotes_fromTheServersFixture; UltraStoreReadsAndActionsTests (the ratings rows)"
+}

@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-showcase-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-showcase-response.json at 00630dd75822d0a9e1ba07d55afb00dd204c8836, vendored byte for byte (sha256 5cbc6b843ed010968e07b66ec27b7535bb58d9c7b91380f3ed0960d25906e3f7, 107 bytes, the MANIFEST.json entry)",
+  "server_main_commit_checked": "00630dd75822d0a9e1ba07d55afb00dd204c8836",
+  "server_commit_that_last_changed_the_fixture": "4375f3c14cb89dbeec19742518d242f9abdf755e",
+  "server_commit_that_added_the_fixture": "899ea30ec29163c62c5b07da7acc7cbbccff9a41",
+  "used_by": "UltraModelsDecodeTests.test_theShowcaseList_decodesTheFixture_andReadsAMissingTitleAsEmpty (the decode); UltraFixturesTests.test_theShowcaseFixture_isTheServersBytes (the vendored bytes) and test_everyVendoredFixture_loadsAsAJSONObject (the bundle); UltraClientWireTests.test_showcase_isAGetOfTheShowcaseRoute_andDecodesTheFixture (the route, through the real client method)"
+}

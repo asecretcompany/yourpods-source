@@ -7,14 +7,14 @@ final class ShareAndBookmarkIntentTests: XCTestCase {
 
     private var received: [SiriIntentCommand] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         received = []
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         SiriIntentBridge.shared.handler = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Timestamp formatting (pure)

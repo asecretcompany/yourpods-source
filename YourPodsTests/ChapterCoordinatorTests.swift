@@ -821,4 +821,913 @@ final class ChapterCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(fireCount, 0)
     }
+
+    // MARK: - Ultra's source
+
+    /// Ultra's side as the store answers it: no choice while disabled, `[]` for a file while disabled, and a pick that moves the
+    /// answer the way the store's one-off pick moves `preferred`. Counts every witness call, and can hold a call open so a test can
+    /// cancel the load that is waiting on it.
+    @MainActor
+    private final class FakeUltra: UltraChapterSourceProviding {
+        var isUltraEnabled = true
+        func servesUltraChapters(for item: QueueItem) -> Bool { isUltraEnabled }
+        var choice: UltraChapterChoice?
+        var chapters: [Chapter]
+        var holdChapters = false
+        private var parkNext = false
+        private var parked = false
+        private(set) var choiceCalls = 0
+        private(set) var ultraChaptersCalls = 0
+        private(set) var fetchedURLs: [String] = []
+        private(set) var chooseCalls: [(source: UltraSource, itemId: String)] = []
+        /// What `ratingTarget(forItem:kind:)` answers for `.chapters`, in an observable box, so a tracked read of it re-runs when a test
+        /// changes it, as a tracked read of the store's rows does.
+        let rating = RatingAnswer()
+        var voteBook: UltraVoteBook?
+        private(set) var ratingTargetCalls = 0
+
+        func ratingTarget(forItem item: QueueItem?, kind: UltraRatingKind) -> UltraVoteTarget? {
+            ratingTargetCalls += 1
+            return kind == .chapters ? rating.target : nil
+        }
+
+        init(choice: UltraChapterChoice? = nil, chapters: [Chapter] = []) {
+            self.choice = choice
+            self.chapters = chapters
+        }
+
+        /// Bounded, so a broken build fails an assertion instead of hanging.
+        private func wait(while condition: () -> Bool) async {
+            var spins = 0
+            while condition(), spins < 10_000 {
+                spins += 1
+                await Task.yield()
+            }
+        }
+
+        /// The next `ultraChapterChoice` call parks until `releaseChoice()`. It answers what the fake held when the call was made, as a
+        /// store answering from the rows it held then would: a later change does not reach a call already in flight.
+        func parkNextChoice() { parkNext = true }
+        func releaseChoice() { parked = false }
+
+        func ultraChapterChoice(for item: QueueItem) async -> UltraChapterChoice? {
+            choiceCalls += 1
+            let answer = isUltraEnabled ? choice : nil
+            if parkNext {
+                parkNext = false
+                parked = true
+                await wait(while: { parked })
+            }
+            return answer
+        }
+
+        func ultraChapters(url: String) async -> [Chapter] {
+            ultraChaptersCalls += 1
+            fetchedURLs.append(url)
+            await wait(while: { holdChapters })
+            return isUltraEnabled ? chapters : []
+        }
+
+        func chooseChapterSource(_ source: UltraSource, for item: QueueItem) {
+            chooseCalls.append((source, item.id))
+            choice = choice.map { UltraChapterChoice(url: $0.url, preferred: source == .ultra, measuredDurationSec: $0.measuredDurationSec) }
+        }
+    }
+
+    /// `fileprivate`, not `private`: the `@Observable` macro adds a file-scope extension, which a `private` nested type refuses.
+    @MainActor @Observable
+    fileprivate final class RatingAnswer {
+        var target: UltraVoteTarget?
+    }
+
+    /// Counts calls, like `CountingEmbedded`, for the feed leg.
+    private actor CountingFeed: FeedChapterProviding {
+        private let result: [Chapter]
+        private(set) var callCount = 0
+        private var parkNext = false
+        private(set) var isParked = false
+        init(result: [Chapter]) { self.result = result }
+        /// The next call parks (bounded) until `release()`, so a test can cancel the load that is waiting on the feed.
+        func parkNextCall() { parkNext = true }
+        func release() { isParked = false }
+        func chapters(chaptersUrl: String?, chaptersJSON: String?, description: String?) async -> [Chapter] {
+            callCount += 1
+            if parkNext {
+                parkNext = false
+                isParked = true
+                var spins = 0
+                while isParked, spins < 10_000 {
+                    spins += 1
+                    await Task.yield()
+                }
+            }
+            return result
+        }
+    }
+
+    private struct UltraRig {
+        let sut: ChapterCoordinator
+        let embedded: CountingEmbedded
+        let feed: CountingFeed
+        let ultra: FakeUltra?
+        var embeddedCalls: Int { get async { await embedded.callCount } }
+        var feedCalls: Int { get async { await feed.callCount } }
+    }
+
+    /// The tests keep `ultra` in a local for the whole test: the coordinator holds the provider weakly.
+    private func ultraRig(embedded: [Chapter] = [], feed: [Chapter] = [], ultra: FakeUltra?) -> UltraRig {
+        let embeddedFake = CountingEmbedded(result: embedded)
+        let feedFake = CountingFeed(result: feed)
+        let sut = ChapterCoordinator(embedded: embeddedFake, feed: feedFake)
+        sut.setUltraProvider(ultra)
+        return UltraRig(sut: sut, embedded: embeddedFake, feed: feedFake, ultra: ultra)
+    }
+
+    private func chapter(_ title: String) -> [Chapter] { [Chapter(startTime: 0, title: title)] }
+
+    private func choice(preferred: Bool, file: String = "2c26b46b", measured: Int? = 3541) -> UltraChapterChoice {
+        UltraChapterChoice(url: "https://cdn.yourpods.app/chapters/\(file).json", preferred: preferred, measuredDurationSec: measured)
+    }
+
+    /// An item the publisher gives chapters (a chapters file), so the switch has two sources to offer.
+    private func publisherItem(id: String = "guid-1") -> QueueItem {
+        var item = makeItem(id: id)
+        item.chaptersUrl = "https://e.g/chapters.json"
+        return item
+    }
+
+    private func remoteItem(id: String = "guid-1") -> QueueItem {
+        var item = makeItem(id: id)
+        item.localFileUrl = nil
+        return item
+    }
+
+    /// Bounded poll for an async condition, never a real-time sleep.
+    private func poll(maxIterations: Int = 10_000, until condition: () -> Bool) async -> Bool {
+        var spins = 0
+        while !condition() {
+            guard spins < maxIterations else { return false }
+            spins += 1
+            await Task.yield()
+        }
+        return true
+    }
+
+    // MARK: Order of the sources
+
+    func test_preferredUltra_beatsNonEmptyEmbedded_andRecordsTheSource() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), feed: chapter("Feed"), ultra: ultra)
+
+        await r.sut.load(for: makeItem())
+
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"])
+        XCTAssertEqual(r.sut.source, .ultra)
+        XCTAssertEqual(r.sut.ultraChoice, ultra.choice)
+        XCTAssertEqual(ultra.fetchedURLs, [choice(preferred: true).url], "the file named by the choice")
+        let embeddedCalls = await r.embeddedCalls
+        let feedCalls = await r.feedCalls
+        XCTAssertEqual(embeddedCalls, 0, "a non-empty preferred Ultra answer is final: the embedded read (AVAsset) never runs")
+        XCTAssertEqual(feedCalls, 0)
+    }
+
+    func test_notPreferred_embeddedThenFeed_andUltraOnlyWhenBothAreEmpty() async {
+        let rows: [(name: String, embedded: [Chapter], feed: [Chapter], ultra: [Chapter], title: [String], source: UltraSource?, ultraFetches: Int)] = [
+            ("embedded wins", chapter("Embedded"), chapter("Feed"), chapter("Ultra"), ["Embedded"], .publisher, 0),
+            ("feed when embedded is empty", [], chapter("Feed"), chapter("Ultra"), ["Feed"], .publisher, 0),
+            ("Ultra only when both are empty", [], [], chapter("Ultra"), ["Ultra"], .ultra, 1),
+            ("nothing anywhere", [], [], [], [], nil, 1),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: choice(preferred: false), chapters: row.ultra)
+            let r = ultraRig(embedded: row.embedded, feed: row.feed, ultra: ultra)
+
+            await r.sut.load(for: makeItem())
+
+            XCTAssertEqual(r.sut.chapters.map(\.title), row.title, row.name)
+            XCTAssertEqual(r.sut.source, row.source, row.name)
+            XCTAssertEqual(ultra.ultraChaptersCalls, row.ultraFetches, "\(row.name): Ultra's file is fetched last, and only if it is needed")
+            XCTAssertEqual(r.sut.ultraChoice, ultra.choice, "\(row.name): the answer is held whichever source won")
+        }
+    }
+
+    func test_preferredUltraEmpty_fallsToEmbedded_thenFeed_andDoesNotAskUltraAgain() async {
+        let rows: [(name: String, embedded: [Chapter], feed: [Chapter], title: [String], source: UltraSource?)] = [
+            ("embedded", chapter("Embedded"), chapter("Feed"), ["Embedded"], .publisher),
+            ("feed", [], chapter("Feed"), ["Feed"], .publisher),
+            ("nothing", [], [], [], nil),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: choice(preferred: true), chapters: [])
+            let r = ultraRig(embedded: row.embedded, feed: row.feed, ultra: ultra)
+
+            await r.sut.load(for: makeItem())
+
+            XCTAssertEqual(r.sut.chapters.map(\.title), row.title, row.name)
+            XCTAssertEqual(r.sut.source, row.source, row.name)
+            XCTAssertEqual(ultra.ultraChaptersCalls, 1, "\(row.name): a preferred file that came back empty is not fetched a second time at the end")
+        }
+    }
+
+    func test_noProvider_keepsTodaysOrder() async {
+        let rows: [(name: String, embedded: [Chapter], feed: [Chapter], title: [String], source: UltraSource?)] = [
+            ("embedded first", chapter("Embedded"), chapter("Feed"), ["Embedded"], .publisher),
+            ("then the feed", [], chapter("Feed"), ["Feed"], .publisher),
+            ("then nothing", [], [], [], nil),
+        ]
+        for row in rows {
+            let r = ultraRig(embedded: row.embedded, feed: row.feed, ultra: nil)
+
+            await r.sut.load(for: publisherItem())
+
+            XCTAssertEqual(r.sut.chapters.map(\.title), row.title, row.name)
+            XCTAssertEqual(r.sut.source, row.source, row.name)
+            XCTAssertNil(r.sut.ultraChoice, row.name)
+            XCTAssertNil(r.sut.sourceSwitch(for: publisherItem()), "\(row.name): no provider, no switch")
+        }
+    }
+
+    /// The `test_defaultInit_wiresRealFeedProvider` pattern: through the coordinator's own entry point, the fake's witness is the
+    /// method that runs (a witness that does not match the protocol resolves to nothing and never runs).
+    func test_theCoordinatorCallsTheFakesWitness() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(ultra: ultra)
+
+        await r.sut.load(for: makeItem())
+
+        XCTAssertEqual(ultra.choiceCalls, 1, "one ask per resolution")
+        XCTAssertEqual(ultra.ultraChaptersCalls, 1)
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"], "and the coordinator used what it was told")
+    }
+
+    func test_setUltraProvider_holdsTheProviderWeakly() async {
+        var ultra: FakeUltra? = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        weak let probe = ultra
+        let sut = ChapterCoordinator(embedded: FakeEmbedded(result: chapter("Embedded")), feed: FakeFeed(result: []))
+        sut.setUltraProvider(ultra)
+        ultra = nil
+
+        XCTAssertNil(probe, "the coordinator must not keep the store alive")
+        await sut.load(for: makeItem())
+        XCTAssertEqual(sut.chapters.map(\.title), ["Embedded"], "a provider that is gone reads as no provider")
+        XCTAssertNil(sut.ultraChoice)
+    }
+
+    // MARK: Cold launch
+
+    func test_coldLaunchSeed_withADisabledProvider_fetchesNoUltraFile() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        ultra.isUltraEnabled = false
+        let r = ultraRig(embedded: chapter("Embedded"), feed: chapter("Feed"), ultra: ultra)
+        let manager = AudioManager()
+        manager.currentItem = remoteItem()
+        manager.currentPosition = 0
+
+        r.sut.attach(to: manager)
+        let seeded = await poll { !r.sut.chapters.isEmpty }
+
+        XCTAssertTrue(seeded, "the seed still resolves the restored item from the publisher's sources")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Feed"], "undownloaded, so feed only")
+        XCTAssertEqual(r.sut.source, .publisher)
+        XCTAssertEqual(ultra.ultraChaptersCalls, 0, "a disabled store hands out no choice, so no Ultra file is fetched at launch")
+        XCTAssertNil(r.sut.ultraChoice)
+    }
+
+    // MARK: Reload and the switch
+
+    func test_reloadForSourceChange_reRunsAResolvedItem_andChooseFlipsTheSource() async {
+        let ultra = FakeUltra(choice: choice(preferred: false), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        XCTAssertEqual(r.sut.source, .publisher, "precondition: the publisher's chapters are showing")
+        var embeddedCalls = await r.embeddedCalls
+        XCTAssertEqual(embeddedCalls, 1, "precondition: one resolution so far")
+
+        await r.sut.choose(.ultra, for: item)
+
+        XCTAssertEqual(ultra.chooseCalls.map(\.source), [.ultra])
+        XCTAssertEqual(ultra.chooseCalls.map(\.itemId), [item.id])
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"], "the item resolved again, now with Ultra first")
+        XCTAssertEqual(r.sut.source, .ultra)
+        embeddedCalls = await r.embeddedCalls
+        XCTAssertEqual(embeddedCalls, 1, "Ultra's answer is final, so the embedded read did not run again")
+
+        await r.sut.choose(.publisher, for: item)
+
+        XCTAssertEqual(ultra.chooseCalls.map(\.source), [.ultra, .publisher])
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"])
+        XCTAssertEqual(r.sut.source, .publisher)
+        embeddedCalls = await r.embeddedCalls
+        XCTAssertEqual(embeddedCalls, 2, "an item that resolved WITH chapters is re-run by a source change, unlike a repeated load")
+    }
+
+    func test_reloadForSourceChange_forAnotherItem_isInert() async {
+        let ultra = FakeUltra(choice: choice(preferred: false))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        await r.sut.load(for: makeItem(id: "A"))
+        let asked = ultra.choiceCalls
+
+        await r.sut.reloadForSourceChange(for: makeItem(id: "B"))
+
+        XCTAssertEqual(ultra.choiceCalls, asked, "the loaded item is A")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"])
+    }
+
+    /// The attempt a reload replaces is cancelled, and its late answer must not land over the fresh one (the A -> B -> A shape,
+    /// within one item).
+    func test_reloadForSourceChange_whileLoading_cancelsTheStaleAttempt_andOnlyTheFreshOneLands() async {
+        let embedded = ControllableEmbedded()
+        await embedded.block("A")
+        let ultra = FakeUltra(choice: choice(preferred: false))
+        let sut = ChapterCoordinator(embedded: embedded, feed: FakeFeed(result: []))
+        sut.setUltraProvider(ultra)
+        let item = makeItem(id: "A")
+
+        let first = Task { await sut.load(for: item) }
+        guard await assertReached(1, on: embedded) else { return }
+        let reload = Task { await sut.reloadForSourceChange(for: item) }
+        guard await assertReached(2, on: embedded) else { return }
+
+        await embedded.resolveCall(1, with: chapter("Fresh"))
+        await reload.value
+        await embedded.resolveCall(0, with: chapter("Stale"))
+        await first.value
+
+        XCTAssertEqual(sut.chapters.map(\.title), ["Fresh"], "the replaced attempt's late answer is discarded")
+        XCTAssertEqual(sut.source, .publisher)
+    }
+
+    func test_sourceSwitch_isNil_withOneSource_andListsUltraThenPublisher_withBoth() async throws {
+        // (name, the Ultra answer, whether the item gives the publisher chapters, expected switch)
+        let rows: [(name: String, choice: UltraChapterChoice?, item: QueueItem, expectsSwitch: Bool)] = [
+            ("Ultra only", choice(preferred: true), makeItem(), false),
+            ("publisher only", nil, publisherItem(), false),
+            ("neither", nil, makeItem(), false),
+            ("both", choice(preferred: true), publisherItem(), true),
+            ("both, Ultra not preferred", choice(preferred: false), publisherItem(), true),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: row.choice, chapters: chapter("Ultra"))
+            let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+            await r.sut.load(for: row.item)
+
+            let model = r.sut.sourceSwitch(for: row.item)
+
+            XCTAssertEqual(model != nil, row.expectsSwitch, row.name)
+            guard row.expectsSwitch else { continue }
+            let shown = try XCTUnwrap(model, row.name)
+            XCTAssertEqual(shown.available, [.ultra, .publisher], "\(row.name): Ultra first")
+            XCTAssertEqual(shown.selected, r.sut.source, "\(row.name): the switch shows what the chapters hold")
+            XCTAssertNil(r.sut.sourceSwitch(for: makeItem(id: "another")), "\(row.name): only the loaded item has a switch")
+            XCTAssertNil(r.sut.sourceSwitch(for: nil), row.name)
+        }
+    }
+
+    func test_sourceSwitch_onChoose_picksForTheItem() async throws {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        let model = try XCTUnwrap(r.sut.sourceSwitch(for: item))
+        XCTAssertEqual(model.selected, .ultra, "precondition: Ultra is showing")
+
+        model.onChoose(.publisher)
+        let flipped = await poll { r.sut.source == .publisher }
+
+        XCTAssertTrue(flipped, "the pick reloads the item with the publisher first")
+        XCTAssertEqual(ultra.chooseCalls.map(\.source), [.publisher])
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"])
+    }
+
+    func test_clearingTheItem_orSwitchingItems_clearsTheSourceTheChoiceAndThePublisherFlag() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem(id: "A")
+
+        await r.sut.load(for: item)
+        XCTAssertEqual(r.sut.source, .ultra, "precondition")
+        XCTAssertNotNil(r.sut.ultraChoice, "precondition")
+        XCTAssertTrue(r.sut.publisherHasChapters, "precondition")
+
+        // A cross-item switch clears them before the new item's answer arrives.
+        ultra.parkNextChoice()
+        let loadB = Task { await r.sut.load(for: makeItem(id: "B")) }
+        let parked = await poll { ultra.choiceCalls == 2 }
+        XCTAssertTrue(parked, "precondition: B's load is waiting on Ultra")
+        XCTAssertNil(r.sut.source, "a cross-item switch clears the source")
+        XCTAssertNil(r.sut.ultraChoice)
+        XCTAssertFalse(r.sut.publisherHasChapters)
+        ultra.releaseChoice()
+        await loadB.value
+
+        await r.sut.load(for: publisherItem(id: "C"))
+        XCTAssertNotNil(r.sut.source, "precondition")
+        await r.sut.load(for: nil)
+        XCTAssertNil(r.sut.source, "an item that becomes nil clears the source")
+        XCTAssertNil(r.sut.ultraChoice)
+        XCTAssertFalse(r.sut.publisherHasChapters)
+    }
+
+    // MARK: publisherHasChapters
+
+    private func sourceText(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// The text between the braces of the declaration that starts with `signature`, found by counting braces, with whole-line
+    /// comments dropped so a comment never hides or fakes a statement.
+    private func body(of signature: String, in text: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: signature), "no `\(signature)` in the source")
+        let open = try XCTUnwrap(text[start.lowerBound...].firstIndex(of: "{"), "`\(signature)` has no body")
+        var depth = 0
+        var index = open
+        while index < text.endIndex {
+            if text[index] == "{" { depth += 1 }
+            if text[index] == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[text.index(after: open)..<index]).split(separator: "\n", omittingEmptySubsequences: false)
+                        .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+                }
+            }
+            index = text.index(after: index)
+        }
+        XCTFail("`\(signature)` is not closed")
+        return ""
+    }
+
+    /// A static call cannot be counted through the feed fake, so this reads the source: the resolver's `publisherHasChapters(` runs
+    /// once, in the path `apply` takes at the end of a resolution, and neither the position tick nor the switch calls it.
+    func test_publisherHasChapters_isComputedOncePerResolution() throws {
+        let file = try sourceText("YourPods/YourPods/State/ChapterCoordinator.swift")
+        let code = file.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+        let call = "UltraSourceResolver.publisherHasChapters("
+        XCTAssertEqual(code.components(separatedBy: call).count - 1, 1, "the resolver's rule is evaluated at exactly one site")
+        XCTAssertTrue(code.contains("private(set) var publisherHasChapters"), "and its result is stored, not recomputed on read")
+        XCTAssertTrue(try body(of: "private func apply(", in: file).contains(call), "that site is the resolution's `apply`")
+        let tick = try body(of: "func updatePosition(", in: file)
+        XCTAssertTrue(tick.contains("setCurrentIndex"), "the scan found the position tick")
+        XCTAssertFalse(tick.contains("publisherHasChapters"), "nothing about the publisher runs per tick")
+        let switchBody = try body(of: "func sourceSwitch(for", in: file)
+        XCTAssertTrue(switchBody.contains("UltraSourceSwitchModel("), "the scan found the switch")
+        XCTAssertFalse(switchBody.contains(call), "the switch reads the stored flag")
+    }
+
+    func test_publisherHasChapters_followsTheItemsFields_andWhatTheResolutionFound() async {
+        var described = makeItem()
+        described.episodeDescription = "Notes\n00:00 Intro\n12:30 The interview\n"
+        var withUrl = makeItem()
+        withUrl.chaptersUrl = "https://e.g/chapters.json"
+        // (name, item, embedded, feed, expected). The feed fake answers [] throughout, so the flag comes from the item's own fields
+        // or from the embedded chapters; Ultra is not preferred, so it never gets ahead of the publisher's.
+        let rows: [(name: String, item: QueueItem, embedded: [Chapter], feed: [Chapter], expected: Bool)] = [
+            ("two timestamps in the description", described, [], [], true),
+            ("a chapters file the feed could not read", withUrl, [], [], true),
+            ("embedded chapters win, so the publisher has some", makeItem(), chapter("Embedded"), [], true),
+            ("nothing from the publisher", makeItem(), [], [], false),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: choice(preferred: false), chapters: chapter("Ultra"))
+            let r = ultraRig(embedded: row.embedded, feed: row.feed, ultra: ultra)
+
+            await r.sut.load(for: row.item)
+
+            XCTAssertEqual(r.sut.publisherHasChapters, row.expected, row.name)
+        }
+    }
+
+    // MARK: A files change
+
+    func test_resultsArrivingForTheLoadedItem_reloadsToUltra_whenWanted() async {
+        let rows: [(name: String, embedded: [Chapter], answer: UltraChapterChoice, title: [String], source: UltraSource?)] = [
+            ("preferred, over publisher chapters", chapter("Embedded"), choice(preferred: true), ["Ultra"], .ultra),
+            ("not preferred, but nothing is showing", [], choice(preferred: false), ["Ultra"], .ultra),
+        ]
+        for row in rows {
+            let ultra = FakeUltra()
+            let r = ultraRig(embedded: row.embedded, ultra: ultra)
+            let item = makeItem()
+            await r.sut.load(for: item)
+            XCTAssertEqual(r.sut.source, row.embedded.isEmpty ? nil : .publisher, "\(row.name): precondition")
+            ultra.choice = row.answer
+            ultra.chapters = chapter("Ultra")
+
+            await r.sut.ultraFilesChanged(currentItem: item)
+
+            XCTAssertEqual(r.sut.chapters.map(\.title), row.title, row.name)
+            XCTAssertEqual(r.sut.source, row.source, row.name)
+            XCTAssertEqual(r.sut.ultraChoice, row.answer, row.name)
+        }
+    }
+
+    func test_anUnrelatedFilesChange_withTheSameAnswer_doesNotReload() async {
+        // Every row ends resolved with the answer the fake gives again. The hook runs twice; no source is read again.
+        let rows: [(name: String, answer: UltraChapterChoice?, embedded: [Chapter], ultraFile: [Chapter])] = [
+            ("publisher chapters, no Ultra file", nil, chapter("Embedded"), []),
+            ("publisher chapters, Ultra not preferred", choice(preferred: false), chapter("Embedded"), chapter("Ultra")),
+            ("preferred Ultra file that came back empty", choice(preferred: true), chapter("Embedded"), []),
+            ("nothing anywhere, Ultra not preferred", choice(preferred: false), [], []),
+            ("Ultra showing", choice(preferred: true), chapter("Embedded"), chapter("Ultra")),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: row.answer, chapters: row.ultraFile)
+            let r = ultraRig(embedded: row.embedded, ultra: ultra)
+            let item = makeItem()
+            await r.sut.load(for: item)
+            let embeddedBefore = await r.embeddedCalls
+            let feedBefore = await r.feedCalls
+            let fetchesBefore = ultra.ultraChaptersCalls
+            let shownBefore = r.sut.chapters.map(\.title)
+
+            await r.sut.ultraFilesChanged(currentItem: item)
+            await r.sut.ultraFilesChanged(currentItem: item)
+
+            let embeddedAfter = await r.embeddedCalls
+            let feedAfter = await r.feedCalls
+            XCTAssertEqual(embeddedAfter, embeddedBefore, "\(row.name): the embedded (AVAsset) read did not run again")
+            XCTAssertEqual(feedAfter, feedBefore, "\(row.name): nor the feed chain")
+            XCTAssertEqual(ultra.ultraChaptersCalls, fetchesBefore, "\(row.name): nor Ultra's file")
+            XCTAssertEqual(r.sut.chapters.map(\.title), shownBefore, row.name)
+        }
+    }
+
+    func test_ultraEnded_whileShowingUltra_reloadsToThePublisher() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        XCTAssertEqual(r.sut.source, .ultra, "precondition")
+        ultra.isUltraEnabled = false
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"], "Ultra's chapters go with Ultra")
+        XCTAssertEqual(r.sut.source, .publisher)
+        XCTAssertNil(r.sut.ultraChoice)
+        XCTAssertNil(r.sut.sourceSwitch(for: item), "and so does the switch")
+    }
+
+    func test_EDGE_aClientReinstall_keepsUltraChapters() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        XCTAssertEqual(r.sut.source, .ultra, "precondition")
+        let embeddedBefore = await r.embeddedCalls
+        // `disable()` then `reevaluate()`: the store is enabled again, and its rows are not re-read yet.
+        ultra.choice = nil
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"], "an enabled store keeps the chapters it already handed out")
+        XCTAssertEqual(r.sut.source, .ultra)
+        let embeddedAfter = await r.embeddedCalls
+        XCTAssertEqual(embeddedAfter, embeddedBefore)
+        XCTAssertNotNil(r.sut.ultraChoice, "and the switch stays")
+    }
+
+    /// Chapter URLs are content-addressed, so a regenerated result arrives as a new URL. Showing Ultra's
+    /// chapters must not keep the old ones up until the item changes.
+    func test_ultraFilesChanged_whileShowingUltrasChapters_reloadsWhenTheChaptersFileMoved() async {
+        let ultra = FakeUltra(choice: choice(preferred: true, file: "u1"), chapters: chapter("U1"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["U1"], "precondition")
+        ultra.choice = choice(preferred: true, file: "u2")      // content-addressed: new chapters, new URL
+        ultra.chapters = chapter("U2")
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["U2"])
+        XCTAssertEqual(ultra.fetchedURLs.last, "https://cdn.yourpods.app/chapters/u2.json")
+        XCTAssertEqual(r.sut.source, .ultra)
+    }
+
+    func test_aChoiceThatAppears_notPreferred_showsTheSwitch_withoutAReload() async throws {
+        let ultra = FakeUltra()
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        XCTAssertNil(r.sut.sourceSwitch(for: item), "precondition: one source")
+        let embeddedBefore = await r.embeddedCalls
+        ultra.choice = choice(preferred: false)
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        let embeddedAfter = await r.embeddedCalls
+        XCTAssertEqual(embeddedAfter, embeddedBefore, "no reload: the publisher's chapters keep showing")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"])
+        XCTAssertEqual(ultra.ultraChaptersCalls, 0)
+        let model = try XCTUnwrap(r.sut.sourceSwitch(for: item), "but the listener can now choose")
+        XCTAssertEqual(model.selected, .publisher)
+        XCTAssertEqual(model.available, [.ultra, .publisher])
+
+        // And the other way: the choice going away takes the switch with it, again without a reload.
+        ultra.choice = nil
+        await r.sut.ultraFilesChanged(currentItem: item)
+        XCTAssertNil(r.sut.sourceSwitch(for: item))
+        let embeddedEnd = await r.embeddedCalls
+        XCTAssertEqual(embeddedEnd, embeddedBefore)
+    }
+
+    func test_ultraFilesChanged_forAnotherItem_doesNothing() async {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        await r.sut.load(for: makeItem(id: "A"))
+        ultra.isUltraEnabled = false
+        let asked = ultra.choiceCalls
+
+        await r.sut.ultraFilesChanged(currentItem: makeItem(id: "B"))
+        await r.sut.ultraFilesChanged(currentItem: nil)
+
+        XCTAssertEqual(ultra.choiceCalls, asked, "the provider is not even asked")
+        XCTAssertEqual(r.sut.source, .ultra, "and A is as it was")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"])
+    }
+
+    /// The hook can land while the item's own load is still running: it waits for that load, and if the load turned out to be a
+    /// switch to another item, it has nothing to do.
+    func test_ultraFilesChanged_whileALoadRuns_waitsForIt_thenChecksTheItemAgain() async {
+        let embedded = ControllableEmbedded()
+        await embedded.block("A")
+        await embedded.block("B")
+        let ultra = FakeUltra(choice: choice(preferred: false))
+        let sut = ChapterCoordinator(embedded: embedded, feed: FakeFeed(result: []))
+        sut.setUltraProvider(ultra)
+
+        let loadA = Task { await sut.load(for: makeItem(id: "A")) }
+        guard await assertReached(1, on: embedded) else { return }
+        let hook = Task { await sut.ultraFilesChanged(currentItem: makeItem(id: "A")) }
+        for _ in 0..<200 { await Task.yield() }
+        let loadB = Task { await sut.load(for: makeItem(id: "B")) }
+        guard await assertReached(2, on: embedded) else { return }
+        let askedByLoads = ultra.choiceCalls
+
+        await embedded.resolveCall(0, with: [])
+        await loadA.value
+        await hook.value
+        await embedded.resolveCall(1, with: chapter("B-chapter"))
+        await loadB.value
+
+        XCTAssertEqual(ultra.choiceCalls, askedByLoads, "the hook was for A, and the loaded item became B while it waited")
+        XCTAssertEqual(sut.chapters.map(\.title), ["B-chapter"])
+    }
+
+    /// The ask can take a request; a load that begins and lands in that time holds a fresher answer than the one the hook is about to
+    /// act on, and the hook must leave it alone.
+    func test_ultraFilesChanged_whenALoadLandsWhileUltraAnswers_leavesTheFresherAnswerAlone() async {
+        let ultra = FakeUltra()
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        let item = publisherItem()
+        await r.sut.load(for: item)
+        ultra.choice = choice(preferred: false, file: "stale")
+        ultra.parkNextChoice()
+        let hook = Task { await r.sut.ultraFilesChanged(currentItem: item) }
+        let parked = await poll { ultra.choiceCalls == 2 }
+        XCTAssertTrue(parked, "precondition: the hook is waiting on Ultra")
+
+        // Meanwhile the item resolves again and learns the newer answer.
+        ultra.choice = choice(preferred: false, file: "fresh")
+        await r.sut.reloadForSourceChange(for: item)
+        XCTAssertEqual(r.sut.ultraChoice, choice(preferred: false, file: "fresh"), "precondition")
+        ultra.releaseChoice()
+        await hook.value
+
+        XCTAssertEqual(r.sut.ultraChoice, choice(preferred: false, file: "fresh"), "the answer the hook was given is older than the one held")
+    }
+
+    // MARK: Cancellation
+
+    func test_aLoadCancelledWhileUltraIsAnswering_readsNoLaterSource_andTheNextLoadStartsFresh() async {
+        // (name, how the fake parks the call, when the load is parked there, how it is released, files fetched by the cancelled load)
+        let rows: [(name: String, hold: (FakeUltra) -> Void, parked: (FakeUltra) -> Bool, release: (FakeUltra) -> Void, fetches: Int)] = [
+            ("the choice", { $0.parkNextChoice() }, { $0.choiceCalls == 1 }, { $0.releaseChoice() }, 0),
+            ("the preferred file", { $0.holdChapters = true }, { $0.ultraChaptersCalls == 1 }, { $0.holdChapters = false }, 1),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: choice(preferred: true), chapters: [])
+            let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+            let item = makeItem()
+            row.hold(ultra)
+
+            let load = Task { await r.sut.load(for: item) }
+            guard await poll(until: { row.parked(ultra) }) else { XCTFail("\(row.name): the load never reached Ultra"); row.release(ultra); return }
+            load.cancel()
+            row.release(ultra)
+            await load.value
+
+            let embeddedCalls = await r.embeddedCalls
+            let feedCalls = await r.feedCalls
+            XCTAssertEqual(ultra.ultraChaptersCalls, row.fetches, "\(row.name): a cancelled load fetches no file it had not already asked for")
+            XCTAssertEqual(embeddedCalls, 0, "\(row.name): a cancelled load starts no embedded (AVAsset) read")
+            XCTAssertEqual(feedCalls, 0, "\(row.name): nor a feed fetch")
+            XCTAssertTrue(r.sut.chapters.isEmpty, row.name)
+
+            await r.sut.load(for: item)
+            XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"], "\(row.name): the aborted attempt left the item free to load, not stuck loading")
+        }
+    }
+
+    /// Ultra's file is the last resort, fetched after the feed. A load cancelled while it waits on the feed goes no further.
+    func test_aLoadCancelledDuringTheFeed_doesNotFetchUltraAsALastResort() async {
+        let ultra = FakeUltra(choice: choice(preferred: false), chapters: chapter("Ultra"))
+        let r = ultraRig(ultra: ultra)
+        await r.feed.parkNextCall()
+
+        let load = Task { await r.sut.load(for: makeItem()) }
+        var spins = 0
+        while await !r.feed.isParked, spins < 10_000 {
+            spins += 1
+            await Task.yield()
+        }
+        let parked = await r.feed.isParked
+        XCTAssertTrue(parked, "precondition: the load is waiting on the feed")
+        load.cancel()
+        await r.feed.release()
+        await load.value
+
+        XCTAssertEqual(ultra.ultraChaptersCalls, 0, "a cancelled load fetches no last-resort file")
+        XCTAssertTrue(r.sut.chapters.isEmpty)
+        await r.sut.load(for: makeItem())
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Ultra"], "and the item is free to load again")
+    }
+
+    // MARK: A reload keeps the current chapter
+
+    /// Three chapters at 0, 60 and 120 s whose titles say which source they came from.
+    private func chaptersTitled(_ prefix: String) -> [Chapter] {
+        [Chapter(startTime: 0, title: "\(prefix)1"), Chapter(startTime: 60, title: "\(prefix)2"), Chapter(startTime: 120, title: "\(prefix)3")]
+    }
+
+    /// `apply` resets the current chapter, and the position tick that would set it again may be a long time off (paused) or up to half
+    /// a second away (playing). A reload that was not asked for by a play or a seek therefore re-reads the position itself, as
+    /// `pollPosition` does after a load: the lock-screen art never reverts to the episode art for a chapter that is still current.
+    func test_aSameItemReload_keepsTheCurrentChapter_withoutWaitingForATick() async throws {
+        // (name, Ultra's answer before the change, what changes, the chapter that is current after it)
+        let rows: [(name: String, initial: UltraChapterChoice?, change: (ChapterCoordinator, FakeUltra, QueueItem) async -> Void,
+                    before: String, after: String)] = [
+            ("the listener picks Ultra", choice(preferred: false),
+             { sut, _, item in await sut.choose(.ultra, for: item) }, "E2", "U2"),
+            ("Ultra's results arrive and Ultra is wanted", nil,
+             { [self] sut, ultra, item in ultra.choice = choice(preferred: true); await sut.ultraFilesChanged(currentItem: item) }, "E2", "U2"),
+            ("Ultra ends while its chapters show", choice(preferred: true),
+             { sut, ultra, item in ultra.isUltraEnabled = false; await sut.ultraFilesChanged(currentItem: item) }, "U2", "E2"),
+        ]
+        for row in rows {
+            let ultra = FakeUltra(choice: row.initial, chapters: chaptersTitled("U"))
+            let r = ultraRig(embedded: chaptersTitled("E"), ultra: ultra)
+            let manager = AudioManager()
+            r.sut.attach(to: manager)
+            let item = publisherItem()
+            manager.currentItem = item
+            manager.currentPosition = 90
+            await r.sut.load(for: item)
+            r.sut.updatePosition(90)   // the one tick; nothing after this one
+            XCTAssertEqual(r.sut.currentChapter?.title, row.before, "\(row.name): precondition")
+            var fired: [String?] = []
+            r.sut.onChapterChanged = { fired.append($0?.title) }
+
+            await row.change(r.sut, ultra, item)
+
+            XCTAssertEqual(r.sut.currentChapter?.title, row.after, "\(row.name): the chapter at 90 s comes from the new chapters")
+            let last = try XCTUnwrap(fired.last, "\(row.name): the reload announced nothing")
+            XCTAssertEqual(last, row.after, "\(row.name): the last announcement is the current chapter, not 'none'")
+        }
+    }
+
+    /// The position is the audio manager's current item's. While another item is current (`playEpisode` assigns it early, before
+    /// `onItemChanged` fires), that position is not this item's, so nothing is seeded from it.
+    func test_aSameItemReload_doesNotSeedFromAnotherItemsPosition() async {
+        let ultra = FakeUltra(choice: choice(preferred: false), chapters: chaptersTitled("U"))
+        let r = ultraRig(embedded: chaptersTitled("E"), ultra: ultra)
+        let manager = AudioManager()
+        r.sut.attach(to: manager)
+        let item = publisherItem(id: "A")
+        manager.currentItem = item
+        manager.currentPosition = 90
+        await r.sut.load(for: item)
+        r.sut.updatePosition(90)
+        XCTAssertEqual(r.sut.currentChapter?.title, "E2", "precondition")
+        manager.currentItem = makeItem(id: "B")
+        manager.currentPosition = 130
+
+        await r.sut.choose(.ultra, for: item)
+
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["U1", "U2", "U3"], "the reload itself ran for A")
+        XCTAssertNil(r.sut.currentChapter, "B's 130 s is not a position in A")
+    }
+
+    // MARK: Remote embedded reads
+
+    /// A restored, undownloaded item must not trigger HTTP range reads of its audio at launch, and a files change at launch is
+    /// still launch. The preferred Ultra answer comes back empty, so the chain reaches the embedded step.
+    func test_EDGE_ultraFilesChangedAtLaunch_forARestoredRemoteItem_performsNoRemoteEmbeddedRead() async {
+        let ultra = FakeUltra()
+        let r = ultraRig(embedded: chapter("Embedded"), feed: chapter("Feed"), ultra: ultra)
+        let item = remoteItem()
+        await r.sut.load(for: item, allowRemoteEmbeddedRead: false)   // the cold-launch seed
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Feed"], "precondition: seeded from the feed")
+        ultra.choice = choice(preferred: true)
+        ultra.chapters = []
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        XCTAssertEqual(ultra.ultraChaptersCalls, 1, "precondition: the reload ran and asked Ultra's file first")
+        let embeddedCalls = await r.embeddedCalls
+        XCTAssertEqual(embeddedCalls, 0, "the reload keeps the seed's opt-out: no remote embedded read for a restored item that is not playing")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Feed"])
+    }
+
+    func test_ultraFilesChanged_afterPlayAskedForTheItem_mayReadTheRemoteEmbedded() async {
+        let ultra = FakeUltra()
+        let r = ultraRig(embedded: chapter("Embedded"), feed: chapter("Feed"), ultra: ultra)
+        let item = remoteItem()
+        await r.sut.load(for: item, allowRemoteEmbeddedRead: false)   // the seed resolves from the feed and is terminal
+        await r.sut.load(for: item)                                   // Play: a no-op for chapters, but the item is now playing
+        let beforeChange = await r.embeddedCalls
+        XCTAssertEqual(beforeChange, 0, "precondition: Play did not re-run a resolved item")
+        ultra.choice = choice(preferred: true)
+        ultra.chapters = []
+
+        await r.sut.ultraFilesChanged(currentItem: item)
+
+        let embeddedCalls = await r.embeddedCalls
+        XCTAssertEqual(embeddedCalls, 1, "once the item is playing the reload reads the embedded chapters, as the play path does")
+        XCTAssertEqual(r.sut.chapters.map(\.title), ["Embedded"])
+    }
+
+    // MARK: The thumbs under Ultra's chapters
+
+    private static let chaptersTarget = UltraVoteTarget(feedUrl: "https://feeds.example.com/show.xml", guid: "guid-1", enclosureUrl: nil,
+                                                        generation: 1, kind: .chapters)
+
+    /// Review Focus 6. The players' chapter sheets are rebuilt on every playback tick, so they read a stored, tracked target: it
+    /// follows the provider (a 403 that closes ratings, a read that opens them) with no new chapter resolution, it is there only
+    /// while Ultra's chapters are the ones loaded, and it goes with the item.
+    func test_theChaptersThumbsTarget_isTrackedForUltrasChaptersOnly_andFollowsTheProviderWithoutAResolution() async throws {
+        let ultra = FakeUltra(choice: choice(preferred: true), chapters: chapter("Ultra"))
+        ultra.rating.target = Self.chaptersTarget
+        let suite = "ChapterCoordinatorTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let book = UltraVoteBook(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)), account: { nil })
+        ultra.voteBook = book
+        let r = ultraRig(embedded: chapter("Embedded"), ultra: ultra)
+        XCTAssertNil(r.sut.ultraRatingTarget, "nothing loaded")
+        XCTAssertTrue(r.sut.ultraVoteBook === book, "the book comes through the provider")
+
+        await r.sut.load(for: makeItem())
+        XCTAssertEqual(r.sut.source, .ultra, "precondition")
+        XCTAssertEqual(r.sut.ultraRatingTarget, Self.chaptersTarget)
+
+        let choicesBefore = ultra.choiceCalls
+        ultra.rating.target = nil                                   // a 403 ratings_closed, or Ultra ending
+        let closed = await poll { r.sut.ultraRatingTarget == nil }
+        XCTAssertTrue(closed, "the thumbs went with the provider's answer")
+        ultra.rating.target = Self.chaptersTarget                   // a later read says ratingsOpen
+        let reopened = await poll { r.sut.ultraRatingTarget == Self.chaptersTarget }
+        XCTAssertTrue(reopened, "and came back with it")
+        XCTAssertEqual(ultra.choiceCalls, choicesBefore, "no chapter resolution ran for either")
+
+        await r.sut.load(for: nil)
+        XCTAssertNil(r.sut.ultraRatingTarget, "the item went, and its thumbs with it")
+
+        // The publisher's chapters on screen: no chapters thumbs, and the provider is not asked.
+        let publisherFirst = FakeUltra(choice: choice(preferred: false), chapters: chapter("Ultra"))
+        publisherFirst.rating.target = Self.chaptersTarget
+        let p = ultraRig(embedded: chapter("Embedded"), ultra: publisherFirst)
+        await p.sut.load(for: makeItem())
+        XCTAssertEqual(p.sut.source, .publisher, "precondition")
+        XCTAssertNil(p.sut.ultraRatingTarget)
+        XCTAssertEqual(publisherFirst.ratingTargetCalls, 0)
+    }
+
+    /// Asked once per resolution and never on a tick: `updatePosition` is a hot path (`UltraHotPathGuardTests`).
+    func test_theChaptersThumbsTarget_isTrackedOncePerResolution_andNeverPerTick() async throws {
+        let ultra = FakeUltra(choice: choice(preferred: true),
+                              chapters: [Chapter(startTime: 0, title: "A"), Chapter(startTime: 60, title: "B")])
+        ultra.rating.target = Self.chaptersTarget
+        let r = ultraRig(ultra: ultra)
+        await r.sut.load(for: makeItem())
+        XCTAssertEqual(ultra.ratingTargetCalls, 1, "one tracked read for the resolution")
+        for second in stride(from: 0.0, through: 120, by: 0.5) { r.sut.updatePosition(second) }
+        for _ in 0..<50 { _ = r.sut.ultraRatingTarget }
+        XCTAssertEqual(ultra.ratingTargetCalls, 1, "a tick, or a read of the target, asks the provider nothing")
+
+        let file = try sourceText("YourPods/YourPods/State/ChapterCoordinator.swift")
+        let code = file.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+        XCTAssertEqual(code.components(separatedBy: "chaptersRating.track").count - 1, 1, "tracked at one site")
+        XCTAssertTrue(try body(of: "private func trackChaptersRating(", in: file).contains("chaptersRating.track"))
+        XCTAssertTrue(try body(of: "private func apply(", in: file).contains("trackChaptersRating(for: item)"), "started by the resolution")
+        XCTAssertTrue(try body(of: "private func clearResolution(", in: file).contains("chaptersRating.stop()"), "stopped when the item goes")
+        for signature in ["func updatePosition(", "func sourceSwitch(for"] {
+            let text = try body(of: signature, in: file)
+            XCTAssertFalse(text.contains("chaptersRating") || text.contains("ultraRatingTarget") || text.contains("ratingTarget("),
+                           "`\(signature)` reads no thumbs target")
+        }
+    }
 }

@@ -1,0 +1,19 @@
+{
+  "endpoint": "POST /api/yourpods/episodes/hide",
+  "contract": "SYNC_CONTRACT.md §8 (camelCase, by reference), §2 (the stub row)",
+  "note": "camelCase only: the handler decodes with encoding/json and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test (SYNC_CONTRACT §8 calls hide camelCase; §8.5 says favorite is read by encoding/json alone, like hide). The body is a single object or an array of {episodeUrl, podcastUrl}: `canonical` is the array form, `canonicalSingle` the object form, and a contract test of its own on the server posts each. episodeUrl is the episode; podcastUrl names the show on the row an episode with no playback history gets when it is hidden (§2: position 0, hidden, completed false, no event time). The answer is {\"message\": \"hidden\", \"count\": N}, and count is statements run, not rows changed (§8, \"same as hide\").",
+  "canonical": [
+    {
+      "episodeUrl": "https://cdn.example.com/hide-42.mp3",
+      "podcastUrl": "https://feeds.example.com/hide-show.xml"
+    },
+    {
+      "episodeUrl": "https://cdn.example.com/hide-43.mp3",
+      "podcastUrl": "https://feeds.example.com/hide-show.xml"
+    }
+  ],
+  "canonicalSingle": {
+    "episodeUrl": "https://cdn.example.com/hide-44.mp3",
+    "podcastUrl": "https://feeds.example.com/hide-other-show.xml"
+  }
+}

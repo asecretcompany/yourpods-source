@@ -1,0 +1,64 @@
+{
+  "items": [
+    {
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-412",
+      "enclosureUrl": "https://cdn.example.com/412.mp3",
+      "kind": "translation",
+      "lang": "nl",
+      "deleted": false,
+      "serverUpdatedAt": "2026-10-16T18:02:12.104831Z",
+      "sourceLang": "en",
+      "engine": { "translate": "apple-translation" },
+      "source": {
+        "title": "0ed1fb13bc6a284131566f13c1089f2c053ec8547f4fe82349565c153cc097b4",
+        "description": "fb8d5ca5bb933936f8cef6eb5085027d94a65ac2e26d7ed4d1d8561dc0b6cdef",
+        "chapters": "f630be5046512ac9096159fb694fa6e0e5d88bb0010670cacf79fcbfe4b33479",
+        "ultraGeneration": 2
+      },
+      "updatedAt": "2026-10-16T18:02:11.412Z",
+      "text": {
+        "title": "Stop met het uitbesteden van risico",
+        "descriptionHtml": "<p>Deze week: waarom <a href=\"https://example.com/notes\">de notities</a> het risico niet wegnemen.</p>",
+        "chapters": [
+          { "startSec": 0, "title": "Intro" },
+          { "startSec": 754, "title": "Waarom de tests groen waren" }
+        ],
+        "ultra": {
+          "summary": "Een aflevering over risico dat je niet kunt uitbesteden.",
+          "keyPoints": [
+            "Groene tests bewijzen niet dat de koppeling werkt.",
+            "Eén fixture aan beide kanten vangt wat twee suites missen."
+          ],
+          "moments": [
+            { "id": "ultra-moment:0f4c1c2e-7f6b-4c2a-9c3e-2b7d1f0a9e11", "title": "Waarom de tests groen waren" }
+          ],
+          "topics": [
+            { "id": "ultra-topic:6d2f1b4e-0c3a-4f7e-9a1b-5e8c2d7f3a10", "title": "De storing", "summary": "Hoe één fixture het had gevangen." }
+          ]
+        }
+      }
+    },
+    {
+      "feedUrl": "https://feeds.example.com/show.xml",
+      "guid": "ep-412",
+      "enclosureUrl": "https://cdn.example.com/412.mp3",
+      "kind": "transcript",
+      "lang": "en",
+      "deleted": false,
+      "serverUpdatedAt": "2026-10-16T18:05:40.002517Z",
+      "sourceLang": "en",
+      "origin": "device",
+      "engine": { "transcribe": "apple-speech" },
+      "source": {},
+      "updatedAt": "2026-10-16T18:05:39.9Z",
+      "durationSec": 3541,
+      "cueCount": 3,
+      "cues": [
+        { "start": 0, "duration": 3.2, "text": "Welcome back to the show." },
+        { "start": 3.2, "duration": 4.1, "text": "This week: why green tests prove nothing." },
+        { "start": 7.3, "duration": 2.8, "text": "Let's get into it." }
+      ]
+    }
+  ]
+}

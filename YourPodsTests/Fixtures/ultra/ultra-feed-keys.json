@@ -1,0 +1,38 @@
+{
+  "contract": "ultra spec 1 §3 — the feed key",
+  "note": "The server keys every Ultra record on this normalisation of the feed URL, and each client compares feed URLs after applying it. The algorithm is on strings, with no URL parser: trim space, tab, CR and LF; the scheme must be http or https (any case) and is dropped; in the authority, anything up to the last '@' is kept exactly, ASCII letters in the host are lower-cased and nothing else is changed, and the port is dropped when it is empty or the scheme's default; every trailing '/' of the path is dropped; the query is kept exactly, except that a bare '?' is dropped; the fragment is dropped. Guids are a separate matter: they are compared after trimming surrounding whitespace.",
+  "cases": [
+    { "url": "https://example.com/feed.xml", "key": "example.com/feed.xml" },
+    { "url": "http://example.com/feed.xml", "key": "example.com/feed.xml" },
+    { "url": "HTTPS://Example.COM/feed.xml", "key": "example.com/feed.xml" },
+    { "url": "https://example.com:443/feed.xml/", "key": "example.com/feed.xml" },
+    { "url": "http://example.com:80/feed", "key": "example.com/feed" },
+    { "url": "https://example.com:8443/feed", "key": "example.com:8443/feed" },
+    { "url": "http://example.com:443/feed", "key": "example.com:443/feed" },
+    { "url": "https://example.com:/feed", "key": "example.com/feed" },
+    { "url": "https://example.com/Feed.XML?Token=AbC&x=1", "key": "example.com/Feed.XML?Token=AbC&x=1" },
+    { "url": "https://example.com/feed.xml#frag", "key": "example.com/feed.xml" },
+    { "url": "https://example.com/feed.xml?a=1#frag", "key": "example.com/feed.xml?a=1" },
+    { "url": "https://example.com/feed?", "key": "example.com/feed" },
+    { "url": "https://example.com/feed/?x=1", "key": "example.com/feed?x=1" },
+    { "url": "https://example.com?x=1", "key": "example.com?x=1" },
+    { "url": "https://example.com", "key": "example.com" },
+    { "url": "https://example.com/", "key": "example.com" },
+    { "url": "https://example.com/a//", "key": "example.com/a" },
+    { "url": "  https://example.com/feed.xml \n", "key": "example.com/feed.xml" },
+    { "url": "https://user:Pass@Example.com/feed", "key": "user:Pass@example.com/feed" },
+    { "url": "https://example.com/a%20b/Feed", "key": "example.com/a%20b/Feed" },
+    { "url": "https://[2001:DB8::1]:443/feed", "key": "[2001:db8::1]/feed" },
+    { "url": "https://[2001:db8::1]/feed", "key": "[2001:db8::1]/feed" },
+    { "url": "https://BÜCHER.example/feed", "key": "bÜcher.example/feed" }
+  ],
+  "invalid": [
+    "",
+    "   ",
+    "example.com/feed",
+    "ftp://example.com/feed",
+    "feed://example.com/feed",
+    "https:///feed",
+    "https://:443/feed"
+  ]
+}

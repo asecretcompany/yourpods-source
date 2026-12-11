@@ -44,7 +44,7 @@ final class LocalizationCatalogGuardTests: XCTestCase {
         ("YourPodsWatch/InfoPlist.xcstrings", 2),
         ("YourPodsWidgets/Localizable.xcstrings", 18),
         ("YourPodsWidgets/InfoPlist.xcstrings", 2),
-        // Four, not the six measured in Phase A: "▶ %@" and "⏸ %@" were the
+        // Four, not the six measured at first: "▶ %@" and "⏸ %@" were the
         // complication's whole set of degenerate keys and are now verbatim.
         ("YourPodsComplication/Localizable.xcstrings", 3),
         ("YourPodsComplication/InfoPlist.xcstrings", 2),
@@ -206,19 +206,34 @@ final class LocalizationCatalogGuardTests: XCTestCase {
         }
 
         guard marked > 0 else {
+            // Unmarked arguments are consumed as 1, 2, 3 in written order. A sparse positional English form (a plural `one` that
+            // leaves out argument 1 and names only `%2$@ … %3$@`) must therefore be translated with explicit markers, or the
+            // time and the length shift down by one. The types alone cannot tell: they match.
+            let named = base.compactMap(positionalIndex(of:))
+            if !named.isEmpty, named != Array(1...named.count) {
+                out.append("translates a sparse positional English form (it names arguments \(named)) with no positional markers — unmarked arguments read as 1, 2, …. Use %n$@.")
+            }
             if mineTypes != baseTypes {
                 out.append("reorders arguments as \(mineTypes) where English supplies \(baseTypes), with no positional markers — the format reads the wrong argument off the stack. Use %1$@ / %2$@.")
             }
             return out
         }
 
+        // English's declared arguments, keyed by index: its own `%n$` when it has one, else its 1-based written
+        // position. A form that leaves out an earlier argument (a plural `one` such as "The moment is one
+        // highlight, %2$@ long.") declares a sparse set, so the lookup is by key, never by position in the list.
+        var englishTypes: [Int: String] = [:]
+        for (position, specifier) in base.enumerated() {
+            englishTypes[positionalIndex(of: specifier) ?? position + 1] = conversionType(of: specifier)
+        }
+        let declared = englishTypes.keys.sorted()
+
         for (specifier, index) in zip(mine, indices) {
             guard let index else { continue }
-            guard index >= 1, index <= base.count else {
-                out.append("\(specifier) refers to argument \(index) but English supplies \(base.count)")
+            guard let expected = englishTypes[index] else {
+                out.append("\(specifier) refers to argument \(index) but English supplies \(declared)")
                 continue
             }
-            let expected = baseTypes[index - 1]
             if conversionType(of: specifier) != expected {
                 out.append("\(specifier) is argument \(index), which English types as %\(expected)")
             }
@@ -444,9 +459,8 @@ final class LocalizationCatalogGuardTests: XCTestCase {
     /// here and a wristwatch three screens away. None of that is recoverable
     /// from the English string alone, which is all a translator sees.
     ///
-    /// Comments live in the catalog, not at the call site: a catalog-authored
-    /// comment was measured to survive a build untouched, so 900 of these were
-    /// written without changing a line of Swift.
+    /// Comments live in the catalog, not at the call site: a catalog-authored comment survives a build untouched, so 900 of
+    /// these were written without changing a line of Swift.
     func test_everyKeyCarriesATranslatorComment() throws {
         var uncommented: [String] = []
         var inspected = 0
@@ -482,24 +496,29 @@ final class LocalizationCatalogGuardTests: XCTestCase {
     /// Apple's HIG puts a question mark on a destructive alert title and an
     /// ellipsis on anything that opens further UI, so those pairs differ by
     /// design. The App Intents titles differ from their spoken-phrase
-    /// counterparts and belong to Phase C's Siri surface, not here.
+    /// counterparts and belong to the Siri surface, not here.
     static let allowedCaseVariants: [String: String] = [
         "delete all downloads": "button label vs. the alert title that confirms it, which HIG ends with '?'",
         "delete download": "button label vs. confirmation alert title",
         "delete profile": "button label vs. confirmation alert title",
+        "keep downloads": "button label vs. the unsubscribe dialog title 'Keep Downloads?', which HIG ends with '?'",
         "share": "menu verb vs. 'Share…', where HIG's ellipsis means a sheet follows",
+        "import podcasts": "the Settings › Data button and the Shortcuts action title vs. the Mac File menu item 'Import Podcasts…', where HIG's ellipsis means a file panel follows (the Mac's Settings row opens a panel too, but keeps the shared title)",
+        "export opml": "Settings › Data and Import/Export sheet button vs. the Mac File menu item 'Export OPML…', where HIG's ellipsis means a save panel follows",
         "move to group": "static label vs. 'Move to Group…', which opens a picker",
         "new group": "static label vs. 'New Group…', which opens a text field",
+        "add to playlist": "the sheet's title, the VoiceOver action's name and the Share menu item's spoken label vs. the menu item 'Add to Playlist…', where HIG's ellipsis means the sheet that picks the playlist follows",
         "skip forward 30 seconds": "VoiceOver label vs. the App Intent description, a sentence ending in a period",
         "username": "field label vs. 'username', the greyed sample value inside the field",
         "password": "field label vs. 'password', the greyed sample value inside the field — the same split as username",
-        "check for new episodes": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "pause playback": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "play my queue": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "resume playback": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "skip backward": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "skip forward": "App Intent title vs. spoken shortcut phrase — Phase C",
-        "stop playback": "App Intent title vs. spoken shortcut phrase — Phase C",
+        "no connection": "the offline banner's Title Case label vs. the reason after 'Failed:' on a download row, where every reason is sentence case ('Timed out', 'Needs a password')",
+        "check for new episodes": "App Intent title vs. spoken shortcut phrase",
+        "pause playback": "App Intent title vs. spoken shortcut phrase",
+        "play my queue": "App Intent title vs. spoken shortcut phrase",
+        "resume playback": "App Intent title vs. spoken shortcut phrase",
+        "skip backward": "App Intent title vs. spoken shortcut phrase",
+        "skip forward": "App Intent title vs. spoken shortcut phrase",
+        "stop playback": "App Intent title vs. spoken shortcut phrase",
     ]
 
     /// Two keys differing only by capitalization or trailing punctuation are
@@ -828,6 +847,53 @@ final class LocalizationCatalogGuardTests: XCTestCase {
     // A guard whose scanner cannot fire is not evidence. Each of these drives
     // the same static the real scan uses.
 
+    /// Per substitution name, the translation must bind the argument English binds, with English's specifier.
+    static func substitutionParityFailures(english: [String: Any], translated: [String: Any]) -> [String] {
+        var out: [String] = []
+        if Set(english.keys) != Set(translated.keys) {
+            out.append("substitution names \(translated.keys.sorted()) but English has \(english.keys.sorted())")
+        }
+        for name in english.keys.sorted() {
+            guard let base = english[name] as? [String: Any], let mine = translated[name] as? [String: Any] else { continue }
+            let (a, b) = (base["argNum"] as? Int, mine["argNum"] as? Int)
+            if a != b { out.append("\(name): argNum \(b.map(String.init) ?? "nil"), English \(a.map(String.init) ?? "nil")") }
+            let (fa, fb) = (base["formatSpecifier"] as? String, mine["formatSpecifier"] as? String)
+            if fa != fb { out.append("\(name): formatSpecifier \(fb ?? "nil"), English \(fa ?? "nil")") }
+        }
+        return out
+    }
+
+    /// `argNum` used to be checked only for being an Int, so a translation could read the wrong argument: every
+    /// non-English Library footer said "200 older hidden", and Spanish Siri swapped today and this week.
+    func test_everySubstitution_bindsTheArgumentEnglishBinds() throws {
+        var findings: [String] = []
+        var compared = 0
+        for catalog in LocalizationCatalogFixture.catalogs {
+            for (key, value) in LocalizationCatalogFixture.strings(in: try LocalizationCatalogFixture.load(catalog.path)) {
+                guard let localizations = (value as? [String: Any])?["localizations"] as? [String: [String: Any]],
+                      let english = localizations["en"]?["substitutions"] as? [String: Any] else { continue }
+                for (language, localization) in localizations.sorted(by: { $0.key < $1.key }) where language != "en" {
+                    compared += 1
+                    findings += Self.substitutionParityFailures(english: english,
+                                                                translated: localization["substitutions"] as? [String: Any] ?? [:])
+                        .map { "\(catalog.path) [\(language)] '\(key)': \($0)" }
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(compared, 25, "5 substitution keys × 5 languages when this was written — the walk is not reaching them")
+        XCTAssertTrue(findings.isEmpty, "A substitution reads a different argument than English:\n  " + findings.joined(separator: "\n  "))
+    }
+
+    func test_substitutionParityScanner_selfChecks() {
+        func sub(_ n: Int, _ f: String = "lld") -> [String: Any] { ["argNum": n, "formatSpecifier": f] }
+        XCTAssertTrue(Self.substitutionParityFailures(english: ["a": sub(1), "b": sub(2)], translated: ["b": sub(2), "a": sub(1)]).isEmpty,
+                      "file order is irrelevant; names and argNums match")
+        XCTAssertEqual(Self.substitutionParityFailures(english: ["older": sub(2)], translated: ["older": sub(1)]),
+                       ["older: argNum 1, English 2"])
+        XCTAssertFalse(Self.substitutionParityFailures(english: ["a": sub(1)], translated: ["a": sub(1, "@")]).isEmpty)
+        XCTAssertFalse(Self.substitutionParityFailures(english: ["a": sub(1)], translated: ["a": sub(1), "x": sub(2)]).isEmpty)
+    }
+
     func test_specifierScanner_selfChecks() {
         let cases: [(String, [String], String)] = [
             ("%@", ["%@"], "bare object specifier"),
@@ -906,6 +972,33 @@ final class LocalizationCatalogGuardTests: XCTestCase {
             ("%lld of %@", "%@ von %lld", true, "unmarked reorder swaps an Int and an object — the crash"),
             ("%@ of %@", "%3$@ von %1$@", true, "argument 3 does not exist"),
             ("%lld of %@", "%1$@ von %2$lld", true, "marker 1 is typed %lld in English, not %@"),
+        ]
+        for c in cases {
+            let failures = Self.parityFailures(english: c.english, translated: c.translated)
+            XCTAssertEqual(!failures.isEmpty, c.fails,
+                "parity(\(c.english.debugDescription) → \(c.translated.debugDescription)) — \(c.why)\n  got: \(failures)")
+        }
+    }
+
+    /// A plural `one` form may leave out the count, so English's own form declares a sparse
+    /// set of positional arguments. A translation is judged against the indices English names, not against
+    /// how many specifiers English has.
+    func test_parityScanner_acceptsSparsePositionalEnglish() {
+        let cases: [(english: String, translated: String, fails: Bool, why: String)] = [
+            ("The moment is one highlight, %2$@ long.", "Der Moment ist ein Highlight, %2$@ lang.", false,
+             "English names only argument 2; the translation keeps it"),
+            ("This topic across the episode: %2$@ of %3$@", "Dieses Thema in der Folge: %2$@ von %3$@", false,
+             "English names arguments 2 and 3; the translation keeps both"),
+            ("The moment is one highlight, %2$@ long.", "Der Moment ist ein Highlight, %1$@ lang.", true,
+             "English never names argument 1 in this form"),
+            ("The moment is one highlight, %2$@ long.", "Der Moment ist ein Highlight, %2$lld lang.", true,
+             "right index, wrong type"),
+            ("%2$@ and %3$lld", "%2$lld und %3$@", true,
+             "the same set of types, each on the wrong index: only the per-index type check sees it"),
+            ("%2$@ and %3$lld", "%3$lld und %2$@", false, "reordering the sparse indices is legal"),
+            ("This topic across the episode: %2$@ of %3$@", "Dieses Thema in der Folge: %@ von %@", true,
+             "unmarked arguments are read in written order, as 1 and 2: English's arguments are 2 and 3, so the time and the length shift"),
+            ("%1$@ of %2$@", "%@ von %@", false, "control: a dense positional English form still takes an unmarked translation"),
         ]
         for c in cases {
             let failures = Self.parityFailures(english: c.english, translated: c.translated)

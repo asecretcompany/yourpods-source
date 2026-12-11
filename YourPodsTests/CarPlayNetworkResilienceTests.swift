@@ -42,51 +42,49 @@ final class CarPlayNetworkResilienceTests: XCTestCase {
     }
     
     /// play() should work for hot resume (player already has content loaded)
-    func test_play_hotResume_worksWithoutURLResolution() {
+    ///
+    /// FIX: the original version of this test built
+    /// a bare `AudioManager()` with NO loaded `AVPlayerItem`, set `currentItem` directly,
+    /// called `play()`, and asserted only `errorMessage == nil`. That is structurally
+    /// identical to `test_carPlayPlayHandler_shouldCallPlay_notPlayEpisode` directly
+    /// above — which even says so in its own comment — so it passed whether or not the
+    /// hot-resume branch ever ran. `play()`'s hot-resume branch
+    /// (`player.currentItem != nil`, AudioManager.swift :1067's `else`) had NO coverage
+    /// at all.
+    ///
+    /// This version loads a REAL `AVPlayerItem` into the engine first (`autoPlay: false`,
+    /// so `play()` is never implicitly invoked during setup) — that is what actually
+    /// makes `player.currentItem != nil` true for the branch under test.
+    /// `positionSeconds: 0` keeps that load from ever reaching `await player.seek` — a
+    /// recorded hazard against an asset that can never resolve — which this test has no
+    /// reason to exercise at all.
+    func test_play_hotResume_worksWithoutURLResolution() async {
         let manager = AudioManager()
-        
+
         let item = QueueItem(
             id: "hot-ep", title: "Hot Episode", podcastTitle: "Test Pod",
             audioUrl: "https://example.com/episode.mp3", artworkUrl: nil,
-            durationSeconds: 300, positionSeconds: 60,
+            durationSeconds: 300, positionSeconds: 0,
             podcastUrl: "https://example.com/feed", pubDate: nil
         )
-        manager.currentItem = item
-        
-        // play() should not crash and should attempt to resume
+
+        // Load the item into the real AVQueuePlayer without starting playback, so the
+        // subsequent play() below is genuinely a hot resume, not a cold-start bootstrap.
+        await manager.playEpisode(item, autoPlay: false)
+        XCTAssertNotNil(manager.testablePlayerItemUrl,
+                        "precondition: the engine must hold a real item for this to be hot resume, not cold-start")
+
         manager.play()
-        
-        // Verify no error was set (play() shouldn't trigger URL resolution errors)
+
+        // Hot resume (player.currentItem != nil) takes the synchronous
+        // startPlayerAtCurrentRate() path and sets isPlaying immediately; cold-start
+        // instead kicks an unstructured Task and returns with isPlaying still false.
+        // This is the distinction the old assertion (errorMessage == nil alone) could
+        // not tell apart from the cold-start test directly above.
+        XCTAssertTrue(manager.isPlaying,
+                     "hot resume must start playback synchronously, without routing back through playEpisode")
         XCTAssertNil(manager.errorMessage,
                      "play() should not produce an error for hot resume")
-    }
-    
-    // MARK: - CarPlay Dependency Race
-    
-    /// Verifies that CarPlayService gracefully handles nil dependencies.
-    /// The updateContent() method should guard against nil without crashing.
-    func test_carPlayUpdateContent_guardsNilDependencies() {
-        let service = CarPlayService.shared
-        
-        // Clear dependencies to simulate race condition
-        let savedPodcastManager = service.podcastManager
-        let savedPlayerManager = service.playerManager
-        let savedAudioManager = service.audioManager
-        
-        service.podcastManager = nil
-        service.playerManager = nil
-        service.audioManager = nil
-        
-        // scheduleUpdate should not crash when dependencies are nil
-        service.scheduleUpdate()
-        
-        // Restore dependencies
-        service.podcastManager = savedPodcastManager
-        service.playerManager = savedPlayerManager
-        service.audioManager = savedAudioManager
-        
-        // If we got here without a crash, the guard works
-        XCTAssertTrue(true, "scheduleUpdate() should not crash with nil dependencies")
     }
     
     // MARK: - Offline Banner Auto-Dismissal

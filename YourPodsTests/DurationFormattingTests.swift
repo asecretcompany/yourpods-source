@@ -36,6 +36,27 @@ final class DurationFormattingTests: XCTestCase {
         XCTAssertEqual(DurationFormatting.timestamp(-3600), "0:00")
     }
 
+    /// A finite value too large for `Int` trapped in `Int(...)`: a typo of nineteen digits in the note editor killed the app.
+    /// The clamp is `Int32.max` so it also holds on the Watch (arm64_32), where `Int` is 32 bits and `Int(1e10)` traps.
+    /// Normal output is pinned by `test_timestamp_matchesTheFormatterItReplaces`.
+    func test_timestamp_survivesAFiniteValueTooLargeForInt() {
+        let ceiling = DurationFormatting.timestamp(Double(Int32.max))
+        XCTAssertEqual(ceiling, "596523:14:07", "values up to the clamp read as before")
+        for input in [1e19, Double.greatestFiniteMagnitude, Double(Int.max), 1e16, 1e15, 1e10, Double(Int32.max) + 1] {
+            XCTAssertEqual(DurationFormatting.timestamp(input), ceiling, "timestamp(\(input)) clamps instead of trapping")
+        }
+    }
+
+    /// `compact` clamps the same way: a feed's `itunes:duration` is untrusted input to `Int(_:)`.
+    func test_compact_survivesAFiniteValueTooLargeForInt() {
+        let ceiling = DurationFormatting.compact(Double(Int32.max))
+        // The hours are localized with a grouping separator ("596,523h"), so compare the digits and letters.
+        XCTAssertEqual(ceiling.filter { $0.isNumber || $0.isLetter || $0 == " " }, "596523h 14m")
+        for input in [1e19, Double.greatestFiniteMagnitude, Double(Int.max), 1e10, Double(Int32.max) + 1] {
+            XCTAssertEqual(DurationFormatting.compact(input), ceiling, "compact(\(input)) clamps instead of trapping")
+        }
+    }
+
     /// EDGE: `.infinity` and `.nan` reach this from `AVPlayer` durations on a
     /// stalled stream. `Int(TimeInterval.nan)` traps, so the guard must be in
     /// the formatter, not at the call sites.
@@ -257,5 +278,25 @@ final class DurationFormattingTests: XCTestCase {
         let spoken = DurationFormatting.spokenSpeed(1.25, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(spoken, "1.25 times")
         XCTAssertFalse(spoken.contains("×"), "the multiplication sign does not belong in a spoken label")
+    }
+
+    /// UTIL-14 (audit 14.12): the shared formatter renders exactly what a fresh full-style one does.
+    func test_relative_matchesAFreshFullStyleFormatter() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let fresh = RelativeDateTimeFormatter(); fresh.unitsStyle = .full
+        let offsets: [TimeInterval] = [-90, -3_600, -3 * 86_400, 7_200]
+        for offset in offsets {
+            let date = now.addingTimeInterval(offset)
+            XCTAssertEqual(DurationFormatting.relative(date, to: now), fresh.localizedString(for: date, relativeTo: now))
+        }
+    }
+
+    /// The cached relative formatter follows the user's locale and calendar as they change, not the ones
+    /// in effect at first use.
+    func test_relative_cachedFormatterFollowsTheCurrentLocaleAndCalendar() {
+        _ = DurationFormatting.relative(Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 60))
+        let (locale, calendar) = DurationFormatting.relativeFormatter.withLockUnchecked { ($0.locale, $0.calendar) }
+        XCTAssertEqual(locale, Locale.autoupdatingCurrent)
+        XCTAssertEqual(calendar, Calendar.autoupdatingCurrent)
     }
 }

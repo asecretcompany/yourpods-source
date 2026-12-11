@@ -42,8 +42,10 @@ final class OfflineBannerLogicTests: XCTestCase {
     
     func test_offlineBanner_visibleInVaultModeWhenStreamingError() {
         // Even in Vault Mode, playback errors should be shown
+        // `shouldShowPlaybackError` tests non-nil and non-empty, so the wording
+        // is immaterial here — the real copy stands in for "a playback error".
         let shouldShow = OfflineBannerLogic.shouldShowPlaybackError(
-            errorMessage: "Playback failed. Check your connection.",
+            errorMessage: PlaybackErrorCopy.playbackFailed,
             isVaultMode: true
         )
         
@@ -63,7 +65,7 @@ final class OfflineBannerLogicTests: XCTestCase {
     
     func test_playbackError_visibleWhenErrorSet() {
         let shouldShow = OfflineBannerLogic.shouldShowPlaybackError(
-            errorMessage: "Playback failed. Check your connection.",
+            errorMessage: PlaybackErrorCopy.playbackFailed,
             isVaultMode: false
         )
         

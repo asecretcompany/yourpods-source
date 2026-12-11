@@ -1,0 +1,8 @@
+{
+  "fixture": "translations-episode-response.json",
+  "source": "yourpods-pro commit ceb312c09ba7ae025af6b2369c56a7786365bb39 docs/sync-contract/fixtures/translations-episode-response.json, vendored byte for byte (sha256 7a9d5b9dddf9b65cd16af6799862e6125d52c87e52f66b8e3bf96dcf046dd8dc, 2490 bytes, git blob c7841ba074a4fd36a676d9b3b44229fe06eff3ab)",
+  "server_main_commit_checked": "ceb312c09ba7ae025af6b2369c56a7786365bb39",
+  "server_commit_that_last_changed_the_fixture": "df43f8cf60d9e746071c08c4a8a63550ca6a0cab",
+  "server_commit_that_added_the_fixture": "df43f8cf60d9e746071c08c4a8a63550ca6a0cab",
+  "used_by": "TranslationsFixtureWireTests.test_episodeResponse_decodes_aFullTranslation_andATranscriptWithItsCues"
+}

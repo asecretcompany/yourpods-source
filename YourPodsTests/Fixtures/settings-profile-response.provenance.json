@@ -1,0 +1,7 @@
+{
+  "fixture": "settings-profile-response.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/settings-profile-response.json, vendored byte for byte (sha256 3fa00ce76cff3bb4c407d20267680fa2556bffaa4f0af533eeda28677e771353, 228 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "3c7edf6ce218ff2623d6219bf36c6d46843471ec",
+  "used_by": "ServerRequestFixtureTests.test_settingsProfileResponse_decodesIntoTheProfileSettings"
+}

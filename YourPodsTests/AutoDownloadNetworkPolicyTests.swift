@@ -120,94 +120,34 @@ final class AutoDownloadNetworkPolicyTests: XCTestCase {
         XCTAssertEqual(settings.autoDownloadNetworkPolicy, .wifiAndCellular)
     }
     
-    // MARK: - PodcastManager.isAutoDownloadAllowed Integration
-    
-    func test_isAutoDownloadAllowed_blocksOnCellular_whenWiFiOnly() {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
+    // MARK: - PodcastManager.autoDownloadRoute Integration
+
+    /// Automatic downloads under each policy and network.
+    /// Wi-Fi Only no longer skips on cellular: it queues for Wi-Fi.
+    func test_autoDownloadRoute_coversPolicyTimesNetwork() throws {
+        let container = try ModelContainer(for: Podcast.self, Episode.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let manager = PodcastManager(modelContext: container.mainContext)
-        
-        let mockNetwork = MockNetworkMonitor(isExpensive: true)
-        manager.networkMonitor = mockNetwork
-        
-        let defaults = UserDefaults(suiteName: "test-adnp-wifi-only-cellular")!
-        defaults.removePersistentDomain(forName: "test-adnp-wifi-only-cellular")
-        let settings = SettingsManager(defaults: defaults)
-        settings.autoDownloadNetworkPolicy = .wifiOnly
-        
-        XCTAssertFalse(manager.isAutoDownloadAllowed(settingsManager: settings),
-                       "Wi-Fi Only policy should block downloads on cellular (expensive) network")
-    }
-    
-    func test_isAutoDownloadAllowed_allowsOnWiFi_whenWiFiOnly() {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
-        let manager = PodcastManager(modelContext: container.mainContext)
-        
-        let mockNetwork = MockNetworkMonitor(isExpensive: false)
-        manager.networkMonitor = mockNetwork
-        
-        let defaults = UserDefaults(suiteName: "test-adnp-wifi-only-wifi")!
-        defaults.removePersistentDomain(forName: "test-adnp-wifi-only-wifi")
-        let settings = SettingsManager(defaults: defaults)
-        settings.autoDownloadNetworkPolicy = .wifiOnly
-        
-        XCTAssertTrue(manager.isAutoDownloadAllowed(settingsManager: settings),
-                      "Wi-Fi Only policy should allow downloads on Wi-Fi (non-expensive) network")
-    }
-    
-    func test_isAutoDownloadAllowed_blocksOnWiFi_whenCellularOnly() {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
-        let manager = PodcastManager(modelContext: container.mainContext)
-        
-        let mockNetwork = MockNetworkMonitor(isExpensive: false)
-        manager.networkMonitor = mockNetwork
-        
-        let defaults = UserDefaults(suiteName: "test-adnp-cellular-only-wifi")!
-        defaults.removePersistentDomain(forName: "test-adnp-cellular-only-wifi")
-        let settings = SettingsManager(defaults: defaults)
-        settings.autoDownloadNetworkPolicy = .cellularOnly
-        
-        XCTAssertFalse(manager.isAutoDownloadAllowed(settingsManager: settings),
-                       "Cellular Only policy should block downloads on Wi-Fi (non-expensive) network")
-    }
-    
-    func test_isAutoDownloadAllowed_allowsOnCellular_whenCellularOnly() {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
-        let manager = PodcastManager(modelContext: container.mainContext)
-        
-        let mockNetwork = MockNetworkMonitor(isExpensive: true)
-        manager.networkMonitor = mockNetwork
-        
-        let defaults = UserDefaults(suiteName: "test-adnp-cellular-only-cellular")!
-        defaults.removePersistentDomain(forName: "test-adnp-cellular-only-cellular")
-        let settings = SettingsManager(defaults: defaults)
-        settings.autoDownloadNetworkPolicy = .cellularOnly
-        
-        XCTAssertTrue(manager.isAutoDownloadAllowed(settingsManager: settings),
-                      "Cellular Only policy should allow downloads on cellular (expensive) network")
-    }
-    
-    func test_isAutoDownloadAllowed_alwaysAllows_whenWiFiAndCellular() {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
-        let manager = PodcastManager(modelContext: container.mainContext)
-        
-        let defaults = UserDefaults(suiteName: "test-adnp-both")!
-        defaults.removePersistentDomain(forName: "test-adnp-both")
-        let settings = SettingsManager(defaults: defaults)
-        settings.autoDownloadNetworkPolicy = .wifiAndCellular
-        
-        // Should allow on Wi-Fi
-        manager.networkMonitor = MockNetworkMonitor(isExpensive: false)
-        XCTAssertTrue(manager.isAutoDownloadAllowed(settingsManager: settings),
-                      "Wi-Fi & Cellular should allow downloads on Wi-Fi")
-        
-        // Should also allow on cellular
-        manager.networkMonitor = MockNetworkMonitor(isExpensive: true)
-        XCTAssertTrue(manager.isAutoDownloadAllowed(settingsManager: settings),
-                      "Wi-Fi & Cellular should allow downloads on cellular")
+        let cases: [(AutoDownloadNetworkPolicy, MockNetworkMonitor?, DownloadRoute)] = [
+            (.wifiOnly, MockNetworkMonitor(isExpensive: true), .start(cellularAllowed: false)),
+            (.wifiOnly, MockNetworkMonitor(isExpensive: false), .start(cellularAllowed: false)),
+            (.cellularOnly, MockNetworkMonitor(isExpensive: false), .skip),
+            (.cellularOnly, MockNetworkMonitor(isExpensive: true), .start(cellularAllowed: true)),
+            (.wifiAndCellular, MockNetworkMonitor(isExpensive: false), .start(cellularAllowed: true)),
+            (.wifiAndCellular, MockNetworkMonitor(isExpensive: true), .start(cellularAllowed: true)),
+            (.wifiOnly, nil, .start(cellularAllowed: true)),   // no monitor: the old safety fallback
+        ]
+        for (index, (policy, monitor, expected)) in cases.enumerated() {
+            let suite = "test-adnp-route-\(index)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defaults.removePersistentDomain(forName: suite)
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsManager(defaults: defaults)
+            settings.autoDownloadNetworkPolicy = policy
+            manager.networkMonitor = monitor
+
+            XCTAssertEqual(manager.autoDownloadRoute(settingsManager: settings), expected,
+                           "case \(index): \(policy)")
+        }
     }
 }

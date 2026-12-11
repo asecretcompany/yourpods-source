@@ -95,7 +95,7 @@ final class NotesIntegrationTests: XCTestCase {
     func test_exportPerEpisodeFiles_excludesDeleted() {
         let kept = makeAnnotation(noteText: "Kept")
         let deleted = makeAnnotation(noteText: "Deleted")
-        deleted.deleted = true
+        deleted.isSoftDeleted = true
         let files = NotesExportService.exportPerEpisodeFiles(annotations: [kept, deleted])
         XCTAssertEqual(files.count, 1)
         XCTAssertFalse(files.first!.content.contains("Deleted"))

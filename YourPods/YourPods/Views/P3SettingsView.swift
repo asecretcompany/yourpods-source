@@ -3,8 +3,13 @@ import SwiftUI
 /// P3 — Privacy Preserving Playback settings screen.
 ///
 /// Dedicated screen accessible from Settings → Playback → P3.
-/// Provides the global P3 toggle with detailed explanations of what it does.
-/// P3 targets download/listener tracking redirects only — it is not an ad blocker.
+/// Provides the global P3 toggle with detailed explanations of what it does:
+/// stripping known download/listener tracking redirects from episode URLs.
+///
+/// Nothing here may claim P3 removes or bypasses advertising. `TrackingURLStripper`
+/// deliberately does not handle Dynamic Ad Insertion — stitched ads live inside the
+/// audio served from the same host, so there is no URL to rewrite. P3 is a privacy
+/// tool, not an ad-blocker, and this screen is where that promise gets made.
 struct P3SettingsView: View {
     @Environment(SettingsManager.self) private var settings
     @State private var showP3EnabledAlert = false
@@ -31,6 +36,13 @@ struct P3SettingsView: View {
                     detail: "Many podcast analytics services track when you download or stream an episode. P3 bypasses these trackers."
                 )
                 
+                // NOTE: there was a "Bypasses Dynamic Ad Insertion" row here, claiming P3
+                // "attempts to bypass this to deliver the raw episode audio". It was false —
+                // see `TrackingURLStripper`, which does not handle DAI by design because
+                // stitched ads are baked into the audio, not reachable through the URL.
+                // Do not add it back, and do not add any other advertising claim to this
+                // screen: it is read at the moment the user decides to switch P3 on.
+
                 InfoRow(
                     icon: "network.slash",
                     title: "No Network to Trackers",
@@ -43,12 +55,6 @@ struct P3SettingsView: View {
             // MARK: - Good to Know
             Section {
                 InfoRow(
-                    icon: "speaker.wave.2.bubble",
-                    title: "Not an Ad Blocker",
-                    detail: "P3 removes tracking redirects, not ads. Many podcasts stitch ads directly into the audio file, and P3 does not change that."
-                )
-
-                InfoRow(
                     icon: "exclamationmark.triangle",
                     title: "Some Podcasts May Not Play",
                     detail: "If P3 causes playback issues, you'll see a notification with a link to turn it off for that specific podcast. You can override P3 per-podcast in Library → Podcast → Settings."
@@ -60,32 +66,43 @@ struct P3SettingsView: View {
                     detail: "Podcast creators use download tracking to measure their audience, which affects their ad revenue. Consider turning P3 off for podcasts you want to support."
                 )
                 
+                #if os(macOS)
+                InfoRow(
+                    icon: "slider.horizontal.3",
+                    title: "Per-Podcast Control",
+                    detail: "You can override this global setting for individual podcasts. Go to Library → click a podcast → Settings → Privacy to enable or disable P3 for specific shows."
+                )
+                #else
                 InfoRow(
                     icon: "slider.horizontal.3",
                     title: "Per-Podcast Control",
                     detail: "You can override this global setting for individual podcasts. Go to Library → tap a podcast → Settings → Privacy to enable or disable P3 for specific shows."
                 )
+                #endif
             } header: {
                 Text("Good to Know")
             }
             
             // MARK: - Learn More
             Section {
-                Link(destination: URL(string: "https://yourpods.app/p3")!) {
-                    HStack {
-                        Label("Learn More", systemImage: "safari")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                if let learnMoreURL = URL(string: "https://yourpods.app/p3") {
+                    Link(destination: learnMoreURL) {
+                        HStack {
+                            Label("Learn More", systemImage: "safari")
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .accessibilityHint("Opens yourpods.app/p3 in Safari")
                 }
-                .accessibilityHint("Opens yourpods.app/p3 in Safari")
             } footer: {
                 Text("Visit yourpods.app/p3 for a detailed explanation of how P3 works and why we built it.")
             }
         }
         .formStyle(.grouped)
+        .miniPlayerScrollInset()
         .navigationTitle("P3")
         #if os(iOS)
         .inlineNavigationBarTitle()

@@ -48,20 +48,11 @@ final class UncompletePlaybackClientTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    private final class StubAuthProvider: AuthProvider, @unchecked Sendable {
-        var isAuthenticated: Bool { true }
-        var currentUserEmail: String? { "test@example.com" }
-        func signIn(email: String, password: String) async throws -> String { "stub-token" }
-        func createUser(email: String, password: String) async throws -> String { "stub-token" }
-        func getValidToken() async throws -> String { "stub-token" }
-        func signOut() async {}
-    }
-
     private var session: URLSession!
     private var client: YourPodsProClient!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         MockURLProtocol.requestedPaths = []
         MockURLProtocol.requestedMethods = []
         MockURLProtocol.requestBodies = []
@@ -75,13 +66,13 @@ final class UncompletePlaybackClientTests: XCTestCase {
         )
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         MockURLProtocol.requestedPaths = []
         MockURLProtocol.requestedMethods = []
         MockURLProtocol.requestBodies = []
         session = nil
         client = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Tests

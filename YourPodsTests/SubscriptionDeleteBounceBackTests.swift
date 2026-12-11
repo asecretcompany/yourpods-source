@@ -20,22 +20,26 @@ final class SubscriptionDeleteBounceBackTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-delete-bounceback"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
         context = container.mainContext
+        // A mock remote client needs a coherent saved binding, just like the app's client.
+        let profile = ServerProfile(id: testProfileId, name: "Delete bounce-back test",
+            baseUrl: "https://sync.example.test", username: "test", deviceId: "test-device", profileType: .gpodder)
+        UserDefaults.standard.set(try JSONEncoder().encode([profile]), forKey: "serverProfiles")
         UserDefaults.standard.set(testProfileId, forKey: "activeProfileId")
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -43,6 +47,8 @@ final class SubscriptionDeleteBounceBackTests: XCTestCase {
             "activeProfileId",
             "subscriptionUrls_\(testProfileId)",
             "lastSubscriptionSync_\(testProfileId)",
+            "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "serverProfiles",
@@ -68,7 +74,8 @@ final class SubscriptionDeleteBounceBackTests: XCTestCase {
         let mockClient = MockSyncClientForDeletion()
         manager.setSyncClient(mockClient, deviceId: "test-device")
 
-        await manager.removeSubscription(podcast)
+        let removed = await manager.removeSubscription(podcast)
+        XCTAssertTrue(removed)
 
         let pending = manager.pendingSubscriptionRemovals()
         XCTAssertTrue(pending.contains(url),
@@ -80,13 +87,53 @@ final class SubscriptionDeleteBounceBackTests: XCTestCase {
         let podcast = insertPodcast(url: url)
         let mockClient = MockSyncClientForDeletion()
         manager.setSyncClient(mockClient, deviceId: "test-device")
-        await manager.removeSubscription(podcast)
+        let removed = await manager.removeSubscription(podcast)
+        XCTAssertTrue(removed)
 
         let manager2 = PodcastManager(modelContext: context)
 
         let pending = manager2.pendingSubscriptionRemovals()
         XCTAssertTrue(pending.contains(url),
                       "Pending removals must be persisted so they survive app restarts")
+    }
+
+    /// Audit 04.1: only a sync's Step 5c cleared a pending removal, so a show re-subscribed before the next sync was
+    /// removed from the server by that sync's Step 1, after its own add had landed.
+    func test_resubscribeBeforeTheNextSync_withdrawsTheStaleRemoval() async throws {
+        let url = "https://example.com/resubscribed-before-sync"
+        manager = PodcastManager(modelContext: context, feedFetcher: ScriptedFeedFetcher())
+        let podcast = insertPodcast(url: url)
+        let mockClient = MockSyncClientForDeletion()
+        manager.setSyncClient(mockClient, deviceId: "test-device")
+
+        let removed = await manager.removeSubscription(podcast)
+        XCTAssertTrue(removed, "precondition: the unsubscribe was not refused")
+        try await manager.addSubscription(url: url)
+        XCTAssertTrue(manager.subscriptions.contains { $0.url == url }, "precondition: re-subscribed")
+
+        XCTAssertFalse(manager.pendingSubscriptionRemovals().contains(url),
+                       "re-subscribing withdraws the removal the unsubscribe left pending")
+        await mockClient.setServerSubscriptions([url])
+        _ = try await manager.syncSubscriptions()
+        let removals = await mockClient.pushedRemovals
+        XCTAssertEqual(removals, [url], "only the unsubscribe's own push: the sync must not remove the re-added show")
+    }
+
+    /// Audit 04.1, the stored-row branch: a row the store still holds (another profile's, or one a sync disassociated)
+    /// is re-subscribed without a fetch, and the removal still owed is withdrawn there too.
+    func test_resubscribeToAStoredRow_withdrawsTheStaleRemoval() async throws {
+        let url = "https://example.com/resubscribed-stored-row"
+        manager = PodcastManager(modelContext: context, feedFetcher: ScriptedFeedFetcher())
+        insertPodcast(url: "https://example.com/kept-so-the-library-is-not-empty")
+        context.insert(Podcast(url: url, title: "Stored, not in this library"))
+        try context.save()
+        manager.addPendingSubscriptionRemoval(url)
+
+        try await manager.addSubscription(url: url)
+
+        XCTAssertTrue(manager.subscriptions.contains { $0.url == url }, "precondition: re-subscribed")
+        XCTAssertFalse(manager.pendingSubscriptionRemovals().contains(url),
+                       "re-subscribing to a stored row withdraws the removal the unsubscribe left pending")
     }
 
     // MARK: - Push-First + Bounce-Back Prevention
@@ -242,6 +289,48 @@ final class SubscriptionDeleteBounceBackTests: XCTestCase {
         let adds = await mockClient.pushedAdds
         XCTAssertTrue(adds.contains(newLocalUrl),
                       "Pending local add must be pushed to server during sync.")
+    }
+
+    // MARK: - Unsubscribing clears the show's pending add
+
+    /// A pending add is an instruction to push the URL on the next sync. Unsubscribing before that sync has to retract it,
+    /// or Step 5a sends the show to the server as an add right behind the removal, and the unsubscribe is undone. The
+    /// importer widens the window from the single add's own push to "until the end-of-import sync".
+    /// - the removal's own push succeeds;
+    /// - it fails (offline), and Step 1 of the next sync retries it;
+    /// - Vault: no sync client, so the add would otherwise wait for a later sign-in to send a show the listener dropped.
+    func test_removeSubscription_clearsItsPendingAdd_soTheNextSyncNeverPushesIt() async throws {
+        let rows: [(name: String, hasClient: Bool, removalPushFails: Bool)] = [
+            ("the removal push succeeds", true, false),
+            ("the removal push fails and the next sync retries it", true, true),
+            ("Vault, no sync client", false, false),
+        ]
+        for (index, row) in rows.enumerated() {
+            let url = "https://example.com/unsubscribed-before-the-sync-\(index)"
+            let podcast = insertPodcast(url: url)
+            manager.addPendingSubscriptionAdd(url)
+            let mockClient = MockSyncClientForDeletion()
+            if row.hasClient {
+                await mockClient.setFailPush(row.removalPushFails)
+                manager.setSyncClient(mockClient, deviceId: "test-device")
+            } else {
+                manager.setSyncClient(nil, deviceId: "test-device")
+            }
+
+            let removed = await manager.removeSubscription(podcast)
+            XCTAssertTrue(removed, row.name)
+
+            XCTAssertFalse(manager.pendingSubscriptionAdds().contains(url),
+                           "[\(row.name)] unsubscribing retracts the show's pending add")
+            guard row.hasClient else { continue }
+            await mockClient.setFailPush(false)
+            _ = try await manager.syncSubscriptions()
+
+            let adds = await mockClient.pushedAdds
+            XCTAssertFalse(adds.contains(url), "[\(row.name)] the sync does not push the unsubscribed show back as an add")
+            let removals = await mockClient.pushedRemovals
+            XCTAssertTrue(removals.contains(url), "[\(row.name)] precondition: the removal reached the server")
+        }
     }
 }
 

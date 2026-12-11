@@ -62,12 +62,8 @@ final class RawWriteVerdictTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         
         let storeURL = tempDir.appendingPathComponent("default.store")
-        let schema = Schema([Podcast.self, Episode.self])
-        let config = ModelConfiguration(schema: schema, url: storeURL)
         
-        try autoreleasepool {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            let ctx = container.mainContext
+        try ReleasedSwiftDataStore.create(at: storeURL) { ctx in
             let probe = Podcast(url: "__write_verdict_locked__", title: "Test")
             ctx.insert(probe)
             try ctx.save()

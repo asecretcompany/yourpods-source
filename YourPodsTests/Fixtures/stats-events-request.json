@@ -1,0 +1,64 @@
+{
+  "endpoint": "POST /api/yourpods/stats/events",
+  "contract": "ios-api-v2.md §7 (stats are write-only telemetry, outside SYNC_CONTRACT)",
+  "note": "legacySnake is the literal wire of the iOS 26.8 App Store build: a bare array encoded with .convertToSnakeCase, whose dedup UUID is named `id` rather than `client_uuid`, and which sends no actually_played — so canonical omits actuallyPlayed to describe the same request. Until 2026-09-22 this endpoint read camelCase only, so every 26.8 event decoded with an empty eventType and every 26.8 batch was rejected `no valid events`. `timestamp` is spelled the same in both casings: it is when the client CREATED the event (a listen segment's close, a skip's moment), and the server stores it as the event time so a batch that waited in a buffer still lands on the right day. The two bodies carry DIFFERENT UUIDs only because the dedup index on client_uuid is global across users — identical UUIDs would make the second post a silent duplicate of the first — so the guard compares whether a UUID landed, not its value. The `id` alias is a stopgap for 26.8 installs; remove it once 26.8 has aged out (the iOS 26.10 timeframe).",
+  "canonical": [
+    {
+      "clientUuid": "6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+      "timestamp": "2026-09-20T14:03:11.482Z",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+      "episodeGuid": "ep-42-guid",
+      "eventType": "listen",
+      "fromPosSec": 12.5,
+      "toPosSec": 130.2,
+      "durationSec": 58.7,
+      "contentSec": 117.7,
+      "speed": 2.0,
+      "deviceId": "yourpods-ios"
+    },
+    {
+      "clientUuid": "7A2B3C4D-5E6F-4B7C-9D8E-0F1A2B3C4D5E",
+      "timestamp": "2026-09-20T14:03:40.001Z",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+      "eventType": "skip_manual",
+      "fromPosSec": 130.2,
+      "toPosSec": 160.2,
+      "durationSec": 0,
+      "contentSec": 30.0,
+      "speed": 1.0,
+      "deviceId": "yourpods-ios"
+    }
+  ],
+  "legacySnake": [
+    {
+      "id": "8C3D4E5F-6A7B-4C8D-9E0F-1A2B3C4D5E6F",
+      "timestamp": "2026-09-20T14:03:11.482Z",
+      "podcast_url": "https://feeds.example.com/show.xml",
+      "episode_url": "https://cdn.example.com/ep-42.mp3",
+      "episode_guid": "ep-42-guid",
+      "event_type": "listen",
+      "from_pos_sec": 12.5,
+      "to_pos_sec": 130.2,
+      "duration_sec": 58.7,
+      "content_sec": 117.7,
+      "speed": 2.0,
+      "device_id": "yourpods-ios"
+    },
+    {
+      "id": "9D4E5F6A-7B8C-4D9E-8F0A-1B2C3D4E5F6A",
+      "timestamp": "2026-09-20T14:03:40.001Z",
+      "podcast_url": "https://feeds.example.com/show.xml",
+      "episode_url": "https://cdn.example.com/ep-42.mp3",
+      "episode_guid": null,
+      "event_type": "skip_manual",
+      "from_pos_sec": 130.2,
+      "to_pos_sec": 160.2,
+      "duration_sec": 0,
+      "content_sec": 30.0,
+      "speed": 1.0,
+      "device_id": "yourpods-ios"
+    }
+  ]
+}

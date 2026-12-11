@@ -1,0 +1,22 @@
+{
+  "salesOpen": true,
+  "appStoreSalesOpen": false,
+  "appStoreSandboxOk": false,
+  "priceCents": 999,
+  "allowance": 1800,
+  "hoursPerMonth": 27,
+  "episodesPerMonth": 27,
+  "trial": { "eligible": false, "days": 7, "allowance": 200, "hours": 3, "episodes": 3 },
+  "proVia": "other",
+  "subscription": {
+    "status": "trialing",
+    "trialEndsAt": "2026-10-10T12:00:00Z",
+    "renewsAt": "2026-10-10T12:00:00Z",
+    "cancelAtPeriodEnd": false,
+    "switchToProAt": null,
+    "proFirstChargeAt": null,
+    "via": "stripe",
+    "manageUrl": "https://account.yourpods.app/#ultra"
+  },
+  "keptProUntil": null
+}

@@ -28,8 +28,8 @@ enum AppURLs {
 /// Centralized account type description strings aligned with the public
 /// website copy at https://yourpods.app/account-types/
 ///
-/// Used by OnboardingView, AboutSyncView, and ProfileSelectionView to ensure
-/// consistent messaging across the app.
+/// Used by AboutSyncView, so the in-app explanation matches the website. (Onboarding, Add Account and Connect to Sync
+/// use `SyncChoiceCopy` now.)
 ///
 /// Copy fields are `LocalizedStringResource` (English-as-key) so they render
 /// through the string catalog. Rendering them with `Text(_:)` localizes; where

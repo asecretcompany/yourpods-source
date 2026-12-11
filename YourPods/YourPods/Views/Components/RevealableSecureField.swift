@@ -52,6 +52,7 @@ struct RevealableSecureField: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isRevealed ? "Hide password" : "Show password")
+            .macTooltip(isRevealed ? "Hide password" : "Show password")
         }
     }
 }

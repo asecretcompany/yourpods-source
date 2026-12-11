@@ -75,8 +75,8 @@ final class LivePathChurnTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-live-path-churn"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -85,10 +85,10 @@ final class LivePathChurnTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil; context = nil; container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -181,7 +181,7 @@ final class LivePathChurnTests: XCTestCase {
         // fails loudly here instead of letting the second-apply assertion
         // trivially (and falsely) pass with an unmatched 0.
         let firstApplyDirty = await dirtyRowCount(url: url, guid: "live-churn-ep1") {
-            _ = await manager.syncStore.applyFeedResults([feed])
+            _ = await manager.syncStore.applyFeedResults([feed], discoveryOwner: "test-feed-discoveries")
         }
         manager.reconcileAfterBackgroundWrites()
         XCTAssertGreaterThan(firstApplyDirty, 0,
@@ -190,7 +190,7 @@ final class LivePathChurnTests: XCTestCase {
 
         // Re-apply the IDENTICAL feed. The live path must write nothing.
         let dirty = await dirtyRowCount(url: url, guid: "live-churn-ep1") {
-            _ = await manager.syncStore.applyFeedResults([feed])
+            _ = await manager.syncStore.applyFeedResults([feed], discoveryOwner: "test-feed-discoveries")
         }
 
         XCTAssertEqual(dirty, 0,
@@ -202,9 +202,9 @@ final class LivePathChurnTests: XCTestCase {
         let url = "https://example.com/live-churn-changed"
         insertPodcast(url: url)
 
-        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url, episodeNumber: 5)])
+        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url, episodeNumber: 5)], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
-        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url, episodeNumber: 6)])
+        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url, episodeNumber: 6)], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(manager.episodes(withGuids: ["live-churn-ep1"]).first?.episodeNumber, 6,
@@ -217,7 +217,7 @@ final class LivePathChurnTests: XCTestCase {
         let url = "https://example.com/live-feeditemindex"
         insertPodcast(url: url)
 
-        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url)])
+        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url)], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(manager.episodes(withGuids: ["live-churn-ep1"]).first?.feedItemIndex, 2,
@@ -230,14 +230,14 @@ final class LivePathChurnTests: XCTestCase {
         let url = "https://example.com/live-reorder"
         insertPodcast(url: url)
 
-        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url)])
+        _ = await manager.syncStore.applyFeedResults([makeFeed(url: url)], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         var moved = ParsedEpisode(guid: "live-churn-ep1", title: "Ep 1", audioUrl: "https://example.com/1.mp3")
         moved.feedItemIndex = 3
         _ = await manager.syncStore.applyFeedResults([
             FeedFetchResult(url: url, authHeader: nil, parsed: ParsedPodcast(title: "Churn Pod"), episodes: [moved])
-        ])
+        ], discoveryOwner: "test-feed-discoveries")
         manager.reconcileAfterBackgroundWrites()
 
         XCTAssertEqual(manager.episodes(withGuids: ["live-churn-ep1"]).first?.feedItemIndex, 3,

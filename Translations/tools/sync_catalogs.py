@@ -2,7 +2,7 @@
 
 `xcodebuild build` does not touch a `.xcstrings`; only Xcode's IDE and
 `-exportLocalizations` do, and the latter builds every target in the project
-(including the descoped macOS one) just to harvest strings. But the compiler
+(including the Mac one) just to harvest strings. But the compiler
 already wrote the answer: every `.stringsdata` under
 
     DerivedData/<proj>/Build/Intermediates.noindex/**/<Target>.build/Objects-normal/
@@ -22,6 +22,7 @@ in the catalog are a supported workflow and the triage tooling depends on them s
 import argparse
 import collections
 import json
+import glob
 import os
 import sys
 
@@ -31,8 +32,8 @@ import xcstrings  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 #: Build target -> catalog, for the targets that own a Localizable catalog.
-#: YourPodsMac is descoped and has none; YourPodsTests must never emit strings
-#: (asserted by LocalizationCatalogGuardTests.test_testTargetDoesNotEmitLocalizedStrings).
+#: YourPodsTests must never emit strings
+#: (asserted by LocalizationCatalogGuardTests.test_projectSpecNeverOptsTheTestTargetIntoCatalogGeneration).
 TARGET_CATALOGS = {
     "YourPods": "YourPods/YourPods/Localizable.xcstrings",
     "YourPodsWatch": "YourPodsWatch/Localizable.xcstrings",
@@ -40,15 +41,17 @@ TARGET_CATALOGS = {
     "YourPodsComplication": "YourPodsComplication/Localizable.xcstrings",
 }
 
-#: Real copy that an iOS build cannot extract, so a sync run always proposes
-#: dropping it. Each entry needs a reason.
-KEEP_UNEXTRACTED = {
-    "Export saved to: %@":
-        "SettingsView.swift:953, inside the #else of `#if os(iOS)` — macOS-only "
-        "copy harvested earlier, when -exportLocalizations built every target. "
-        "The macOS target is descoped, not deleted, so the string stays.",
+#: Targets that compile into a catalog another target also owns. The Mac app compiles the whole
+#: `YourPods/YourPods` group, so its Mac-only literals (`Mac/`, the `#if os(macOS)` arms) extract
+#: only from its build. Read the union, or `--prune` proposes dropping every Mac-only string.
+EXTRA_TARGETS = {
+    "YourPods": ("YourPodsMac",),
 }
 
+#: Real copy that no build extracts, so a sync run always proposes dropping it. Each entry needs a
+#: reason. None today: "Export saved to: %@" was the only one, and it is gone (a save panel
+#: replaced the confirmation).
+KEEP_UNEXTRACTED = {}
 
 def target_of(objects_normal_dir):
     """The build target owning a .../<Target>.build/Objects-normal/<arch> path.
@@ -176,15 +179,33 @@ def entry_for(record):
     return entry
 
 
+def sources_for(derived_data, target):
+    """key -> record for a catalog: its own target's extraction, widened by EXTRA_TARGETS.
+
+    Every contributing target must have been built; a missing one would report its strings as
+    removed, so it stops the run the way a missing iOS build does."""
+    found = extracted(derived_data, target)
+    if not found:
+        raise SystemExit(
+            f"{target}: no .stringsdata found — build the scheme before syncing, "
+            "otherwise this would report every key as removed")
+    for extra in EXTRA_TARGETS.get(target, ()):
+        more = extracted(derived_data, extra)
+        if not more:
+            raise SystemExit(
+                f"{extra}: no .stringsdata found — build the {extra} scheme before syncing, "
+                "otherwise its Mac-only strings would be reported as removed")
+        for key, record in more.items():
+            merged = found.setdefault(key, {"comment": "", "value": None})
+            merged["comment"] = merged["comment"] or record["comment"]
+            merged["value"] = merged["value"] if merged["value"] is not None else record["value"]
+    return found
+
 def plan(derived_data):
     """Per catalog: keys to add, keys to drop, comments to refresh."""
     actions = collections.OrderedDict()
     for target, relative in TARGET_CATALOGS.items():
-        source = extracted(derived_data, target)
-        if not source:
-            raise SystemExit(
-                f"{target}: no .stringsdata found — build the scheme before syncing, "
-                "otherwise this would report every key as removed")
+        source = sources_for(derived_data, target)
         catalog = xcstrings.load(os.path.join(ROOT, relative))
         existing = catalog["strings"]
         add = sorted(set(source) - set(existing))
@@ -197,6 +218,13 @@ def plan(derived_data):
     return actions
 
 
+def default_derived_data():
+    """The most recently modified YourPods-* folder in Xcode's DerivedData."""
+    root = os.path.expanduser("~/Library/Developer/Xcode/DerivedData")
+    candidates = glob.glob(os.path.join(root, "YourPods-*"))
+    return max(candidates, key=os.path.getmtime) if candidates else root
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true",
@@ -206,8 +234,9 @@ def main():
                              "default: a key wrongly judged absent takes its five "
                              "translations with it, and an incremental build or a "
                              "shadowed producer can make a live string look gone.")
-    parser.add_argument("--derived-data", default=os.path.expanduser(
-        "~/Library/Developer/Xcode/DerivedData/YourPods-devyuiegwxxldgfywjdansucxkub"))
+    parser.add_argument("--derived-data", default=default_derived_data(),
+                        help="the project's DerivedData folder (default: the most "
+                             "recently built YourPods-* folder)")
     args = parser.parse_args()
 
     actions = plan(args.derived_data)

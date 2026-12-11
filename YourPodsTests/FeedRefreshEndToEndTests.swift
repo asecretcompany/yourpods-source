@@ -19,8 +19,8 @@ final class FeedRefreshEndToEndTests: XCTestCase {
 
     private let testProfileId = "test-profile-e2e-refresh"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -33,13 +33,13 @@ final class FeedRefreshEndToEndTests: XCTestCase {
         manager = PodcastManager(modelContext: context, feedFetcher: fakeFetcher)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         fakeFetcher = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {

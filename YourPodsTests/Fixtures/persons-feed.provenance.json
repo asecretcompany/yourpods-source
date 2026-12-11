@@ -1,0 +1,8 @@
+{
+  "fixture": "persons-feed.xml",
+  "source_url": "https://feeds.podcastindex.org/pc20.xml",
+  "fetched_at": "2026-10-25T03:58:00Z",
+  "sha256_of_download": "ba602f8d7b820aca719db47f6568055a33e9b5c164428e9fdd1db34840757ffa",
+  "kept": "Lines 1-313 of the download byte for byte: the <rss> and <channel> openings with every channel child before the first <item> (two channel-level podcast:person elements, a podcast:liveItem holding none), then the first two <item> elements (two podcast:person each). Closed with </channel></rss>. Nothing inside the kept lines was edited.",
+  "why": "A real feed carrying podcast:person at both the channel and the item level, to pin RSSService against a feed we did not write. Its podcast namespace URI is the github.com/.../1.0.md form, not https://podcastindex.org/namespace/1.0, so it also pins the qualified-name fallback the parser relies on. The fetch needed a descriptive User-Agent (the host refuses generic ones)."
+}

@@ -1,1156 +1,420 @@
+import os
 import SwiftUI
-// ─── YourPods Sync ─────────────────────────────────────────────────────────
-// YourPods Sync sign-in is optional. The onboarding flow supports four
-// modes: Vault (local-only), Nextcloud/self-hosted gPodder, gpodder.net,
-// and YourPods Sync.
-// Firebase is NOT required for Vault or gPodder — see https://opensource.yourpods.app
-// ───────────────────────────────────────────────────────────────────────────
-import FirebaseAuth
 
-/// Multi-page onboarding flow for new users.
-/// Page 1: Welcome
-/// Page 2: Vault vs gPodder vs YourPods Pro comparison card
-/// Page 3a (Vault): Creates profile and jumps to Add Podcasts tab
-/// Page 3b (Sync): Server setup form
-/// Page 3c (Pro): YourPods Sync sign-in / signup form
+/// First launch: the welcome screen, then the one sync-setup flow. Vault is one tap away, sync sits behind the
+/// one unlock sheet, and nothing of YourPods' servers is contacted before the listener chooses a YourPods account.
+///
+/// The flow is embedded in the cover `ContentView` presents, which injects the six managers it reads. That cover cannot
+/// be swiped away, so the flow always ends through `onFinish`.
 struct OnboardingView: View {
     @Environment(SettingsManager.self) private var settingsManager
     @Environment(PodcastManager.self) private var podcastManager
     @Environment(NavigationState.self) private var navigationState
+    @Environment(EntitlementStore.self) private var entitlements
     @Environment(SubscriptionManager.self) private var subscriptionManager
-    // Needed to reach refreshAndSync — the first pull after linking must bring down
-    // playback positions, queue and settings, not just subscriptions and actions.
     @Environment(PlayerManager.self) private var playerManager
-    @Environment(DownloadManager.self) private var downloadManager
     @Environment(\.dismiss) private var dismiss
-    
-    @State private var currentPage = 0
-    @State private var selectedMode: OnboardingMode? = nil
-    
-    // Server setup fields
-    @State private var profileName = ""
-    @State private var serverUrl = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var deviceId = ""
-    @State private var isConnecting = false
-    @State private var errorMessage: String?
-    
-    // YourPods Pro fields
-    @State private var proEmail = ""
-    @State private var proPassword = ""
-    @State private var proIsConnecting = false
-    @State private var proErrorMessage: String?
-    @State private var showMigrationConfirmation = false
-    @State private var migrationResult: String?
-    @State private var proIsCreatingAccount = false
-    @State private var showDataTransparency = false
-    @State private var showProPaywall = false
-    
-    // Login Flow v2 (onboarding, Nextcloud only)
-    @State private var useLoginFlow = true
-    @StateObject private var loginCoordinator = LoginFlowCoordinator()
-    
-    enum OnboardingMode {
-        case vault
-        case sync       // Nextcloud / self-hosted gPodder
-        case gpodderNet // gpodder.net public service
-        case free       // YourPods Free (sync-only account)
-        case pro        // YourPods Pro (account + paywall)
+    @Environment(\.podcastImporter) private var podcastImporter
+
+    @State private var showSetup = false
+    @State private var showImportStep = false
+    /// The profile setup made (Vault, or the account just connected). Back on the import step takes it away again.
+    @State private var setupProfileID: String?
+
+    /// Where onboarding lands.
+    private enum Landing {
+        case addPodcasts, library, search(String?)
     }
-    
+
     var body: some View {
-        #if os(iOS)
-        TabView(selection: $currentPage) {
-            welcomePage.tag(0)
-            comparisonPage.tag(1)
-            
-            if selectedMode == .sync || selectedMode == .gpodderNet {
-                syncSetupPage.tag(2)
-            } else if selectedMode == .free || selectedMode == .pro {
-                proSetupPage.tag(2)
+        // A ZStack, not a Group: a Group hands its modifiers to each child, so the App Store check below would run again
+        // whenever the welcome page and the flow swap. A ZStack is one view, and the check runs once, when this screen does.
+        ZStack {
+            if showImportStep, let podcastImporter {
+                ImportSourceView(importer: podcastImporter, presentation: .onboarding,
+                                 onNotNow: { completeOnboarding(then: .addPodcasts) },
+                                 onBack: setupProfileID == nil ? nil : { Task { await backToSetupChoice() } },
+                                 onSearch: { completeOnboarding(then: .search($0)) },
+                                 onAdded: { completeOnboarding(then: .library) })
+            } else if showSetup {
+                SyncSetupView(entry: .onboarding, onCreateVault: {
+                    setupProfileID = try await createVaultProfile()
+                }) { finish in await finishSetup(finish) }
+            } else {
+                WelcomePage { showSetup = true }
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .always))
-        .indexViewStyle(.page(backgroundDisplayMode: .always))
+        #if os(iOS)
         .background(Color(.systemBackground))
         #else
-        Group {
-            switch currentPage {
-            case 0: welcomePage
-            case 1: comparisonPage
-            case 2 where selectedMode == .sync || selectedMode == .gpodderNet: syncSetupPage
-            case 2 where selectedMode == .free || selectedMode == .pro: proSetupPage
-            default: comparisonPage
-            }
-        }
-        .animation(.easeInOut(duration: 0.3), value: currentPage)
         .background(Color(nsColor: .windowBackgroundColor))
         #endif
-    }
-    
-    // MARK: - Page 1: Welcome
-    
-    private var welcomePage: some View {
-        VStack(spacing: 32) {
-            Spacer()
-            
-            Image("YourPodsLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 120, height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: 28))
-                .shadow(color: .black.opacity(0.15), radius: 12, y: 6)
-                .accessibilityLabel("YourPods app icon")
-            
-            VStack(spacing: 16) {
-                Text("Welcome to YourPods")
-                    .font(.largeTitle.bold())
-                    .multilineTextAlignment(.center)
-                
-                Text("The premium podcast player.")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                
-                Text("No ads. No tracking. Ever.")
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-            }
-            
-            Spacer()
-            
-            Button {
-                withAnimation {
-                    currentPage = 1
-                }
-            } label: {
-                Text("Get Started")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.accentColor)
-                    .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-            }
-            .padding(.horizontal, 32)
-            .padding(.bottom, 48)
-        }
-        .padding()
-    }
-    
-    // MARK: - Page 2: Vault vs gPodder Comparison
-    
-    @State private var expandedMode: OnboardingMode? = nil
-    
-    private var comparisonPage: some View {
-        VStack(spacing: 0) {
-            // Fixed header
-            VStack(spacing: 8) {
-                Text("Choose Your Setup")
-                    .font(.title.bold())
-                
-                HStack(spacing: 4) {
-                    Text(AccountTypeDescriptions.tagline)
-                        .foregroundStyle(.secondary)
-                    Link(destination: AppURLs.accountTypes) {
-                        HStack(spacing: 2) {
-                            Text("Learn More")
-                            Image(systemName: "arrow.up.right.square")
-                        }
-                    }
-                    .accessibilityLabel("Learn more about account types on the YourPods website")
-                }
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-            }
-            .padding(.top, 24)
-            .padding(.bottom, 12)
-            
-            // Scrollable mode cards
-            ScrollView {
-                VStack(spacing: 8) {
-                    modeRow(
-                        mode: .vault,
-                        title: AccountTypeDescriptions.vault.title,
-                        subtitle: AccountTypeDescriptions.vault.subtitle,
-                        icon: AccountTypeDescriptions.vault.icon,
-                        color: .blue,
-                        features: AccountTypeDescriptions.vault.features,
-                        isRecommended: true
-                    )
-                    
-                    // ☁️ YourPods Cloud section header
-                    HStack {
-                        Image(systemName: "cloud")
-                            .font(.caption2)
-                        Text("YourPods Cloud")
-                            .font(.caption2.weight(.bold))
-                            .tracking(0.8)
-                    }
-                    .foregroundStyle(.purple)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 8)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel("YourPods Cloud")
-                    
-                    modeRow(
-                        mode: .free,
-                        title: AccountTypeDescriptions.yourPodsFree.title,
-                        subtitle: AccountTypeDescriptions.yourPodsFree.subtitle,
-                        icon: AccountTypeDescriptions.yourPodsFree.icon,
-                        color: .purple,
-                        features: AccountTypeDescriptions.yourPodsFree.features
-                    )
-                    
-                    modeRow(
-                        mode: .pro,
-                        title: AccountTypeDescriptions.yourPodsPro.title,
-                        subtitle: AccountTypeDescriptions.yourPodsPro.subtitle,
-                        icon: AccountTypeDescriptions.yourPodsPro.icon,
-                        color: .purple,
-                        features: AccountTypeDescriptions.yourPodsPro.features
-                    )
-                    
-                    // 🔧 Self-Hosted section header
-                    HStack {
-                        Image(systemName: "wrench.and.screwdriver")
-                            .font(.caption2)
-                        Text("SELF-HOSTED / THIRD-PARTY")
-                            .font(.caption2.weight(.bold))
-                            .tracking(0.8)
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 8)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel("Self-hosted and third-party")
-                    
-                    modeRow(
-                        mode: .sync,
-                        title: AccountTypeDescriptions.selfHosted.title,
-                        subtitle: AccountTypeDescriptions.selfHosted.subtitle,
-                        icon: AccountTypeDescriptions.selfHosted.icon,
-                        color: .green,
-                        features: AccountTypeDescriptions.selfHosted.features
-                    )
-                    
-                    modeRow(
-                        mode: .gpodderNet,
-                        title: AccountTypeDescriptions.thirdPartyGPodder.title,
-                        subtitle: AccountTypeDescriptions.thirdPartyGPodder.subtitle,
-                        icon: AccountTypeDescriptions.thirdPartyGPodder.icon,
-                        color: .orange,
-                        features: AccountTypeDescriptions.thirdPartyGPodder.features
-                    )
-                }
-                .padding(.horizontal)
-                // Reserve room at the top so the recommended card's "Quickstart"
-                // badge (a .topLeading overlay offset y: -6) isn't clipped by the
-                // ScrollView's top edge. Independent of translation length.
-                .padding(.top, 12)
-            }
-
-            // Pinned action button
-            VStack(spacing: 12) {
-                if selectedMode == .vault {
-                    Button {
-                        createVaultProfileAndDismiss()
-                    } label: {
-                        Label("Use Vault Mode", systemImage: "lock.iphone")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.blue)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                } else if selectedMode == .sync {
-                    Button {
-                        withAnimation {
-                            #if os(iOS)
-                            deviceId = UIDevice.current.name
-                                .replacingOccurrences(of: " ", with: "-")
-                                .lowercased()
-                            #else
-                            deviceId = Host.current().localizedName?
-                                .replacingOccurrences(of: " ", with: "-")
-                                .lowercased() ?? "yourpods-mac"
-                            #endif
-                            currentPage = 2
-                        }
-                    } label: {
-                        Label("Set Up Server →", systemImage: "server.rack")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.green)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                } else if selectedMode == .gpodderNet {
-                    Button {
-                        withAnimation {
-                            serverUrl = "https://gpodder.net"
-                            profileName = "gpodder.net"
-                            #if os(iOS)
-                            deviceId = UIDevice.current.name
-                                .replacingOccurrences(of: " ", with: "-")
-                                .lowercased()
-                            #else
-                            deviceId = Host.current().localizedName?
-                                .replacingOccurrences(of: " ", with: "-")
-                                .lowercased() ?? "yourpods-mac"
-                            #endif
-                            currentPage = 2
-                        }
-                    } label: {
-                        Label("Set Up gpodder.net →", systemImage: "globe")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.orange)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                } else if selectedMode == .free {
-                    Button {
-                        withAnimation {
-                            currentPage = 2
-                        }
-                    } label: {
-                        Label("Create Free Account →", systemImage: "cloud")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.purple)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                } else if selectedMode == .pro {
-                    Button {
-                        withAnimation {
-                            currentPage = 2
-                        }
-                    } label: {
-                        Label("Sign In or Create Account →", systemImage: "star.circle.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.purple)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                }
-            }
-            .padding(.horizontal, 32)
-            .padding(.bottom, 48)
-            .padding(.top, 12)
-        }
-    }
-    
-    // MARK: - Mode Row Component
-    
-    /// The title + subtitle stack for a mode row. Extracted so the large
-    /// `modeRow` view expression stays within the Swift type-checker's budget
-    /// (LocalizedStringResource `Text` overloads tipped it over otherwise).
-    @ViewBuilder
-    private func modeRowTitles(_ title: LocalizedStringResource,
-                               _ subtitle: LocalizedStringResource) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        .task {
+            // In an App Store build the App Store check runs here, so screen 2 already
+            // knows whether this person bought the app before. TestFlight and Xcode builds skip it.
+            await entitlements.checkAppStorePurchaseInStoreBuild()
         }
     }
 
-    /// The expandable feature checklist for a mode row. Extracted to keep the
-    /// `modeRow` view expression within the type-checker's budget. Indexed by
-    /// offset since `LocalizedStringResource` is not `Hashable` for `id: \.self`.
-    @ViewBuilder
-    private func modeRowFeatures(_ features: [LocalizedStringResource], color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
-                .padding(.horizontal)
+    // MARK: - Finishing
 
-            ForEach(Array(features.enumerated()), id: \.offset) { _, feature in
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "checkmark")
-                        .font(.caption.bold())
-                        .foregroundStyle(color)
-                        .frame(width: 14)
-                    Text(feature)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal)
-            }
-        }
-        .padding(.bottom, 14)
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-
-    private func modeRow(
-        mode: OnboardingMode,
-        title: LocalizedStringResource,
-        subtitle: LocalizedStringResource,
-        icon: String,
-        color: Color,
-        features: [LocalizedStringResource],
-        isRecommended: Bool = false
-    ) -> some View {
-        let isSelected = selectedMode == mode
-        let isExpanded = expandedMode == mode
-        
-        return VStack(spacing: 0) {
-            // Main row — tap to select
-            Button {
-                selectedMode = mode
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: icon)
-                        .font(.title3)
-                        .foregroundStyle(color)
-                        .frame(width: 32)
-                        .accessibilityHidden(true)
-                    
-                    modeRowTitles(title, subtitle)
-                    
-                    Spacer()
-                    
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(isSelected ? color : Color.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 10)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "a11y.onboarding.option",
-                                       defaultValue: "\(String(localized: title)). \(String(localized: subtitle))",
-                                       comment: "VoiceOver label for a selectable onboarding option. Argument 1 is the option's name, 2 its one-line explanation."))
-            .accessibilityValue(isSelected ? "Selected" : "Not selected")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            
-            // More Info toggle
-            Button {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    expandedMode = isExpanded ? nil : mode
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("More Info")
-                        .font(.caption.weight(.medium))
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(color)
-                .padding(.bottom, isExpanded ? 6 : 8)
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "a11y.onboarding.moreInfo",
-                                       defaultValue: "More Info for \(String(localized: title))",
-                                       comment: "VoiceOver label for the button that expands an onboarding option's details. Placeholder is the option's name, such as 'Vault Mode'."))
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-            
-            // Expandable checklist
-            if isExpanded {
-                modeRowFeatures(features, color: color)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(isRecommended && !isSelected
-                      ? Color.blue.opacity(0.06)
-                      : (isSelected ? color.opacity(0.08) : Color.gray.opacity(0.1)))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(isRecommended && !isSelected
-                        ? Color.blue.opacity(0.3)
-                        : (isSelected ? color : .clear),
-                        lineWidth: isRecommended && !isSelected ? 1.5 : 2)
-        )
-        .overlay(alignment: .topLeading) {
-            if isRecommended {
-                Text("Quickstart")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.blue))
-                    .offset(x: -6, y: -6)
-                    .accessibilityLabel("Recommended quickstart option")
-            }
-        }
-    }
-    
-    // MARK: - Page 3b: Sync Setup
-    
-    private var isGpodderNetSetup: Bool { selectedMode == .gpodderNet }
-    
-    private var syncSetupPage: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                Text(isGpodderNetSetup ? "Connect to gpodder.net" : "Connect Your Server")
-                    .font(.title.bold())
-                    .padding(.top, 32)
-                
-                Text(isGpodderNetSetup
-                     ? "Enter your gpodder.net account credentials."
-                     : "Enter your gPodder-compatible server details.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                
-                VStack(spacing: 16) {
-                    if !isGpodderNetSetup {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Profile Name").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            TextField("My Server", text: $profileName)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-                    
-                    if isGpodderNetSetup {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Server URL").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            TextField("https://gpodder.net", text: $serverUrl)
-                                #if os(iOS)
-                                .keyboardType(.URL)
-                                #endif
-                                .textContentType(.URL)
-                                #if os(iOS)
-                                .autocapitalization(.none)
-                                #endif
-                                .disableAutocorrection(true)
-                                .textFieldStyle(.roundedBorder)
-                            Text("Defaults to gpodder.net. Change this if you run your own gpodder.net-compatible server.")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Server URL").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            TextField("https://cloud.example.com", text: $serverUrl)
-                                #if os(iOS)
-                                .keyboardType(.URL)
-                                #endif
-                                .textContentType(.URL)
-                                #if os(iOS)
-                                .autocapitalization(.none)
-                                #endif
-                                .disableAutocorrection(true)
-                                .textFieldStyle(.roundedBorder)
-                            Text("Use the base URL of your Nextcloud or gPodder-compatible server.")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    
-                    // Login Flow vs Manual picker — Nextcloud only
-                    if !isGpodderNetSetup {
-                        Picker("Authentication", selection: $useLoginFlow.animation()) {
-                            Text("Sign in with Nextcloud").tag(true)
-                            Text("Enter app password").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    
-                    if isGpodderNetSetup || !useLoginFlow {
-                        // Manual credential entry
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Username").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            TextField("username", text: $username)
-                                .textContentType(.username)
-                                #if os(iOS)
-                                .autocapitalization(.none)
-                                #endif
-                                .disableAutocorrection(true)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(isGpodderNetSetup ? "Password" : "App Password")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                            RevealableSecureField(label: "password", text: $password)
-                                .textContentType(.password)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Device ID").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        TextField("yourpods-ios", text: $deviceId)
-                            #if os(iOS)
-                            .autocapitalization(.none)
-                            #endif
-                            .disableAutocorrection(true)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.footnote)
-                        Text("Identifies this device to the sync server.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(.horizontal)
-                
-                if let error = errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                        .padding(.horizontal)
-                }
-                
-                // Action button — either Login Flow or manual Connect & Sync
-                if !isGpodderNetSetup && useLoginFlow {
-                    Button {
-                        startOnboardingLoginFlow()
-                    } label: {
-                        HStack {
-                            switch loginCoordinator.state {
-                            case .initiating:
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                                Text("Connecting…")
-                                    .font(.headline)
-                            case .waitingForBrowser:
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                                Text("Waiting for browser…")
-                                    .font(.headline)
-                            default:
-                                Image(systemName: "person.badge.key.fill")
-                                Text("Sign in with Nextcloud")
-                                    .font(.headline)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(canStartOnboardingLoginFlow ? Color.green : Color.gray)
-                        .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                    .disabled(!canStartOnboardingLoginFlow)
-                    .accessibilityLabel(
-                        loginCoordinator.state == .waitingForBrowser
-                            ? "Waiting for browser login"
-                            : "Sign in with Nextcloud"
-                    )
-                    .accessibilityHint("Opens your Nextcloud login page in a browser window")
-                    .padding(.horizontal, 32)
-                    
-                    Text("Opens your Nextcloud login page in a browser. Your credentials stay in the browser, never in this app.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                        .padding(.bottom, 48)
-                } else {
-                    Button {
-                        Task { await connectAndSync() }
-                    } label: {
-                        HStack {
-                            Text("Connect & Sync")
-                                .font(.headline)
-                            if isConnecting {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(canConnect ? (isGpodderNetSetup ? Color.orange : Color.green) : Color.gray)
-                        .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
-                    .disabled(!canConnect || isConnecting)
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 48)
-                }
-            }
-        }
-        .onChange(of: loginCoordinator.state) { _, newState in
-            handleOnboardingLoginFlowState(newState)
-        }
-    }
-    
-    private var canConnect: Bool {
-        !username.isEmpty && !password.isEmpty && !serverUrl.isEmpty && (isGpodderNetSetup || !profileName.isEmpty)
-    }
-    
-    private var canStartOnboardingLoginFlow: Bool {
-        !serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && loginCoordinator.state != .initiating
-            && loginCoordinator.state != .waitingForBrowser
-    }
-    
-    private func startOnboardingLoginFlow() {
-        errorMessage = nil
-        let sanitized = URLSanitizer.sanitize(serverUrl)
-        serverUrl = sanitized
-        loginCoordinator.startLoginFlow(serverURL: sanitized)
-    }
-    
-    private func handleOnboardingLoginFlowState(_ state: LoginFlowCoordinator.State) {
-        switch state {
-        case .success(let server, let loginName, let appPassword):
-            // Auto-fill from Login Flow credentials and proceed with sync
-            Task {
-                await connectAndSyncViaLoginFlow(
-                    server: server,
-                    loginName: loginName,
-                    appPassword: appPassword
-                )
-            }
-        case .error(let message):
-            errorMessage = message
-        default:
+    /// After setup: the import step when the rule offers it, or a file is waiting (held, or already an open review), else
+    /// straight in.
+    private func finishSetup(_ finish: SyncSetupFinish) async {
+        switch finish {
+        case .cancelled, .ultraOnly:
+            showSetup = false
+            return
+        case .vault:
+            // SyncSetupView awaited creation before delivering this confirmed outcome.
             break
+        case .connected:
+            setupProfileID = settingsManager.activeProfileId
+        }
+        let offer = OnboardingImportRule.shouldOffer(finish: finish, libraryCount: podcastManager.subscriptions.count)
+        if podcastImporter != nil,
+           OnboardingImportRule.shouldShowImportStep(offer: offer, hasReview: podcastImporter?.review != nil,
+                                                     hasHeld: podcastImporter?.hasHeldInput == true) {
+            showImportStep = true
+        } else {
+            completeOnboarding(then: .addPodcasts)
         }
     }
-    
-    private func connectAndSyncViaLoginFlow(server: String, loginName: String, appPassword: String) async {
-        isConnecting = true
-        errorMessage = nil
-        
-        let effectiveDeviceId = deviceId.isEmpty ? "yourpods-ios" : deviceId
-        let effectiveProfileName = profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? loginName : profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        let client = GPodderClient(
-            baseUrl: server,
-            username: loginName,
-            password: appPassword,
-            flavor: .nextcloud
-        )
-        
-        do {
-            // Validate connection
-            _ = try await client.getSubscriptionChanges(deviceId: effectiveDeviceId, since: 0)
-            
-            // Create sync profile with loginFlow auth method
-            let profile = ServerProfile(
-                name: effectiveProfileName,
-                baseUrl: server,
-                username: loginName,
-                deviceId: effectiveDeviceId,
-                profileType: .gpodder,
-                authMethod: .loginFlow
-            )
-            
-            var profiles = loadProfiles()
-            profiles.append(profile)
-            saveProfiles(profiles)
-            
-            _ = KeychainHelper.shared.save(password: appPassword, forProfileId: profile.id)
-            
-            settingsManager.activeProfileId = profile.id
-            podcastManager.setSyncClient(client, deviceId: effectiveDeviceId)
-            podcastManager.loadSubscriptions()
-            
-            // Initial sync
-            _ = await podcastManager.refreshAndSync(
-                playerManager: playerManager,
-                downloadManager: downloadManager,
-                settingsManager: settingsManager,
-                strategy: settingsManager.syncConflictStrategy
-            )
-            
-            settingsManager.hasCompletedOnboarding = true
-            dismiss()
-            
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        
-        isConnecting = false
-    }
-    
-    // MARK: - Actions
-    
-    private func createVaultProfileAndDismiss() {
-        // Create Vault profile
+
+    /// "Keep it on this iPhone", or "Not now" anywhere: a Vault profile. The profile is saved, made active, its
+    /// episode-action scope swapped, and only then is the (absent) sync client wired, the order every profile
+    /// activation uses.
+    private func createVaultProfile() async throws -> String {
         let profile = ServerProfile(name: "Vault Mode")
-        var profiles = loadProfiles()
-        profiles.append(profile)
-        saveProfiles(profiles)
-        
-        settingsManager.activeProfileId = profile.id
-        podcastManager.setSyncClient(nil, deviceId: "local")
-        podcastManager.loadSubscriptions()
+        let original = ServerProfile.loadSaved()
+        let profiles = original + [profile]
+        let encoded = try JSONEncoder().encode(profiles)
+        let oldID = settingsManager.activeProfileId
+        podcastManager.cancelActiveSync()
+        try await podcastManager.withDiscoveryBindingPublication(profile: profile, activeProfileID: profile.id, client: nil) {
+            guard ServerProfile.loadSaved() == original, settingsManager.activeProfileId == oldID else {
+                throw PodcastManager.DiscoveryPublicationError.savedProfilesChanged
+            }
+            UserDefaults.standard.set(encoded, forKey: "serverProfiles")
+            settingsManager.activeProfileId = profile.id
+            podcastManager.switchActiveProfile(to: profile.id)
+            podcastManager.setSyncClient(nil, deviceId: "local")
+            podcastManager.loadSubscriptions()
+        }
+        return profile.id
+    }
+
+    /// Back on the import step: the profile setup made goes, and the flow starts again on "Where should
+    /// your podcasts live?". The setup view is rebuilt when it comes back, so it opens on that screen with a new flow.
+    private func backToSetupChoice() async {
+        guard let profileID = setupProfileID else { return }
+        // The app's sign-out pair: Firebase's, then the manager's, whose hook tells the Ultra account resolver.
+        let signOut: @MainActor () async -> Void = { [subscriptionManager] in
+            await FirebaseAuthProvider().signOut()
+            subscriptionManager.signOut()
+        }
+        let signsOut: Bool
+        do {
+            // An undo of the Ultra-only account's profile retires that account through `signOut`, and then returns false.
+            signsOut = try await OnboardingSetupUndo.removeProfile(profileID, podcastManager: podcastManager,
+                                                                  settings: settingsManager,
+                                                                  ultraDeviceState: playerManager.ultraDeviceState,
+                                                                  signOut: signOut)
+        } catch {
+            Logger(subsystem: "com.yourpods", category: "sync-setup").error("Setup undo was not committed: \(error.localizedDescription)")
+            return
+        }
+        setupProfileID = nil
+        entitlements.pruneAccountVerdicts()
+        showImportStep = false
+        guard signsOut else { return }
+        await signOut()
+    }
+
+    private func completeOnboarding(then landing: Landing) {
         settingsManager.hasCompletedOnboarding = true
-        
         dismiss()
-        
-        // Navigate to Add Podcasts tab
+
+        // Navigate once the cover has gone.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
-            navigationState.switchToAddPodcasts()
+            switch landing {
+            case .addPodcasts: navigationState.switchToAddPodcasts()
+            case .library: navigationState.switchToLibrary()
+            case .search(let query): navigationState.searchForPodcast(named: query)
+            }
         }
     }
-    
-    private func connectAndSync() async {
-        isConnecting = true
-        errorMessage = nil
-        
-        let effectiveDeviceId = deviceId.isEmpty ? "yourpods-ios" : deviceId
-        let effectiveProfileType: ProfileType = isGpodderNetSetup ? .gpodderNet : .gpodder
-        let effectiveServerUrl = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveProfileName = isGpodderNetSetup ? (profileName.isEmpty ? "gpodder.net" : profileName.trimmingCharacters(in: .whitespacesAndNewlines)) : profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        let client = GPodderClient(
-            baseUrl: effectiveServerUrl,
-            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: password,
-            flavor: effectiveProfileType == .gpodderNet ? .gpodderNet : .nextcloud
-        )
-        
-        do {
-            // Validate connection
-            _ = try await client.getSubscriptionChanges(deviceId: effectiveDeviceId, since: 0)
-            
-            // Create sync profile
-            let profile = ServerProfile(
-                name: effectiveProfileName,
-                baseUrl: effectiveServerUrl,
-                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                deviceId: effectiveDeviceId,
-                profileType: effectiveProfileType
-            )
-            
-            var profiles = loadProfiles()
-            profiles.append(profile)
-            saveProfiles(profiles)
-            
-            _ = KeychainHelper.shared.save(password: password, forProfileId: profile.id)
-            
-            settingsManager.activeProfileId = profile.id
-            podcastManager.setSyncClient(client, deviceId: effectiveDeviceId)
-            podcastManager.loadSubscriptions()
-            
-            // Initial sync
-            _ = await podcastManager.refreshAndSync(
-                playerManager: playerManager,
-                downloadManager: downloadManager,
-                settingsManager: settingsManager,
-                strategy: settingsManager.syncConflictStrategy
-            )
-            
-            settingsManager.hasCompletedOnboarding = true
-            dismiss()
-            
-        } catch {
-            errorMessage = error.localizedDescription
+}
+
+/// Back on onboarding's import step: takes away the profile setup just made, the way Manage Profiles
+/// deletes one, so the listener can choose again without the first choice staying behind as a second profile.
+@MainActor
+enum OnboardingSetupUndo {
+    private static let logger = Logger(subsystem: "com.yourpods", category: "sync-setup")
+
+    /// Removes the saved profile `profileID` with its stored password and profile-scoped data, and, when it is the active
+    /// one, runs as Vault with no profile, as before setup. Returns whether the YourPods session it synced with must now be
+    /// signed out; the caller does that, as it is asynchronous.
+    ///
+    /// Ultra, as `ProfileSelectionView.removeProfiles` does it: when the profile removed is the one
+    /// the Ultra-only mode is in effect for, `ultraDeviceState.retire` signs that account out through `signOut` (the caller's pair,
+    /// Firebase's sign-out and `SubscriptionManager.signOut()`), clears the mode and the account's device state, and this returns
+    /// false, as the sign-out is done. Otherwise a stored mode that names the removed profile is cleared alone, nothing is signed
+    /// out here, and the return value is today's. With the mode absent, or no `ultraDeviceState`, nothing changes. (`signOut` is
+    /// optional rather than defaulting to `{}`: a brace in the signature would hide the body from the route guards that scan it.)
+    @discardableResult
+    static func removeProfile(_ profileID: String, podcastManager: PodcastManager, settings: SettingsManager,
+                              ultraDeviceState: UltraDeviceState? = nil,
+                              signOut: (@MainActor () async -> Void)? = nil) async throws -> Bool {
+        let original = ServerProfile.loadSaved()
+        guard let removed = original.first(where: { $0.id == profileID }) else {
+            logger.error("⟦setup⟧ undo: profile is not among the saved profiles")
+            return false
         }
-        
-        isConnecting = false
-    }
-    
-    // MARK: - Profile Persistence
-    
-    private func loadProfiles() -> [ServerProfile] {
-        guard let data = UserDefaults.standard.data(forKey: "serverProfiles"),
-              let decoded = try? JSONDecoder().decode([ServerProfile].self, from: data) else {
-            return []
+        let remaining = original.filter { $0.id != profileID }
+        let encoded = try JSONEncoder().encode(remaining)
+        // Read before the profile goes: afterwards the resolver reads the mode as absent.
+        let retiring = ultraDeviceState?.accountToRetire(removing: [removed])
+        let oldID = settings.activeProfileId
+        let removesActive = oldID == profileID
+        let nextID = removesActive ? nil : oldID
+        let target = remaining.first { $0.id == nextID }
+        let client = removesActive ? nil : podcastManager.currentSyncClient
+        let owner = EpisodeDiscoveryOwner.key(profile: removed, activeProfileID: profileID)
+        if removesActive { podcastManager.cancelActiveSync() }
+        try await podcastManager.withDiscoveryBindingPublication(profile: target, activeProfileID: nextID,
+            client: client, retiringOwners: [owner]) {
+            guard ServerProfile.loadSaved() == original, settings.activeProfileId == oldID else {
+                throw PodcastManager.DiscoveryPublicationError.savedProfilesChanged
+            }
+            KeychainHelper.shared.deletePassword(forProfileId: profileID)
+            podcastManager.clearProfileData(profileId: profileID)
+            UserDefaults.standard.set(encoded, forKey: "serverProfiles")
+            if removesActive {
+                settings.activeProfileId = nil
+                podcastManager.switchActiveProfile(to: nil)
+                podcastManager.setSyncClient(nil, deviceId: "local")
+                podcastManager.loadSubscriptions()
+            }
         }
-        return decoded
-    }
-    
-    private func saveProfiles(_ profiles: [ServerProfile]) {
-        if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: "serverProfiles")
+        logger.info("⟦setup⟧ undo: removed the profile setup made, back to the choice")
+        if let retiring, let ultraDeviceState {
+            if signOut == nil {
+                // Nothing would sign the account out, and its profile is gone: it would stay signed in with no home.
+                logger.error("⟦setup⟧ undo: the Ultra-only account is retired but the caller gave no sign-out; it stays signed in")
+            }
+            await ultraDeviceState.retire(account: retiring, signOut: { await signOut?() })
+            return false
         }
+        ultraDeviceState?.forgetMode(ifNaming: [removed])
+        return signsOut(removing: removed, remaining: remaining)
     }
-    
-    // MARK: - Page 3c: YourPods Sync Setup
-    
-    private var proSetupPage: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                Text(proIsCreatingAccount ? "Create a YourPods Sync Account" : "Sign In to YourPods Sync")
-                    .font(.title.bold())
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 32)
-                    .padding(.horizontal)
-                
-                Text(proIsCreatingAccount ? "Create a free account to sync your podcasts across devices." : "Enter your YourPods Sync account credentials.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                
-                // Sign In / Create Account picker
-                Picker("Account Action", selection: $proIsCreatingAccount.animation()) {
-                    Text("Sign In").tag(false)
-                    Text("Create Account").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                
-                VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Email").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        TextField("you@example.com", text: $proEmail)
-                            #if os(iOS)
-                            .keyboardType(.emailAddress)
-                            .autocapitalization(.none)
-                            #endif
-                            .textContentType(.emailAddress)
-                            .disableAutocorrection(true)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Password").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        RevealableSecureField(label: proIsCreatingAccount ? "Create a password (6+ characters)" : "password", text: $proPassword)
-                            .textContentType(proIsCreatingAccount ? .newPassword : .password)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
-                .padding(.horizontal)
-                
-                if let error = proErrorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                        .padding(.horizontal)
-                }
-                
-                if let result = migrationResult {
-                    Label(result, systemImage: "checkmark.circle")
-                        .foregroundStyle(.green)
-                        .font(.caption)
-                        .padding(.horizontal)
-                }
-                
-                VStack(spacing: 6) {
-                    Button {
-                        showDataTransparency = true
-                    } label: {
-                        Label("What data does YourPods Sync collect?", systemImage: "hand.raised")
-                            .font(.caption2.weight(.medium))
-                    }
-                    
-                    if proIsCreatingAccount {
-                        Text("By creating an account, you agree to our")
-                    } else {
-                        Text("By signing in, you agree to our")
-                    }
-                    HStack(spacing: 4) {
-                        Link("Terms of Service", destination: AppURLs.termsOfService)
-                        Text(String(localized: "legal.termsAndPrivacy.conjunction",
-                                    defaultValue: "and",
-                                    comment: "Joins the two links in the row [Terms of Service] and [Privacy Policy]. It sits between two separately tappable links, so it cannot be folded into either one."))
-                            .foregroundStyle(.secondary)
-                        Link("Privacy Policy", destination: AppURLs.privacyPolicy)
-                    }
-                    
-                    Text("Your account is free. No payment required.")
-                        .foregroundStyle(.tertiary)
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-                .sheet(isPresented: $showDataTransparency) {
-                    NavigationStack {
-                        DataTransparencyView()
-                            .toolbar {
-                                ToolbarItem(placement: .confirmationAction) {
-                                    Button("Done") { showDataTransparency = false }
-                                }
+
+    /// A YourPods profile syncs with Firebase's session, so removing one signs it out, unless a remaining YourPods profile
+    /// on a server belongs to the same account (the rule `SyncSetupConnector` keeps for a held account). Vault and gPodder
+    /// profiles have no session.
+    static func signsOut(removing profile: ServerProfile, remaining: [ServerProfile]) -> Bool {
+        guard profile.profileType == .yourpodsPro, !profile.isLocal, let account = profile.username else { return false }
+        return !EntitlementStore.savedProfileUsesSession(of: account, in: remaining)
+    }
+}
+
+// MARK: - Welcome
+
+/// The welcome page (the first onboarding screen, with the everywhere hero of Getting Started): the everywhere picture as the hero,
+/// "Welcome to YourPods" and the welcome line under it, then the promise over Get Started. Its own view, taking plain values and
+/// reading only `\.dynamicTypeSize`, so it renders on its own and the Mac sheet needs nothing injected for it.
+///
+/// - The hero runs the page's full width and, on a phone, past it (`EverywhereLayout.Style.hero`); the words and the footer keep
+///   the page inset and are capped at `WelcomeLayout.maxTextWidth`, so on iPad and Mac they keep a readable measure.
+/// - The hero and the words are one group with equal space above and below it. When the page is short the hero gives way first,
+///   down to `EverywhereLayout.minimumHeight`; the words keep their full height, and past that the page scrolls
+///   (`WelcomeColumn`).
+/// - At the largest text sizes the promise joins the scrolling words rather than crowd the button; whenever the words run past
+///   the bottom, a faded edge and a chevron say there is more.
+/// - Get Started sits below the scroll view, so it is always on screen.
+struct WelcomePage: View {
+    /// What Get Started does.
+    let onGetStarted: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Whether the words run on below the scroll view's bottom edge. Written only when that changes.
+    @State private var moreBelow = false
+
+    /// The page's side inset. The hero ignores it; the words and the footer keep it.
+    private static let welcomeInset: CGFloat = WelcomeLayout.inset
+
+    var body: some View {
+        let promiseScrolls = dynamicTypeSize.isAccessibilitySize
+        let promise = Text("No ads. No tracking. Ever.")
+            .font(.body.weight(.medium))
+            .foregroundStyle(Color.primary.opacity(WelcomeLayout.promiseOpacity))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        return VStack(spacing: 20) {
+            GeometryReader { viewport in
+                ScrollView {
+                    WelcomeColumn(viewportHeight: viewport.size.height) {
+                        EverywhereVisual(macIsOnTheAppStore: GetStartedLinks.macIsOnTheAppStore, style: .hero)
+
+                        VStack(spacing: 12) {
+                            Text("Welcome to YourPods")
+                                .font(.largeTitle.bold())
+                                .multilineTextAlignment(.center)
+                                .accessibilityAddTraits(.isHeader)
+
+                            Text(EverywhereRows.welcomeLine)
+                                .font(.title3)
+                                .foregroundStyle(Color.primary.opacity(WelcomeLayout.lineOpacity))
+                                .multilineTextAlignment(.center)
+
+                            if promiseScrolls {
+                                promise
+                                    .padding(.top, 12)
                             }
-                    }
-                }
-                
-                Button {
-                    Task { await connectToPro() }
-                } label: {
-                    HStack {
-                        Text(proIsCreatingAccount ? "Create Account & Sync" : "Sign In & Sync")
-                            .font(.headline)
-                        if proIsConnecting {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
                         }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: WelcomeLayout.maxTextWidth)
+                        .padding(.horizontal, Self.welcomeInset)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(canConnectPro ? Color.purple : Color.gray)
-                    .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
-                .disabled(!canConnectPro || proIsConnecting)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    WelcomeLayout.hasMoreBelow(contentHeight: geometry.contentSize.height, visibleMaxY: geometry.visibleRect.maxY)
+                } action: { _, more in
+                    moreBelow = more
+                }
+                .overlay(alignment: .bottom) {
+                    if moreBelow { moreBelowCue }
+                }
+            }
+
+            VStack(spacing: 20) {
+                if !promiseScrolls {
+                    promise
+                }
+
+                Button {
+                    onGetStarted()
+                } label: {
+                    Text("Get Started")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.accentColor)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+                // A custom label: without `.plain` macOS draws its button bezel around it.
+                .buttonStyle(.plain)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 48)
             }
+            .frame(maxWidth: WelcomeLayout.maxTextWidth)
+            .padding(.horizontal, Self.welcomeInset)
         }
-        .alert("Migrate Local Data?", isPresented: $showMigrationConfirmation) {
-            Button("Upload") {
-                Task { await performMigration() }
-            }
-            Button("Skip", role: .cancel) {
-                finishProOnboarding()
-            }
-        } message: {
-            Text("Upload your \(podcastManager.subscriptions.count) subscriptions and listening history to YourPods Sync?")
-        }
-        .sheet(isPresented: $showProPaywall) {
-            NavigationStack {
-                ProPaywallView(onSkip: {
-                    showProPaywall = false
-                    completeOnboarding()
-                })
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Skip") {
-                            showProPaywall = false
-                            completeOnboarding()
-                        }
-                    }
-                }
-            }
-        }
+        .padding(.vertical, Self.welcomeInset)
     }
-    
-    private var canConnectPro: Bool {
-        !proEmail.isEmpty && !proPassword.isEmpty
-    }
-    
-    private func connectToPro() async {
-        proIsConnecting = true
-        proErrorMessage = nil
-        
-        let authProvider = FirebaseAuthProvider()
-        
-        do {
-            // Sign in or create account with Firebase
-            if proIsCreatingAccount {
-                _ = try await authProvider.createUser(
-                    email: proEmail.trimmingCharacters(in: .whitespacesAndNewlines),
-                    password: proPassword
-                )
-            } else {
-                _ = try await authProvider.signIn(
-                    email: proEmail.trimmingCharacters(in: .whitespacesAndNewlines),
-                    password: proPassword
-                )
-            }
-            
-            let baseUrl = "https://sync.yourpods.app"
-            let client = YourPodsProClient(baseUrl: baseUrl, authProvider: authProvider)
-            
-            // Validate session with backend
-            let session = try await client.validateSession()
 
-            // Reflect the account's Pro entitlement immediately so an already-Pro
-            // account isn't shown the upgrade paywall/nudge after signing in.
-            subscriptionManager.applyServerSession(session)
+    /// The words fading under the scroll view's bottom edge, and a chevron: there is more below. Decorative (VoiceOver reads the
+    /// words themselves), and it never takes a touch from the scroll view.
+    private var moreBelowCue: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [Self.pageBackground.opacity(0), Self.pageBackground], startPoint: .top, endPoint: .bottom)
+                .frame(height: 40)
+            Image(systemName: "chevron.compact.down")
+                .font(.title2.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 4)
+                .background(Self.pageBackground)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 
-            // Identify to RevenueCat by Firebase UID so this account's purchases
-            // (web or app) resolve to the same customer. Never anonymous.
-            if let uid = session.user.firebaseUid {
-                subscriptionManager.identify(
-                    firebaseUID: uid,
-                    earlyAdopterPricingEligible: session.earlyAdopterPricingEligible ?? false)
-            }
+    /// The page's background, the same as `OnboardingView`'s, for the fade at the bottom edge.
+    private static var pageBackground: Color {
+        #if os(iOS)
+        Color(.systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+}
 
-            // Create Pro profile
-            let profile = ServerProfile(
-                name: session.user.email,
-                baseUrl: baseUrl,
-                username: session.user.email,
-                deviceId: "yourpods-ios",
-                profileType: .yourpodsPro
-            )
-            
-            var profiles = loadProfiles()
-            profiles.append(profile)
-            saveProfiles(profiles)
-            
-            // Store password in Keychain for re-auth (kSecAttrAccessibleAfterFirstUnlock,
-            // so background sync can still re-auth after a reboot)
-            _ = KeychainHelper.shared.save(password: proPassword, forProfileId: profile.id)
-            
-            settingsManager.activeProfileId = profile.id
-            podcastManager.setSyncClient(client, deviceId: profile.deviceId)
-            podcastManager.loadSubscriptions()
-            
-            // Ask user about migration
-            if !podcastManager.subscriptions.isEmpty {
-                showMigrationConfirmation = true
-            } else {
-                // No local data to migrate — just sync
-                _ = await podcastManager.refreshAndSync(
-                    playerManager: playerManager,
-                    downloadManager: downloadManager,
-                    settingsManager: settingsManager,
-                    strategy: settingsManager.syncConflictStrategy
-                )
-                finishProOnboarding()
-            }
-            
-        } catch {
-            proErrorMessage = error.localizedDescription
-        }
-        
-        proIsConnecting = false
+/// The welcome page's measures and the rule for what gives way when it is short. Pure, so each is pinned in
+/// `WelcomePageLayoutTests`.
+enum WelcomeLayout {
+    /// The page's side inset for the words and the footer.
+    static let inset: CGFloat = 16
+    /// The widest the words and the footer get (iPad, Mac): a readable measure while the hero stays wide.
+    static let maxTextWidth: CGFloat = 420
+    /// Between the hero and "Welcome to YourPods".
+    static let heroToWords: CGFloat = 28
+    /// The least space above the group, and below it.
+    static let minimumEdge: CGFloat = 24
+    /// The welcome line's opacity of the primary colour: under the title, over the promise.
+    static let lineOpacity: Double = 0.78
+    /// The promise's: quieter than the welcome line, and still 4.5:1 on the page in both appearances, on the Mac too, where the
+    /// primary colour is itself 85% opaque.
+    static let promiseOpacity: Double = 0.66
+
+    /// The hero's height in a viewport `viewport` tall above words `words` tall: its `natural` height when there is room, else
+    /// what the words and the edges leave, but never less than `minimum`. The words never give way; the page scrolls instead.
+    static func heroHeight(viewport: CGFloat, words: CGFloat, natural: CGFloat, minimum: CGFloat) -> CGFloat {
+        let room = viewport - words - heroToWords - 2 * minimumEdge
+        return max(min(natural, room), min(natural, minimum))
     }
-    
-    private func performMigration() async {
-        guard let client = podcastManager.currentSyncClient as? YourPodsProClient else {
-            finishProOnboarding()
-            return
-        }
-        
-        do {
-            let subs = podcastManager.subscriptions.map(\.url)
-            let actions = podcastManager.allEpisodeActions()
-            let result = try await client.migrate(subscriptions: subs, episodeActions: actions)
-            migrationResult = "Migrated \(result.subscriptionsImported) subscriptions and \(result.episodeActionsImported) episode actions."
-        } catch {
-            proErrorMessage = "Migration failed: \(error.localizedDescription)"
-        }
-        
-        // Finish regardless of migration result
-        finishProOnboarding()
+
+    /// The scrolling content's height: the viewport, or more when the group and its edges need more (then it scrolls).
+    static func contentHeight(viewport: CGFloat, hero: CGFloat, words: CGFloat) -> CGFloat {
+        max(viewport, hero + heroToWords + words + 2 * minimumEdge)
     }
-    
-    private func finishProOnboarding() {
-        // An account that already has Pro (paid or early adopter) gets no upsell.
-        if !subscriptionManager.isPro && (selectedMode == .pro || selectedMode == .free) {
-            // Show paywall after account creation (easy skip for free users)
-            showProPaywall = true
-        } else {
-            completeOnboarding()
-        }
+
+    /// The hero's top: the group centred in the content, so the space above it matches the space below.
+    static func groupTop(viewport: CGFloat, hero: CGFloat, words: CGFloat) -> CGFloat {
+        (contentHeight(viewport: viewport, hero: hero, words: words) - (hero + heroToWords + words)) / 2
     }
-    
-    private func completeOnboarding() {
-        settingsManager.hasCompletedOnboarding = true
-        dismiss()
-        
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            navigationState.switchToAddPodcasts()
-        }
+
+    /// Whether content `contentHeight` tall runs on past the visible bottom `visibleMaxY` (by more than a few points).
+    static func hasMoreBelow(contentHeight: CGFloat, visibleMaxY: CGFloat) -> Bool {
+        contentHeight - visibleMaxY > 6
+    }
+}
+
+/// The welcome page's scrolling column: the hero, then the words, as `WelcomeLayout` places them. Its first subview is the hero,
+/// its second the words; the words are measured first and the hero gets what is left of `viewportHeight` (see
+/// `WelcomeLayout.heroHeight`).
+struct WelcomeColumn: Layout {
+    /// The scroll view's visible height, which its content cannot otherwise know.
+    let viewportHeight: CGFloat
+
+    private func measure(width: CGFloat, subviews: Subviews) -> (hero: CGFloat, words: CGFloat) {
+        guard subviews.count == 2 else { return (0, 0) }
+        let words = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        let natural = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        let hero = WelcomeLayout.heroHeight(viewport: viewportHeight, words: words, natural: natural,
+                                            minimum: EverywhereLayout.minimumHeight)
+        return (hero, words)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 402
+        let (hero, words) = measure(width: width, subviews: subviews)
+        return CGSize(width: width, height: WelcomeLayout.contentHeight(viewport: viewportHeight, hero: hero, words: words))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let (hero, words) = measure(width: bounds.width, subviews: subviews)
+        let top = bounds.minY + WelcomeLayout.groupTop(viewport: viewportHeight, hero: hero, words: words)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: top), proposal: ProposedViewSize(width: bounds.width, height: hero))
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: top + hero + WelcomeLayout.heroToWords), anchor: .top,
+                          proposal: ProposedViewSize(width: bounds.width, height: words))
     }
 }

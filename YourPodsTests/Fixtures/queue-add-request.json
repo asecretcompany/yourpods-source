@@ -1,0 +1,23 @@
+{
+  "endpoint": "POST /api/yourpods/queue/add",
+  "contract": "SYNC_CONTRACT.md §3",
+  "note": "Single-item append. addToTop puts it at the head instead. The bulk path is POST /queue/sync, whose per-item parser has always accepted both casings — note that it spells artUrl's snake form `artwork_url`, an inconsistency preserved there for compatibility. This endpoint uses the plain `art_url`.",
+  "canonical": {
+    "podcastUrl": "https://feeds.example.com/show.xml",
+    "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+    "episodeGuid": "ep-42-guid",
+    "title": "Episode 42",
+    "podcastTitle": "Example Show",
+    "artUrl": "https://cdn.example.com/art.jpg",
+    "addToTop": false
+  },
+  "legacySnake": {
+    "podcast_url": "https://feeds.example.com/show.xml",
+    "episode_url": "https://cdn.example.com/ep-42.mp3",
+    "episode_guid": "ep-42-guid",
+    "title": "Episode 42",
+    "podcast_title": "Example Show",
+    "art_url": "https://cdn.example.com/art.jpg",
+    "add_to_top": false
+  }
+}

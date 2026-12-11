@@ -6,7 +6,7 @@ import Foundation
 /// background URL session tasks on watchOS. These constants encode that
 /// constraint so it can be validated by tests.
 ///
-/// **Crash reference:** F5230ADA, D9447DC9 — both CAROUSEL watchdog
+/// **Crash reference:** two shipped crashes, both CAROUSEL watchdog
 /// kills with "Exhausted wall time allowance of 15.00 seconds."
 enum WatchBackgroundSessionConfig {
     /// Maximum wall-time the CAROUSEL watchdog allows for background URL session tasks.

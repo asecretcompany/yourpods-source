@@ -20,16 +20,16 @@ final class ConflictChoicePersistenceTests: XCTestCase {
 
     private var settings: SettingsManager!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "syncConflictStrategy")
         settings = SettingsManager()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "syncConflictStrategy")
         settings = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - The mapping

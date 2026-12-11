@@ -1,0 +1,26 @@
+{
+  "message": "synced",
+  "count": 1,
+  "accepted": [
+    {
+      "episodeUrl": "https://cdn.example.com/ep1.mp3",
+      "version": 2,
+      "completed": false,
+      "positionSec": 1834.2,
+      "nowPlaying": true,
+      "clientUpdatedAt": "2026-10-29T10:00:00Z"
+    }
+  ],
+  "conflicts": [
+    {
+      "episodeUrl": "https://cdn.example.com/ep2.mp3",
+      "server": {
+        "positionSec": 600,
+        "completed": false,
+        "nowPlaying": false,
+        "version": 1,
+        "clientUpdatedAt": "2026-10-29T09:30:00.25Z"
+      }
+    }
+  ]
+}

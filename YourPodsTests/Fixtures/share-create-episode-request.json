@@ -1,0 +1,26 @@
+{
+  "endpoint": "POST /api/yourpods/share/create",
+  "contract": "SYNC_CONTRACT.md §5",
+  "note": "A plain episode share at a time: the link opens the episode and starts it at startSec. This is how the web (and iOS from 26.10.1) shares a note: the note's time floored to the whole second. There is no clipId, so the server fetches the feed and requires an item matching episodeGuid or episodeUrl (it scans every item); the link stores the body's podcastUrl, episodeUrl, episodeGuid and startSec. It is sent with either the X-Firebase-AppCheck header (iOS) or a Firebase Bearer token (web); a plain share needs no user. kind may be omitted ('' means episode, which the web relies on) but a client should send 'episode'. startSec is whole seconds: send an integer. Since 2026.10.391 a fractional number is floored (fractional, below, is stored as 754); servers before that build answer it with 400 invalid JSON, so a client that may meet one floors it itself. A number outside the 32-bit integer range is 400 invalid startSec. A body whose podcastUrl or episodeUrl looks like a private or paid feed (ultra.IsPrivateFeed; private-feed-cases.json states the rule) is refused with privateFeed (400 private_feed) after the body checks and before the per-IP daily cap and any feed fetch, and nothing is stored. This endpoint decodes with encoding/json alone, so it reads only these camelCase keys: the file has no legacySnake and is not in the casing guard. The shareId in created is a placeholder: the server mints ten characters of a-z, A-Z and 0-9 today, which is not a contract promise (treat it as opaque).",
+  "canonical": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/ep-2.mp3",
+    "episodeGuid": "guid-2",
+    "startSec": 754
+  },
+  "fractional": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/ep-2.mp3",
+    "episodeGuid": "guid-2",
+    "startSec": 754.38
+  },
+  "responses": {
+    "created": {
+      "status": 200,
+      "body": { "shareId": "qZ7mK3vR9t", "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t", "enhanced": false }
+    },
+    "privateFeed": { "status": 400, "body": { "error": "private_feed" } }
+  }
+}

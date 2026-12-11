@@ -1,56 +1,76 @@
 import Foundation
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
+
+/// Artwork size for the Recently Updated cards.
+///
+/// Small halves the card width; the row loses exactly that many points, so the
+/// two-line title and podcast-name allowance is unchanged at either size.
+/// A proportional scale would clip the second title line.
+enum RecentArtworkSize: String, Codable, CaseIterable, Sendable {
+    case `default`
+    case small
+}
 
 /// Layout calculator for the Recently Updated grid on the Home screen.
 /// Extracted from HomeView so grid height accounts for actual available width.
+///
+/// Row count and artwork size are parameters with today's values as defaults,
+/// so an un-parameterized call is exactly the pre-customization behavior.
+/// `cardWidth` and `rowHeight` are functions rather than the constants they
+/// used to be: that makes every reader a build error, so none can keep using
+/// the fixed 110/170 while the user has chosen small artwork.
 struct RecentGridLayout {
-    static let cardWidth: CGFloat = 110
     static let cardSpacing: CGFloat = 12
     static let horizontalPadding: CGFloat = 16
-    static let rowHeight: CGFloat = 170
     static let rowSpacing: CGFloat = 14
 
-    /// Width of the main screen.
-    ///
-    /// `HomeView` sets the grid's `.frame(height:)` from *outside* the
-    /// `GeometryReader` that lays the grid out — a `GeometryReader` fills its
-    /// parent, so its height has to be decided before its own width is known.
-    /// That is why this reads the screen rather than the container.
-    ///
-    /// `UIScreen` does not exist on macOS, which broke the `YourPodsMac`
-    /// build outright. Resolved per-platform here so the layout math has one
-    /// home and `HomeView` stays platform-free.
-    static var screenWidth: CGFloat {
-        #if canImport(UIKit)
-        return UIScreen.main.bounds.width
-        #elseif canImport(AppKit)
-        // `NSScreen.main` is nil when no display is attached (headless CI,
-        // some remote sessions). A 13" laptop width keeps the grid sane.
-        return NSScreen.main?.frame.width ?? 1440
-        #else
-        return 390
-        #endif
+    /// Rows the user may choose. Anything outside this is clamped, including a
+    /// value synced in from another client.
+    static let rowRange: ClosedRange<Int> = 1...4
+
+    static func cardWidth(artwork: RecentArtworkSize = .default) -> CGFloat {
+        switch artwork {
+        case .default: return 110
+        case .small:   return 55
+        }
+    }
+
+    static func rowHeight(artwork: RecentArtworkSize = .default) -> CGFloat {
+        switch artwork {
+        case .default: return 170
+        // 170 - (110 - 55): the card shrinks, the text allowance does not.
+        case .small:   return 115
+        }
+    }
+
+    static func clampRows(_ rows: Int) -> Int {
+        min(max(rows, rowRange.lowerBound), rowRange.upperBound)
     }
 
     /// Number of columns that fit at the given container width.
-    static func columnsPerRow(availableWidth: CGFloat) -> Int {
+    static func columnsPerRow(availableWidth: CGFloat,
+                              artwork: RecentArtworkSize = .default) -> Int {
         let usable = availableWidth - (horizontalPadding * 2)
-        return max(1, Int(usable / (cardWidth + cardSpacing)))
+        return max(1, Int(usable / (cardWidth(artwork: artwork) + cardSpacing)))
     }
 
-    /// Whether all episodes fit in ≤2 rows (use centered grid vs. horizontal scroll).
-    static func fitsOnScreen(episodeCount: Int, availableWidth: CGFloat) -> Bool {
-        episodeCount <= columnsPerRow(availableWidth: availableWidth) * 2
+    /// Whether all episodes fit in the chosen row count (centered grid vs.
+    /// horizontal scroll).
+    static func fitsOnScreen(episodeCount: Int,
+                             availableWidth: CGFloat,
+                             rows: Int = 2,
+                             artwork: RecentArtworkSize = .default) -> Bool {
+        episodeCount <= columnsPerRow(availableWidth: availableWidth, artwork: artwork) * clampRows(rows)
     }
 
     /// Total height for the grid section.
-    static func gridHeight(episodeCount: Int, availableWidth: CGFloat) -> CGFloat {
-        let cols = columnsPerRow(availableWidth: availableWidth)
-        let rows = CGFloat(min(Int(ceil(Double(episodeCount) / Double(cols))), 2))
-        return (rowHeight * rows) + (rows > 1 ? rowSpacing : 0)
+    static func gridHeight(episodeCount: Int,
+                           availableWidth: CGFloat,
+                           rows: Int = 2,
+                           artwork: RecentArtworkSize = .default) -> CGFloat {
+        let cols = columnsPerRow(availableWidth: availableWidth, artwork: artwork)
+        let maxRows = clampRows(rows)
+        let used = max(1, min(Int(ceil(Double(episodeCount) / Double(cols))), maxRows))
+        return (rowHeight(artwork: artwork) * CGFloat(used))
+            + (rowSpacing * CGFloat(used - 1))
     }
 }

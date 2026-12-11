@@ -1,0 +1,19 @@
+{
+  "endpoint": "POST /api/yourpods/episodes/favorite",
+  "contract": "SYNC_CONTRACT.md §8, §8.5",
+  "note": "camelCase only, like /episodes/hide: the handler decodes with encoding/json and reads no snake_case keys, so this file has no legacySnake and is not in the server's casing-parity test. The body is a single object or an array of them. episodeUrl is required; every other key is optional. title, podcastTitle, artUrl and episodeGuid are the episode's display metadata (§8.5): an empty or absent value never erases what the server holds, and a star never bumps the playback version. The first item carries everything; the second is the bare shape every client sent before 2026.10.388.",
+  "canonical": [
+    {
+      "episodeUrl": "https://cdn.example.com/ep-42.mp3",
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeGuid": "ep-42-guid",
+      "title": "Episode 42",
+      "podcastTitle": "Example Show",
+      "artUrl": "https://cdn.example.com/art.jpg"
+    },
+    {
+      "episodeUrl": "https://cdn.example.com/ep-43.mp3",
+      "podcastUrl": "https://feeds.example.com/show.xml"
+    }
+  ]
+}

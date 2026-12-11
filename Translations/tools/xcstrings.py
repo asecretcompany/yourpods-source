@@ -25,6 +25,8 @@ every catalog in the repo, and a guard test fails if any of them stops
 matching.
 """
 import json
+import os
+import subprocess
 
 
 def dump(obj, indent=0):
@@ -59,6 +61,20 @@ def write(path, catalog):
         raise ValueError(f'{path}: serializer lost data — refusing to write')
     with open(path, 'w', encoding='utf-8') as f:
         f.write(text)
+
+
+def catalog_paths(root):
+    """Every `.xcstrings` catalog in the checkout at `root`, as sorted absolute paths.
+
+    Asks git rather than globbing: a glob walks ignored build output (DerivedData
+    under `build/` can hold tens of GB and copies of the catalogs) and any nested git
+    worktrees, whose catalogs belong to other checkouts.
+    """
+    listed = subprocess.run(
+        ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.xcstrings"],
+        check=True, capture_output=True, text=True).stdout
+    paths = {os.path.join(root, relative) for relative in listed.split("\0") if relative}
+    return sorted(path for path in paths if os.path.exists(path))
 
 
 def verify(paths):

@@ -1,6 +1,47 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Ungrouped" : {
+      "comment" : "Watch Library section containing shows without a folder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ungrouped"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ohne Gruppe"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin grupo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sans groupe"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senza gruppo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zonder groep"
+          }
+        }
+      }
+    },
     "1 hour" : {
       "comment" : "A duration value used in two pickers: the background-refresh interval in Settings (how often the app checks feeds) and the sleep-timer option list on the Apple Watch (stop playing after this long). Must work as a bare duration in both, so avoid words like 'every' or 'after'.",
       "localizations" : {
@@ -102,6 +143,363 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "30 minuten"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.downloading" : {
+      "comment" : "VoiceOver, spoken at the end of an Apple Watch queue row: the episode is being downloaded to the watch now. Lower case because it follows a comma inside a longer label. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "downloading"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "wird geladen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "descargando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "téléchargement en cours"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "download in corso"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "wordt gedownload"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.failed" : {
+      "comment" : "VoiceOver, end of a queue row; same position and casing as `a11y.watch.queueRow.fromPhone`. A download to the Watch failed. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "couldn't download"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "error al descargar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "échec du téléchargement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "download non riuscito"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "download mislukt"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.fromPhone" : {
+      "comment" : "VoiceOver, end of a queue row; lower case after a comma, like `a11y.watch.queueRow.downloading`. The iPhone is sending this episode's file to the Watch. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "coming from your iPhone"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kommt von deinem iPhone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "llega desde tu iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrive depuis votre iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in arrivo dal tuo iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "komt van je iPhone"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.needsPhone" : {
+      "comment" : "VoiceOver, end of a queue row; same position and casing as `a11y.watch.queueRow.fromPhone`. The Watch can't download this episode itself: the feed needs a login the Watch doesn't have. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "needs your iPhone"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "braucht dein iPhone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "necesita tu iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nécessite votre iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "richiede il tuo iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "heeft je iPhone nodig"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.noAudio" : {
+      "comment" : "VoiceOver, spoken at the end of an Apple Watch queue row: the episode has neither a download nor a stream address, so it cannot play. Lower case because it follows a comma inside a longer label. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "no audio source"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "keine Audioquelle"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sin fuente de audio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aucune source audio"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nessuna sorgente audio"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "geen audiobron"
+          }
+        }
+      }
+    },
+    "a11y.watch.queueRow.willStream" : {
+      "comment" : "VoiceOver, spoken at the end of an Apple Watch queue row: the episode is not downloaded and will play over the network. Lower case because it follows a comma inside a longer label. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "will stream"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "wird gestreamt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "se reproducirá en streaming"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sera lu en streaming"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "da riprodurre in streaming"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "wordt gestreamd"
+          }
+        }
+      }
+    },
+    "Couldn't Sync" : {
+      "comment" : "Apple Watch Library row after Sync with iPhone got no answer from the iPhone. The caption 'Tap to try again.' sits below it and the row is tappable. Watch row title: keep it very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht synchronisiert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error al sincronizar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de la synchronisation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizzazione non riuscita"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniseren mislukt"
+          }
+        }
+      }
+    },
+    "Gets your podcasts and their logins from your iPhone." : {
+      "comment" : "VoiceOver hint on the Apple Watch Library's Sync with iPhone row. Logins are the usernames and passwords of password-protected podcasts. iPhone is never translated.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lädt deine Podcasts und ihre Anmeldedaten vom iPhone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtiene tus podcasts y sus datos de acceso del iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Récupère vos podcasts et leurs identifiants depuis l'iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recupera i tuoi podcast e i relativi dati di accesso dall'iPhone."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haalt je podcasts en hun inloggegevens op van je iPhone."
+          }
+        }
+      }
+    },
+    "Share" : {
+      "comment" : "The VERB, under a share icon in the episode detail sheet; tapping it opens a menu of share options. Sits in a narrow icon-button caption, so it must stay very short — ideally one word.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teilen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partager"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Condividi"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deel"
           }
         }
       }
@@ -1159,6 +1557,48 @@
         }
       }
     },
+    "a11y.episode.state.favorited" : {
+      "comment" : "VoiceOver: this episode is starred as a favorite. Spoken as one attribute among several in an episode row's label, so keep it a short state word, not a sentence.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Favorited"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorito"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favori"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preferito"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favoriet"
+          }
+        }
+      }
+    },
     "a11y.episode.state.hidden" : {
       "comment" : "VoiceOver: this episode is hidden from the list.",
       "extractionState" : "extracted_with_value",
@@ -1202,7 +1642,7 @@
       }
     },
     "a11y.episode.state.inQueue" : {
-      "comment" : "VoiceOver: this episode is in the Up Next queue. 'Up Next' is a product term — see TRANSLATION.md.",
+      "comment" : "VoiceOver: this episode is in the Up Next queue. 'Up Next' is a product term — translate it the same way everywhere.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
@@ -1621,6 +2061,48 @@
         }
       }
     },
+    "a11y.watch.download.retry.hint" : {
+      "comment" : "VoiceOver hint on the failed-download button. Heard, not read.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tries the download again."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versucht den Download erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reintenta la descarga."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relance le téléchargement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riprova il download."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probeert de download opnieuw."
+          }
+        }
+      }
+    },
     "a11y.watch.queueRow" : {
       "comment" : "VoiceOver label for a queue row on the watch. Argument 1 is the episode title, 2 the show, 3 its download or playback state.",
       "extractionState" : "extracted_with_value",
@@ -1838,6 +2320,111 @@
         }
       }
     },
+    "Check Feed" : {
+      "comment" : "Button on the Apple Watch episode list of one podcast, shown when the paired iPhone is out of reach or did not answer. It reads the newest episodes straight from the podcast's RSS feed over the watch's own connection. An action button: use your platform's button form. Watch screen — keep it very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feed prüfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobar feed"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier le flux"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlla feed"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controleer feed"
+          }
+        }
+      }
+    },
+    "Checking feed..." : {
+      "comment" : "Spinner label on the Apple Watch episode list while the watch reads the podcast's RSS feed itself, without the iPhone. English uses three ASCII dots; use your language's normal ellipsis convention.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feed wird geprüft …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobando feed…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification du flux…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controllo feed..."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feed controleren..."
+          }
+        }
+      }
+    },
+    "Couldn't Check Feed" : {
+      "comment" : "Headline when the Apple Watch could not read the podcast's RSS feed itself (network error, error page, or not a feed). The caption 'Tap to try again.' sits below it and the row is a button that retries. Watch headline — keep it very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfung fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error al comprobar el feed"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de la vérification"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feed non controllato"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle mislukt"
+          }
+        }
+      }
+    },
     "Couldn't Load Episodes" : {
       "comment" : "Headline of the error state on the Apple Watch episode list, shown when the watch's request for a show's episodes to the paired iPhone failed. The caption 'Tap to try again.' sits below it and the whole block is tappable. Watch headline — keep it very short.",
       "localizations" : {
@@ -1863,6 +2450,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Episodi non caricati"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laden mislukt"
+          }
+        }
+      }
+    },
+    "Couldn't Load Library" : {
+      "comment" : "Headline of the error state on the Apple Watch Library screen, shown when the paired iPhone did not answer the watch's request for the podcast list. The caption 'Tap to try again.' sits below it and the whole block is tappable. Watch headline — keep it very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mediathek nicht geladen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error al cargar biblioteca"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec du chargement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libreria non caricata"
           }
         },
         "nl" : {
@@ -2489,6 +3111,41 @@
         }
       }
     },
+    "From the podcast's feed" : {
+      "comment" : "Small footer under up to three episodes on the Apple Watch episode list, telling the listener these were read straight from the podcast's RSS feed rather than sent by the iPhone. A short phrase, not a sentence.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dem Feed des Podcasts"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Del feed del podcast"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depuis le flux du podcast"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dal feed del podcast"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uit de feed van de podcast"
+          }
+        }
+      }
+    },
     "iPhone Not Reachable" : {
       "comment" : "Headline of the state on the Apple Watch episode list shown when the watch cannot reach the paired phone. iPhone is Apple's product name and is never translated. The caption 'Open YourPods on your iPhone to browse episodes.' sits below it. A headline on a watch screen — must stay very short.",
       "localizations" : {
@@ -2520,6 +3177,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iPhone onbereikbaar"
+          }
+        }
+      }
+    },
+    "Keep your iPhone nearby to load your library." : {
+      "comment" : "Small caption under the 'iPhone Not Reachable' headline on the Apple Watch Library screen. The watch gets its podcast list from the paired iPhone and asks again by itself once the phone is back in reach. iPhone is Apple's product name and is never translated. Tiny caption on a watch screen — keep it short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Halte dein iPhone in der Nähe, um deine Mediathek zu laden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén tu iPhone cerca para cargar tu biblioteca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gardez votre iPhone à proximité pour charger votre bibliothèque."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tieni iPhone vicino per caricare la libreria."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Houd je iPhone in de buurt om je bibliotheek te laden."
           }
         }
       }
@@ -2707,6 +3399,41 @@
         }
       }
     },
+    "Loading library..." : {
+      "comment" : "Spinner label on the Apple Watch Library screen while the watch waits for the podcast list from the paired iPhone. Also the VoiceOver label of the small spinner that replaces the refresh button. 'Library' is the screen name — keep it consistent with that translation. English uses three ASCII dots; use your language's normal ellipsis convention.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mediathek wird geladen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cargando biblioteca…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chargement de la bibliothèque…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caricamento libreria..."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bibliotheek laden..."
+          }
+        }
+      }
+    },
     "Mark as Played" : {
       "comment" : "Command that marks the episode as fully listened to, removing it from the queue and advancing playback. Menu item and VoiceOver action. 'Played' means listened-to, not 'currently playing'.",
       "localizations" : {
@@ -2773,6 +3500,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Geen afleveringen"
+          }
+        }
+      }
+    },
+    "No Episodes Found" : {
+      "comment" : "Shown on the Apple Watch episode list when the watch read the podcast's RSS feed itself and found nothing it can play at the top of it. A button: 'Tap to try again.' sits under it and reads the feed again. Watch headline — keep it very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Folgen gefunden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontraron episodios"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun épisode trouvé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun episodio trovato"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen afleveringen gevonden"
           }
         }
       }
@@ -2917,6 +3679,41 @@
         }
       }
     },
+    "Now Playing on iPhone" : {
+      "comment" : "Short title for the Now Playing row on Apple Watch that opens the paired iPhone's remote controls.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe auf dem iPhone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En reproducción en el iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture sur iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In riproduzione su iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speelt op iPhone"
+          }
+        }
+      }
+    },
     "Now Playing on iPhone, %@, %@, %@" : {
       "comment" : "watchOS VoiceOver label for the row showing what the paired iPhone is currently playing. Argument 1 is the episode title, 2 the show name, 3 a state word ('playing' or 'paused') that the app currently supplies in English. 'Now Playing' is Apple's standard term for the current-playback screen. Heard, not read.",
       "localizations" : {
@@ -2958,6 +3755,41 @@
         }
       }
     },
+    "Now Playing on Watch" : {
+      "comment" : "Short title for the Now Playing row that opens playback controls on this Apple Watch.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe auf der Apple Watch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En reproducción en el Apple Watch"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture sur Apple Watch"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In riproduzione su Apple Watch"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speelt op Apple Watch"
+          }
+        }
+      }
+    },
     "Now Playing on Watch, %@, %@, %@" : {
       "comment" : "watchOS VoiceOver label for the row showing what the watch itself is playing (local playback, not the phone's). Argument 1 is the episode title, 2 the show name, 3 a state word ('playing' or 'paused') that the app currently supplies in English. 'Watch' is the Apple Watch device, never the verb 'to watch'; 'Now Playing' is Apple's standard term. Heard, not read.",
       "localizations" : {
@@ -2995,6 +3827,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Speelt nu op Apple Watch, %1$@, %2$@, %3$@"
+          }
+        }
+      }
+    },
+    "Open Watch Player" : {
+      "comment" : "Navigation link in the Apple Watch app's iPhone remote. It opens local playback controls for the episode without starting playback.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watch-Player öffnen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir el reproductor del Apple Watch"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir le lecteur de l’Apple Watch"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri il player su Apple Watch"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open de speler op Apple Watch"
           }
         }
       }
@@ -4250,8 +5117,78 @@
         }
       }
     },
+    "Sync with iPhone" : {
+      "comment" : "Row at the top of the Apple Watch Library. Tapping it asks the paired iPhone for the podcast list again (and the podcasts' logins). iPhone is Apple's product name and is never translated. Watch row title: keep it short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit iPhone synchronisieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizar con el iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniser avec l'iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizza con iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniseer met iPhone"
+          }
+        }
+      }
+    },
+    "Syncing…" : {
+      "comment" : "Apple Watch Library row while the watch waits for the iPhone's answer to Sync with iPhone. Progress state, not a button. Very short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisiere …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisation…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizzazione…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniseren…"
+          }
+        }
+      }
+    },
     "Tap to try again." : {
-      "comment" : "Small caption under the 'Couldn't Load Episodes' headline on the Apple Watch episode list; the whole empty state is a tappable button that retries the request to the phone. Instruction to tap the watch screen. One short line only.",
+      "comment" : "Small caption under a headline on the Apple Watch that retries when tapped: 'Couldn't Load Library' and 'Couldn't Load Episodes' ask the phone again; 'Couldn't Check Feed' and 'No Episodes Found' read the podcast's RSS feed again. Instruction to tap the watch screen. One short line only.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -4316,6 +5253,209 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deze podcast heeft geen afleveringen op je iPhone."
+          }
+        }
+      }
+    },
+    "This podcast needs your iPhone." : {
+      "comment" : "Shown on the Apple Watch episode list when the watch cannot read this podcast's feed by itself: the feed needs a password, or does not use a secure (HTTPS) address. Addresses the listener. iPhone is Apple's product name and is never translated. Tiny caption — keep it short.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Podcast braucht dein iPhone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este podcast necesita tu iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce podcast nécessite votre iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo podcast richiede il tuo iPhone."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze podcast heeft je iPhone nodig."
+          }
+        }
+      }
+    },
+    "queue.clip.markDone" : {
+      "comment" : "Context-menu item and VoiceOver action on a clip row in Up Next. It takes the clip out of Up Next as finished with, without playing it through. It takes the place of 'Mark as Played', which does not apply to a clip. Imperative verb phrase; 'Done' means finished with, not 'played'.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mark Done"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als erledigt markieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcar como terminado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marquer comme terminé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segna come completata"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markeer als klaar"
+          }
+        }
+      }
+    },
+    "watch.download.failed" : {
+      "comment" : "A download to the Watch failed. Tapping retries. Very short.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't download"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error al descargar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec du téléchargement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download non riuscito"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download mislukt"
+          }
+        }
+      }
+    },
+    "watch.download.fromPhone" : {
+      "comment" : "Apple Watch download control while the iPhone sends this episode's file. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From iPhone"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vom iPhone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desde el iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depuis l'iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dall'iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Van iPhone"
+          }
+        }
+      }
+    },
+    "watch.download.needsPhone" : {
+      "comment" : "The Watch can't download this episode itself: the feed needs a login the Watch doesn't have. Very short.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs your iPhone"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Braucht dein iPhone"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesita tu iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nécessite votre iPhone"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiede il tuo iPhone"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeft je iPhone nodig"
           }
         }
       }
@@ -4404,6 +5544,678 @@
         }
       }
     },
+    "watch.status.batteryLow" : {
+      "comment" : "Apple Watch player status line when the watch battery is too low to stream an episode over the network. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Battery too low to stream"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Akku zu schwach zum Streamen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batería baja para streaming"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batterie trop faible pour le streaming"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batteria troppo scarica per lo streaming"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batterij te laag om te streamen"
+          }
+        }
+      }
+    },
+    "watch.status.buffering" : {
+      "comment" : "Apple Watch player status line while the stream is loading more audio. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Buffering…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puffern …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cargando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chargement…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caricamento…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bufferen…"
+          }
+        }
+      }
+    },
+    "watch.status.connectHeadphones" : {
+      "comment" : "Apple Watch player status line when playback needs Bluetooth headphones and none are connected. Very short: watch screen. 'Bluetooth' is a name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Connect Bluetooth headphones and try again"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinde Bluetooth-Kopfhörer und versuche es erneut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecta auriculares Bluetooth y vuelve a intentarlo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectez des écouteurs Bluetooth et réessayez"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega cuffie Bluetooth e riprova"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbind een bluetooth-koptelefoon en probeer het opnieuw"
+          }
+        }
+      }
+    },
+    "watch.status.error" : {
+      "comment" : "Apple Watch player status line when playback failed with a system error. Argument 1 is the system's error description.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Error: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fehler: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erreur : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Errore: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fout: %@"
+          }
+        }
+      }
+    },
+    "watch.status.failed" : {
+      "comment" : "Apple Watch player status line when the episode could not be played. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Playback failed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error de reproducción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de la lecture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riproduzione non riuscita"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afspelen mislukt"
+          }
+        }
+      }
+    },
+    "watch.status.noAudioSource" : {
+      "comment" : "Apple Watch player status line when the episode is neither downloaded to the watch nor streamable. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No audio source"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Audioquelle"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin fuente de audio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune source audio"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna sorgente audio"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen audiobron"
+          }
+        }
+      }
+    },
+    "watch.status.noEpisode" : {
+      "comment" : "Apple Watch player status line when nothing is loaded. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No episode"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Folge"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún episodio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun épisode"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun episodio"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen aflevering"
+          }
+        }
+      }
+    },
+    "watch.status.paused" : {
+      "comment" : "Apple Watch player status line while playback is paused. A state, not a command. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausiert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pausa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pause"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In pausa"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gepauzeerd"
+          }
+        }
+      }
+    },
+    "watch.status.playing" : {
+      "comment" : "Apple Watch player status line while a downloaded episode plays. A state, not a command. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Playing"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproduciendo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture en cours"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In riproduzione"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speelt af"
+          }
+        }
+      }
+    },
+    "watch.status.playingAt" : {
+      "comment" : "Apple Watch player status line while a downloaded episode plays, with the elapsed time. Argument 1 is the position as minutes:seconds, e.g. 3:07. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Playing %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproduciendo %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In riproduzione %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speelt af %@"
+          }
+        }
+      }
+    },
+    "watch.status.settingUp" : {
+      "comment" : "Apple Watch player status line while the episode's audio is being prepared. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Setting up…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird vorbereitet …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparazione…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorbereiden…"
+          }
+        }
+      }
+    },
+    "watch.status.stalled" : {
+      "comment" : "Apple Watch player status line after playback was stopped because the stream kept buffering. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stopped: buffering too long"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestoppt: Puffern dauerte zu lange"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detenido: la carga tardaba demasiado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêté : chargement trop long"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrotto: caricamento troppo lungo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestopt: bufferen duurde te lang"
+          }
+        }
+      }
+    },
+    "watch.status.streaming" : {
+      "comment" : "Apple Watch player status line while an episode starts playing over the network rather than from a download. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Streaming…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird gestreamt …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En streaming…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En streaming…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In streaming…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streamt…"
+          }
+        }
+      }
+    },
+    "watch.status.streamingAt" : {
+      "comment" : "Apple Watch player status line while streaming, with the elapsed time. Argument 1 is the position as minutes:seconds, e.g. 3:07. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Streaming %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stream %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En streaming %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En streaming %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In streaming %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streamt %@"
+          }
+        }
+      }
+    },
+    "watch.status.tapToStart" : {
+      "comment" : "Apple Watch player hint for a downloaded episode that is not playing yet. 'play' is the play button. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tap play to start"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Starten auf Abspielen tippen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca reproducir para empezar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touchez Lire pour commencer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca Riproduci per iniziare"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tik op Speel af om te starten"
+          }
+        }
+      }
+    },
+    "watch.status.tapToStream" : {
+      "comment" : "Apple Watch player hint for an episode that will play over the network. 'play' is the play button. Very short: watch screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tap play to stream"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Streamen auf Abspielen tippen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca reproducir para hacer streaming"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touchez Lire pour le streaming"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca Riproduci per lo streaming"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tik op Speel af om te streamen"
+          }
+        }
+      }
+    },
     "Your library will appear here when synced from the iPhone app." : {
       "comment" : "Description of the 'No Podcasts' empty state in the Apple Watch app; the watch can only show the library after the iPhone app has sent it. 'Library' is the screen name — keep it consistent with that translation.",
       "localizations" : {
@@ -4470,6 +6282,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "YourPods"
+          }
+        }
+      }
+    },
+    "queue.clip.a11yLabel.moment" : {
+      "comment" : "VoiceOver label for a moment row in Up Next, read as one element. Argument 1 is the moment's title, argument 2 its length already spelled out for the locale (e.g. '1 min, 5 sec'), argument 3 the title of the episode it comes from and argument 4 the podcast's title; the titles are user content from the feed, never translated. Positional specifiers: keep all four, in any order.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Moment: %1$@, %2$@, from %3$@, %4$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moment: %1$@, %2$@, aus %3$@, %4$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Momento: %1$@, %2$@, de %3$@, %4$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moment : %1$@, %2$@, de %3$@, %4$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Momento: %1$@, %2$@, da %3$@, %4$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moment: %1$@, %2$@, uit %3$@, %4$@"
+          }
+        }
+      }
+    },
+    "queue.clip.a11yLabel.topic" : {
+      "comment" : "VoiceOver label for a topic row in Up Next, read as one element. Argument 1 is the topic's title, argument 2 its listening length already spelled out for the locale (e.g. '18 min, 10 sec'), argument 3 the title of the episode it comes from and argument 4 the podcast's title; the titles are user content from the feed, never translated. Positional specifiers: keep all four, in any order.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Topic: %1$@, %2$@, from %3$@, %4$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thema: %1$@, %2$@, aus %3$@, %4$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tema: %1$@, %2$@, de %3$@, %4$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sujet : %1$@, %2$@, de %3$@, %4$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Argomento: %1$@, %2$@, da %3$@, %4$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onderwerp: %1$@, %2$@, uit %3$@, %4$@"
           }
         }
       }

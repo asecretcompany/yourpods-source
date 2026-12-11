@@ -1,0 +1,8 @@
+{
+  "fixture": "ultra/ultra-episode-redesign-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/ultra-episode-redesign-response.json, vendored byte for byte (sha256 430e8382282f2202e99e37c4701a8c4fd9507e08d74ee9aba54036ea1df46405, 4525 bytes; it was 1a9111ed59a84d88d08421500e01ad74def92d60a1d4a59679fb47565880ba07, 4449 bytes, before `sponsors` was added)",
+  "server_main_commit_checked": "c05a1e008f1d3d92fe3d4fda559b012c20a5df2c",
+  "server_commit_that_last_changed_the_fixture": "c05a1e008f1d3d92fe3d4fda559b012c20a5df2c",
+  "server_commit_that_added_the_fixture": "14112d623029a3fe9a12b2817ebe68a407a3d149",
+  "used_by": "UltraFixturesTests.test_theRedesignFixture_isTheServersBytes_andTheOnlyOneWithTheScreenFields (sha256 and the shape of the five fields); UltraModelsDecodeTests.test_theRedesignFixture_decodesEveryScreenField and UltraModelsDecodeTests.test_screenFields_wrongShapes_table (UltraEpisodeState and UltraTopic decoding); UltraFixturesTests.test_theSponsorsFixture_decodes (`sponsors`: the names GiveDirectly and LMNT, in order)"
+}

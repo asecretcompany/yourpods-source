@@ -1,0 +1,23 @@
+{
+  "endpoint": "DELETE /account/ultra/history",
+  "contract": "SYNC_CONTRACT.md §10.14",
+  "note": "A purge that removed nothing: an account with no Ultra history, or a second call (the route is idempotent). It still answers 200 with `purged: true`, and the server still records `purgedAt` as the account's purge time, because a device may hold cached Ultra state the server does not. Every count is 0 and every key is present. The fixture test compares `purgedAt` by form, never by value (the value here is an example); a client compares it as a time, never as a string (§10.14).",
+  "responses": [
+    {
+      "status": 200,
+      "body": {
+        "purged": true,
+        "purgedAt": "2026-11-23T21:04:05.512Z",
+        "removed": {
+          "episodes": 0,
+          "follows": 0,
+          "ratings": 0,
+          "clipDoneMarks": 0,
+          "upNextRows": 0,
+          "listItems": 0,
+          "translations": 0
+        }
+      }
+    }
+  ]
+}

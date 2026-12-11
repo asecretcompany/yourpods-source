@@ -1,5 +1,7 @@
 import XCTest
 import SwiftData
+import os
+import Observation
 @testable import YourPods
 
 /// Direct unit tests of the one mapper both refresh paths use.
@@ -74,6 +76,22 @@ final class FeedMetadataMapperTests: XCTestCase {
                        "Preserves today's additive-only behavior — clearing is tracked separately")
     }
 
+    /// Stored titles were never refreshed, so an episode first saved under a bad parse
+    /// (libsyn's double-escaped `<itunes:title>`: "Early &amp; AI") kept it forever.
+    func test_refreshesEpisodeTitle_butNeverBlanksIt() {
+        let cases: [(name: String, stored: String, parsed: String, expected: String)] = [
+            ("feed title replaces a stale one", "Early &amp; AI", "Early & AI", "Early & AI"),
+            ("EDGE: an empty parsed title keeps the stored one", "Early & AI", "", "Early & AI"),
+        ]
+        for c in cases {
+            let episode = Episode(guid: "g", title: c.stored)
+
+            FeedMetadataMapper.apply(ParsedEpisode(guid: "g", title: c.parsed), to: episode)
+
+            XCTAssertEqual(episode.title, c.expected, c.name)
+        }
+    }
+
     func test_appliesPodcastMetadata() {
         let podcast = Podcast(url: "https://example.com/f", title: "P")
         var parsed = ParsedPodcast(title: "P")
@@ -84,5 +102,61 @@ final class FeedMetadataMapperTests: XCTestCase {
 
         XCTAssertEqual(podcast.language, "en")
         XCTAssertEqual(podcast.explicit, true)
+    }
+
+    // MARK: - podcast:person
+
+    private let ada = FeedPerson(name: "Ada", role: "host", group: "cast", img: nil, href: "https://example.com/a")!
+    private let bob = FeedPerson(name: "Bob", role: "guest", group: nil, img: nil, href: nil)!
+
+    func test_apply_mapsPersons_andClearsThemWhenTheFeedDrops() throws {
+        let podcast = Podcast(url: "https://example.com/f", title: "P")
+        let episode = Episode(guid: "g", title: "T")
+        var parsedPodcast = ParsedPodcast(title: "P")
+        parsedPodcast.persons = [ada]
+        var parsedEpisode = ParsedEpisode(guid: "g", title: "T")
+        parsedEpisode.persons = [ada, bob]
+
+        FeedMetadataMapper.apply(parsedPodcast, to: podcast)
+        FeedMetadataMapper.apply(parsedEpisode, to: episode)
+        XCTAssertEqual(FeedPerson.decode(podcast.personsJSON), [ada])
+        XCTAssertEqual(FeedPerson.decode(episode.personsJSON), [ada, bob])
+
+        // The feed dropped its credits: they go with it.
+        FeedMetadataMapper.apply(ParsedPodcast(title: "P"), to: podcast)
+        FeedMetadataMapper.apply(ParsedEpisode(guid: "g", title: "T"), to: episode)
+        XCTAssertNil(podcast.personsJSON)
+        XCTAssertNil(episode.personsJSON)
+    }
+
+    /// Core Data dirties a row on any setter call, so "no change" is the absence of a write. An @Model setter
+    /// notifies the Observation registrar on every call, equal value or not, which makes a write observable.
+    func test_apply_samePersons_isNoChange() {
+        let podcast = Podcast(url: "https://example.com/f", title: "P")
+        let episode = Episode(guid: "g", title: "T")
+        var parsedPodcast = ParsedPodcast(title: "P")
+        parsedPodcast.persons = [ada]
+        var parsedEpisode = ParsedEpisode(guid: "g", title: "T")
+        parsedEpisode.persons = [ada, bob]
+        FeedMetadataMapper.apply(parsedPodcast, to: podcast)
+        FeedMetadataMapper.apply(parsedEpisode, to: episode)
+
+        func writes(_ read: () -> Void, _ write: () -> Void) -> Bool {
+            let fired = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking(read, onChange: { fired.withLock { $0 = true } })
+            write()
+            return fired.withLock { $0 }
+        }
+        XCTAssertFalse(writes({ _ = podcast.personsJSON },
+                              { FeedMetadataMapper.apply(parsedPodcast, to: podcast) }),
+                       "identical persons must not be assigned again (podcast)")
+        XCTAssertFalse(writes({ _ = episode.personsJSON },
+                              { FeedMetadataMapper.apply(parsedEpisode, to: episode) }),
+                       "identical persons must not be assigned again (episode)")
+
+        // Control: a genuine change is observed, so the probe above can fail.
+        parsedPodcast.persons = [bob]
+        XCTAssertTrue(writes({ _ = podcast.personsJSON },
+                             { FeedMetadataMapper.apply(parsedPodcast, to: podcast) }))
     }
 }

@@ -122,7 +122,7 @@ final class CarPlayBufferingFeedbackTests: XCTestCase {
         manager.testableAttemptStreamRecovery()
         
         XCTAssertEqual(manager.errorMessage,
-                       "No connection. Will retry when network returns.",
+                       PlaybackErrorCopy.offlineWillRetry,
                        "Should show a clear connectivity message, not a generic error")
     }
     

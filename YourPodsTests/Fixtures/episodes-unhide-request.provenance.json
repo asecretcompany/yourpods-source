@@ -1,0 +1,8 @@
+{
+  "fixture": "episodes-unhide-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/episodes-unhide-request.json at 097d21f5871fa908f25f6ca9f6fc1a1fa99bc561, vendored with its descriptive text shortened for this repository (sha256 63edd999f5aa544e028a328d4d4d4d8caa8b23712f78e08d32f40c907f2e2540, 984 bytes)",
+  "server_main_commit_checked": "097d21f5871fa908f25f6ca9f6fc1a1fa99bc561",
+  "server_commit_that_last_changed_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "server_commit_that_added_the_fixture": "8d685ab4525d99952df1544e1b7ecde4c88123eb",
+  "used_by": "ServerRequestFixtureTests.test_episodesUnhideRequest_theSingleUnhide_matchesCanonicalSingle and test_episodesUnhideRequest_theBatchUnhide_matchesCanonical_itemForItem: the real unhideEpisode(episodeUrl:) body equals canonicalSingle, and the real unhideEpisodes(_:) body equals canonical, item for item"
+}

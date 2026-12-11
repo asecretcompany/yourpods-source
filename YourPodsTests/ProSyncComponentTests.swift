@@ -74,7 +74,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         super.setUp()
         defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        manager = SettingsManager(defaults: defaults)
+        manager = SettingsManager.withTestAccounts(defaults: defaults)
     }
 
     override func tearDown() {
@@ -110,12 +110,20 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         return ProProfileSettings(profileName: profileName, payload: payload, updatedAt: nil)
     }
 
+    /// Makes `account` the active YourPods profile's account, under `profileName`.
+    private func signIn(_ account: String, profileName: String) {
+        let profile = ServerProfile(id: "pro-profile", name: "YourPods", baseUrl: "https://api.yourpods.app", username: account,
+                                    profileType: .yourpodsPro, proProfileName: profileName)
+        defaults.set(try? JSONEncoder().encode([profile]), forKey: "serverProfiles")
+        defaults.set("pro-profile", forKey: "activeProfileId")
+    }
+
     // MARK: - applyFromProfile
 
     func test_applyFromProfile_setsSettings_whenFirstSyncNotCompleted() {
         let profile = makeProfile()
 
-        manager.applyFromProfile(profile, profileName: "yourpodspro")
+        manager.applyFromProfileConfirmingPush(profile, profileName: "yourpodspro")
 
         XCTAssertEqual(manager.playbackSpeed, 1.5, accuracy: 0.01)
         XCTAssertEqual(manager.skipForwardSeconds, 45)
@@ -131,7 +139,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         manager.skipForwardSeconds = 15
 
         let profile = makeProfile(playbackSpeed: 1.0, skipForwardSec: 30)
-        manager.applyFromProfile(profile, profileName: "yourpodspro")
+        manager.applyFromProfileConfirmingPush(profile, profileName: "yourpodspro")
 
         XCTAssertEqual(manager.playbackSpeed, 2.0, accuracy: 0.01,
                        "applyFromProfile must not overwrite after first sync completes")
@@ -147,7 +155,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
 
     func test_applyFromProfile_marksFirstSyncCompleted() {
         XCTAssertFalse(manager.proFirstSyncCompleted(profileName: "yourpodspro"))
-        manager.applyFromProfile(makeProfile(), profileName: "yourpodspro")
+        manager.applyFromProfileConfirmingPush(makeProfile(), profileName: "yourpodspro")
         XCTAssertTrue(manager.proFirstSyncCompleted(profileName: "yourpodspro"),
                       "applyFromProfile must mark first sync done after applying")
     }
@@ -159,12 +167,12 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     /// the headline fix; the old first-sync guard blocked this forever).
     func test_applyFromProfile_adoptsServerChange_forKeyNotChangedLocally() {
         let pname = "reconcile-adopt"
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
         XCTAssertEqual(manager.playbackSpeed, 1.0, accuracy: 0.001)
 
         // Web changes playbackSpeed to 2.0; local was not touched since the seed.
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(2.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 2.0, accuracy: 0.001,
@@ -177,12 +185,12 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     /// it is returned as a sparse push so the server adopts it.
     func test_applyFromProfile_keepsLocalChange_andPushesIt_whenServerUnchanged() {
         let pname = "reconcile-keep-local"
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         manager.playbackSpeed = 1.75   // local edit since base
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 1.75, accuracy: 0.001,
@@ -197,13 +205,13 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         let pname = "reconcile-sparse"
         manager.playbackSpeed = 1.0
         manager.skipForwardSeconds = 30
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0), "skipForwardSec": .int(30)], updatedAt: nil),
             profileName: pname)
 
         manager.skipForwardSeconds = 45   // change ONLY skipForward locally
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0), "skipForwardSec": .int(30)], updatedAt: nil),
             profileName: pname)
 
@@ -216,11 +224,11 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     func test_applyFromProfile_conflict_serverWins_adoptsServer() {
         let pname = "reconcile-conflict-server"
         manager.syncConflictStrategy = .serverWins
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         manager.playbackSpeed = 1.5   // local change
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(2.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 2.0, accuracy: 0.001,
@@ -232,11 +240,11 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     func test_applyFromProfile_conflict_deviceWins_keepsLocal() {
         let pname = "reconcile-conflict-device"
         manager.syncConflictStrategy = .deviceWins
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         manager.playbackSpeed = 1.5
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(2.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 1.5, accuracy: 0.001,
@@ -250,11 +258,11 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     func test_applyFromProfile_conflict_ask_isServerCanonical() {
         let pname = "reconcile-conflict-ask"
         manager.syncConflictStrategy = .ask
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         manager.playbackSpeed = 1.5
-        _ = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        _ = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(2.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 2.0, accuracy: 0.001,
@@ -269,7 +277,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         manager.markProFirstSyncCompleted(profileName: pname)   // legacy state, no base snapshot
         manager.playbackSpeed = 2.0
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 2.0, accuracy: 0.001,
@@ -284,7 +292,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         let pname = "reconcile-fresh"
         manager.appBadgeEnabled = true   // a key the server payload will NOT contain
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.25)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 1.25, accuracy: 0.001,
@@ -295,15 +303,91 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
             "A key already present on the server is not re-pushed on fresh adopt")
     }
 
+    /// A fresh device (no base, no legacy guard) pulls
+    /// first, then rule 2 runs with an empty base. A key both sides hold is settled by `syncConflictStrategy` (`serverWins`
+    /// and `ask` take the account's value, `deviceWins` keeps the device's and pushes it); a key only the device holds is
+    /// pushed, sparse; a key the device holds means one set here, never a built-in default, so a default is never pushed and
+    /// never outranks the account's value; no `null`. The next reconcile has nothing left to push.
+    ///
+    /// After a switch from another account (its base dropped), the strategy
+    /// settles disagreement between this account's own devices, not leftovers from another account, so the account's value
+    /// wins for a key both hold under every strategy; and a key only the device holds is carried from that
+    /// account: kept here, recorded in the account's base unsent, and never pushed.
+    func test_applyFromProfile_freshDevice_settlesAKeyBothHold_byTheStrategy_andPushesOnlyKeysSetHere_table() {
+        let cases: [(strategy: SyncStrategy, afterSwitch: Bool, deviceKeepsBoth: Bool)] = [
+            (.serverWins, false, false), (.ask, false, false), (.deviceWins, false, true),
+            (.serverWins, true, false), (.ask, true, false), (.deviceWins, true, false),
+        ]
+        for entry in cases {
+            defaults.removePersistentDomain(forName: suiteName)
+            manager = SettingsManager.withTestAccounts(defaults: defaults)
+            let pname = "fresh-strategy-\(entry.strategy)"
+            let label = "\(entry.strategy), \(entry.afterSwitch ? "after a switch" : "same account")"
+            manager.syncConflictStrategy = entry.strategy
+            manager.playbackSpeed = 1.7          // both hold: the account holds 1.25
+            manager.appBadgeEnabled = true       // only the device holds it
+            if entry.afterSwitch {
+                signIn("a@example.com", profileName: pname)
+                manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname, payload: [:], updatedAt: nil),
+                                                       profileName: pname)
+                XCTAssertEqual(manager.playbackSpeed, 1.7, accuracy: 0.001, "\(label): precondition, account A took the device's values")
+            }
+            signIn("b@example.com", profileName: pname)
+            // skipForwardSec stays at its built-in default here, and the account holds 60; skipBackwardSec stays at its
+            // default and the account lacks it. The strategy key converges, so it is never the subject.
+            var server: [String: AnyCodableValue] = ["playbackSpeed": .double(1.25), "skipForwardSec": .int(60),
+                                                     "syncConflictStrategy": .string(entry.strategy.rawValue)]
+
+            let push = manager.applyFromProfileConfirmingPush(
+                ProProfileSettings(profileName: pname, payload: server, updatedAt: nil), profileName: pname)
+
+            XCTAssertEqual(manager.playbackSpeed, entry.deviceKeepsBoth ? 1.7 : 1.25, accuracy: 0.001, "\(label): the key both hold")
+            XCTAssertEqual(manager.skipForwardSeconds, 60, "\(label): a default here never outranks the account's value")
+            XCTAssertTrue(manager.appBadgeEnabled, "\(label): the key only the device holds is kept")
+            var expected: [String: AnyCodableValue] = entry.afterSwitch ? [:] : ["appBadgeEnabled": .bool(true)]
+            if entry.deviceKeepsBoth { expected["playbackSpeed"] = .double(1.7) }
+            XCTAssertEqual(push, expected, "\(label): only keys set here go out, sparse; a default the account lacks is not pushed")
+            XCTAssertFalse(push.values.contains(.null), "\(label): no null")
+            XCTAssertTrue(manager.proFirstSyncCompleted(profileName: pname), "\(label): the first reconcile is done")
+
+            for (key, value) in push { server[key] = value }
+            let next = manager.applyFromProfileConfirmingPush(
+                ProProfileSettings(profileName: pname, payload: server, updatedAt: nil), profileName: pname)
+            XCTAssertEqual(next, [:], "\(label): nothing is left to push on the next reconcile")
+        }
+    }
+
+    /// The Sync-tier path is unchanged by the rule above: a fresh device whose read answered 402 (`proSettingsReadGated`,
+    /// the build-80 carve-out) has no server view, seeds its base from local, marks the first reconcile and returns only the
+    /// keys set here, under every strategy. (The orchestrator then withholds the PATCH while `proSyncWritesBlocked`.)
+    func test_applyFromProfile_freshDevice_whoseReadWasGated_isUnchanged_underEveryStrategy() {
+        for strategy in [SyncStrategy.serverWins, .ask, .deviceWins] {
+            defaults.removePersistentDomain(forName: suiteName)
+            manager = SettingsManager.withTestAccounts(defaults: defaults)
+            let pname = "fresh-gated-\(strategy)"
+            manager.syncConflictStrategy = strategy
+            manager.playbackSpeed = 1.7
+            manager.proSettingsReadGated = true
+
+            let push = manager.applyFromProfile(nil, profileName: pname)
+
+            var expected: [String: AnyCodableValue] = ["playbackSpeed": .double(1.7)]
+            if strategy != SettingsManager.defaultSyncConflictStrategy { expected["syncConflictStrategy"] = .string(strategy.rawValue) }
+            XCTAssertEqual(push, expected, "\(strategy): the keys set here, as before")
+            XCTAssertTrue(manager.proFirstSyncCompleted(profileName: pname), "\(strategy)")
+            XCTAssertNotNil(defaults.data(forKey: "proSettingsBase_\(pname)"), "\(strategy): the base is seeded")
+        }
+    }
+
     /// Free tier / offline (server pull returned nil): keep local, push dirty keys
     /// (accumulate-while-free), never wipe local.
     func test_applyFromProfile_nilServer_keepsLocal_pushesDirty() {
         let pname = "reconcile-nil-server"
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
         manager.playbackSpeed = 1.5
 
-        let push = manager.applyFromProfile(nil, profileName: pname)
+        let push = manager.applyFromProfileConfirmingPush(nil, profileName: pname)
 
         XCTAssertEqual(manager.playbackSpeed, 1.5, accuracy: 0.001)
         XCTAssertEqual(push["playbackSpeed"], .double(1.5),
@@ -311,21 +395,23 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     }
 
     /// Forward-compat: an unparseable/unknown remote enum value (e.g. a newer web
-    /// `glassAppearance` this build predates) must NOT be applied locally, and must
-    /// NOT be pushed back over the server on the next sync (which would clobber the
-    /// web's newer choice with this build's stale fallback).
+    /// `glassAppearance` this build predates) is held verbatim and the
+    /// default is read, rather than applied as a local setting; and it must NOT be
+    /// pushed back over the server on the next sync (which would clobber the web's newer
+    /// choice with this build's stale fallback). The hold itself is pinned per key in
+    /// `SettingsOutOfVocabularyEnumTests`.
     func test_applyFromProfile_unknownRemoteEnum_notAppliedAndNotClobbered() {
         let pname = "reconcile-unknown-enum"
         manager.glassAppearance = .regular
         // Fresh adopt with an enum value this build does not recognise.
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["glassAppearance": .string("ultraGlass")], updatedAt: nil), profileName: pname)
         XCTAssertEqual(manager.glassAppearance, .regular,
             "An unparseable remote enum value must not change the local setting")
 
         // Next sync: server still reports the unknown value — we must not push the
         // local fallback over it.
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["glassAppearance": .string("ultraGlass")], updatedAt: nil), profileName: pname)
         XCTAssertNil(push["glassAppearance"],
             "Must not clobber an unparseable remote enum value with the local fallback")
@@ -339,7 +425,7 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
         let pname = "reconcile-fresh-free"
         manager.playbackSpeed = 1.7   // one customization away from factory defaults
 
-        let push = manager.applyFromProfile(nil, profileName: pname)
+        let push = manager.applyFromProfileConfirmingPush(nil, profileName: pname)
 
         XCTAssertEqual(push["playbackSpeed"], .double(1.7),
             "A real customization is still pushed on a fresh free-tier device")
@@ -354,10 +440,10 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     func test_applyFromProfile_noFalseDirty_acrossIntDoubleRepresentation() {
         let pname = "reconcile-numeric"
         manager.playbackSpeed = 2.0
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .int(2)], updatedAt: nil), profileName: pname)
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .int(2)], updatedAt: nil), profileName: pname)
 
         XCTAssertNil(push["playbackSpeed"],
@@ -426,11 +512,11 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     func test_applyFromProfile_adoptsGlobalPrefs_fromServer_withVocabMapping() {
         let pname = "reconcile-global-prefs"
         // First sync seeds base from local defaults.
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         // Web sets these globals; local untouched since seed → adopt on pull.
-        _ = manager.applyFromProfile(ProProfileSettings(profileName: pname, payload: [
+        _ = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname, payload: [
             "queueRemoval": .string("removeAndMark"),
             "autoHideOldEpisodes": .bool(false),
             "autoHideKeepRecentCount": .int(7),
@@ -450,12 +536,12 @@ final class SettingsManagerProfileSyncTests: XCTestCase {
     /// sparse push, in the web wire vocab.
     func test_applyFromProfile_pushesLocalGlobalPrefChange_withWireMapping() {
         let pname = "reconcile-push-global"
-        manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         manager.queueRemovalAction = .removeAndMarkPlayed   // local change after seed
 
-        let push = manager.applyFromProfile(ProProfileSettings(profileName: pname,
+        let push = manager.applyFromProfileConfirmingPush(ProProfileSettings(profileName: pname,
             payload: ["playbackSpeed": .double(1.0)], updatedAt: nil), profileName: pname)
 
         XCTAssertEqual(push["queueRemoval"], .string("removeAndMark"),

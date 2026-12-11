@@ -126,6 +126,48 @@
           }
         }
       }
+    },
+    "OPML Document" : {
+      "comment" : "The OPML document type's name, shown by iOS and macOS wherever the system names the file type (the Files app, Open With, the Mac's Get Info and Open dialogs) for OPML subscription lists the app can import. 'OPML' is a format name and is never translated; translate only 'Document'.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "OPML Document"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OPML-Dokument"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documento OPML"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Document OPML"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documento OPML"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OPML-document"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -20,8 +20,8 @@ final class SyncCancellationTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-cancel"
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         container = try! ModelContainer(for: Podcast.self, Episode.self, configurations: config)
@@ -30,12 +30,12 @@ final class SyncCancellationTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func clearTestDefaults() {
@@ -45,6 +45,7 @@ final class SyncCancellationTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
         ]
@@ -250,9 +251,9 @@ actor CancellationMockSyncClient: SyncClient {
     var supportsQueueSync: Bool { false }
     var supportsSettingsSync: Bool { false }
 
-    private var checkCallback: (() -> Bool)?
+    private var checkCallback: (@MainActor () -> Bool)?
 
-    func setCheckCallback(_ callback: @escaping () -> Bool) -> Bool {
+    func setCheckCallback(_ callback: @escaping @MainActor () -> Bool) -> Bool {
         self.checkCallback = callback
         return false
     }

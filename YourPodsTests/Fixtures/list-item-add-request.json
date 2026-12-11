@@ -1,0 +1,55 @@
+{
+  "endpoint": "POST /api/yourpods/lists/{id}/items",
+  "contract": "SYNC_CONTRACT.md §14.2, §14.4, §14.5",
+  "note": "Add one item to a list. id is the client's own UUID for the item (§1.4). clip absent is an episode item (canonicalEpisode). With clip, clip.id is the wire id of a moment (ultra-moment:<uuid>, canonical) or a topic (ultra-topic:<uuid>), its UUID sent in any case and stored and answered in lowercase, and the account needs Ultra reach for it at this moment (§14.5): a malformed id, no reach, and a clip that no longer exists all answer 404 clip not found, the queue route's spelling. The clip is checked after the list (404 list_not_found, 410 list_deleted) and only when the list holds neither this item id nor, under another id, this episodeUrl and clip (the clip id built from its parsed UUID, so any case matches): an add of something the list holds answers 200 existed with the stored item even when reach has since lapsed or the clip is gone, and the client takes the stored id; only a clip the list does not hold is resolved, and answers 404 clip not found without reach. A body one of whose podcastUrl, episodeUrl, episodeGuid, title, podcastTitle and artUrl holds a NUL character (U+0000), or whose episodeUrl is longer than 2,048 bytes, is 400 invalid_item, checked with episodeUrl, before the list (§14.4). The item's podcastUrl, episodeUrl, episodeGuid, title, podcastTitle and artUrl are the body's (episodeUrl is required, 400 without it; an empty episodeGuid on a clip item takes the clip's episode's guid; in every answer episodeGuid is present, and null when the item has none); the clip's title, range and, for a topic, parts are copied by the server from its own moment or topic and are never read from the body. The item goes to the end of the list, or to the top with atTop true. The first add answers 201 with existed false. When the list already holds this id, or another item for the same episodeUrl and clip, nothing is added: the answer is 200 with existed true and the STORED item, whose id the client then uses in place of its own; with atTop true the stored item moves to the top. A new item on a list of 500 is 409 list_full; a repeat is never refused. The answers under responses are those of the canonical body sent to the list list-put-request.json created (so its version goes from 1 to 2), then sent again. legacySnake is the canonical body in snake_case; clip and id have one spelling.",
+  "canonical": {
+    "id": "9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "title": "412: The Long Road to Fusion",
+    "podcastTitle": "The Long Road",
+    "artUrl": "https://cdn.example.com/long-road.jpg",
+    "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57" },
+    "atTop": true
+  },
+  "canonicalEpisode": {
+    "id": "2a3b4c5d-6e7f-4809-9a1b-2c3d4e5f6071",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/413.mp3",
+    "episodeGuid": "ep-413",
+    "title": "413: What the Reactor Taught Us",
+    "podcastTitle": "The Long Road",
+    "artUrl": "https://cdn.example.com/long-road.jpg",
+    "atTop": false
+  },
+  "legacySnake": {
+    "id": "9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3",
+    "podcast_url": "https://feeds.example.com/the-long-road.xml",
+    "episode_url": "https://cdn.example.com/412.mp3",
+    "episode_guid": "ep-412",
+    "title": "412: The Long Road to Fusion",
+    "podcast_title": "The Long Road",
+    "art_url": "https://cdn.example.com/long-road.jpg",
+    "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57" },
+    "at_top": true
+  },
+  "responses": {
+    "created": { "status": 201, "body": { "version": 2, "existed": false, "item": {
+      "id": "9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3", "kind": "moment",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57", "title": "Lasers in, fusion out", "startSec": 300, "endSec": 360 },
+      "locked": false } } },
+    "existed": { "status": 200, "body": { "version": 2, "existed": true, "item": {
+      "id": "9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3", "kind": "moment",
+      "podcastUrl": "https://feeds.example.com/the-long-road.xml", "episodeUrl": "https://cdn.example.com/412.mp3", "episodeGuid": "ep-412",
+      "title": "412: The Long Road to Fusion", "podcastTitle": "The Long Road", "artUrl": "https://cdn.example.com/long-road.jpg",
+      "clip": { "id": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57", "title": "Lasers in, fusion out", "startSec": 300, "endSec": 360 },
+      "locked": false } } },
+    "clipNotFound": { "status": 404, "body": { "error": "clip not found" } },
+    "listNotFound": { "status": 404, "body": { "error": "list_not_found" } },
+    "listFull": { "status": 409, "body": { "error": "list_full" } },
+    "listDeleted": { "status": 410, "body": { "error": "list_deleted" } }
+  }
+}

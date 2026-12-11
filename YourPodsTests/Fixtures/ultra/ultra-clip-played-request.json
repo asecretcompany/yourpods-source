@@ -1,0 +1,17 @@
+{
+  "endpoint": "POST /api/yourpods/ultra/clips/played",
+  "contract": "SYNC_CONTRACT.md §10.9",
+  "note": "A clip's end was reached. momentId is the moment's wire id (ultra-moment:<uuid>); a topic's end is marked the same way with topicId (ultra-topic:<uuid>, canonicalTopic below; snake topic_id works too), and exactly one of the two is sent, else 400 moment_required. A done topic leaves the user's Up Next. clientUpdatedAt is the time the end was reached (§1.7), not the send time; missing or unreadable means the server's now. The answer is 204 and the call is idempotent: the earliest time is kept.",
+  "canonical": {
+    "momentId": "ultra-moment:0f4c1c2e-7f6b-4c2a-9c3e-2b7d1f0a9e11",
+    "clientUpdatedAt": "2026-10-05T23:01:02Z"
+  },
+  "canonicalTopic": {
+    "topicId": "ultra-topic:6d2f1b4e-0c3a-4f7e-9a1b-5e8c2d7f3a10",
+    "clientUpdatedAt": "2026-10-15T23:01:02Z"
+  },
+  "legacySnake": {
+    "moment_id": "ultra-moment:0f4c1c2e-7f6b-4c2a-9c3e-2b7d1f0a9e11",
+    "client_updated_at": "2026-10-05T23:01:02Z"
+  }
+}

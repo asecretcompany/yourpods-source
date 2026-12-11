@@ -8,18 +8,18 @@ import XCTest
 @MainActor
 final class QueueFromPreviewTests: XCTestCase {
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
     
     // MARK: - QueueItem from preview data
@@ -49,9 +49,10 @@ final class QueueFromPreviewTests: XCTestCase {
         XCTAssertNotNil(item.pubDate)
     }
     
-    func test_appendToQueue_preview_episode() {
+    func test_appendToQueue_preview_episode() async throws {
         // GIVEN: An AudioManager with one existing queue item
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let existingItem = QueueItem(
             id: "existing-ep",
             title: "Already Queued",
@@ -88,9 +89,10 @@ final class QueueFromPreviewTests: XCTestCase {
                        "Preview item should be appended at the end")
     }
     
-    func test_insertNext_preview_episode() {
+    func test_insertNext_preview_episode() async throws {
         // GIVEN: An AudioManager with one existing queue item
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let existingItem = QueueItem(
             id: "existing-ep",
             title: "Already Queued",

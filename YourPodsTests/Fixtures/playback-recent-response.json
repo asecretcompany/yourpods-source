@@ -1,0 +1,50 @@
+{
+  "states": [
+    {
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep1.mp3",
+      "episodeGuid": "guid-ep1",
+      "positionSec": 1234.5,
+      "durationSec": 3600.0,
+      "nowPlaying": false,
+      "completed": true,
+      "hidden": false,
+      "updatedAt": "2026-06-12T09:00:00Z",
+      "clientUpdatedAt": "2026-06-12T08:59:58.412Z",
+      "version": 4,
+      "title": "Completed Episode",
+      "podcastTitle": "Example Show"
+    },
+    {
+      "podcastUrl": "https://feeds.example.com/show.xml",
+      "episodeUrl": "https://cdn.example.com/ep2.mp3",
+      "episodeGuid": "guid-ep2",
+      "positionSec": 0,
+      "durationSec": 1800.0,
+      "nowPlaying": false,
+      "completed": false,
+      "hidden": true,
+      "updatedAt": "2026-06-12T09:05:00Z",
+      "clientUpdatedAt": null,
+      "version": 1
+    },
+    {
+      "podcastUrl": "https://feeds.example.com/other.xml",
+      "episodeUrl": "https://cdn.example.com/ep3.mp3",
+      "episodeGuid": "guid-ep3",
+      "positionSec": 600.0,
+      "durationSec": 2400.0,
+      "nowPlaying": true,
+      "completed": false,
+      "hidden": false,
+      "updatedAt": "2026-06-12T10:00:00Z",
+      "clientUpdatedAt": "2026-06-12T09:59:51.077Z",
+      "version": 12,
+      "title": "Now Playing Episode",
+      "podcastTitle": "Other Show",
+      "artUrl": "https://img.example.com/other-art.jpg"
+    }
+  ],
+  "timestamp": "2026-06-12T10:00:00Z",
+  "hasMore": false
+}

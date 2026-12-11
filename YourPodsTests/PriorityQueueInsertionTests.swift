@@ -9,18 +9,18 @@ import XCTest
 @MainActor
 final class PriorityQueueInsertionTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: "savedQueue")
         UserDefaults.standard.removeObject(forKey: "savedCurrentItem")
         UserDefaults.standard.removeObject(forKey: "savedCurrentPosition")
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeItem(id: String, title: String = "Episode", pubDate: Date? = nil) -> QueueItem {
@@ -39,9 +39,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - Batch insertNext preserves order (the correct pattern)
 
-    func test_insertNext_batchPreservesOrder_newestFirst() {
+    func test_insertNext_batchPreservesOrder_newestFirst() async throws {
         // GIVEN: An empty queue and 3 episodes sorted newest-first
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let newest = makeItem(id: "ep-3", title: "Newest", pubDate: Date(timeIntervalSince1970: 3000))
         let middle = makeItem(id: "ep-2", title: "Middle", pubDate: Date(timeIntervalSince1970: 2000))
         let oldest = makeItem(id: "ep-1", title: "Oldest", pubDate: Date(timeIntervalSince1970: 1000))
@@ -58,12 +59,13 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - One-at-a-time insertion REVERSES order (the bug this catches)
 
-    func test_insertNext_oneAtATime_reversesOrder_REGRESSION() {
+    func test_insertNext_oneAtATime_reversesOrder_REGRESSION() async throws {
         // This test documents the BROKEN behavior that was happening in refreshAndSync.
         // After our fix, this test verifies the batch API is used instead.
         //
         // GIVEN: An empty queue and 3 episodes
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let newest = makeItem(id: "ep-3", title: "Newest", pubDate: Date(timeIntervalSince1970: 3000))
         let middle = makeItem(id: "ep-2", title: "Middle", pubDate: Date(timeIntervalSince1970: 2000))
         let oldest = makeItem(id: "ep-1", title: "Oldest", pubDate: Date(timeIntervalSince1970: 1000))
@@ -82,9 +84,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - Priority episodes stay above existing queue items
 
-    func test_insertNext_priorityStaysAboveExistingItems() {
+    func test_insertNext_priorityStaysAboveExistingItems() async throws {
         // GIVEN: A queue with existing non-priority items
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let existing1 = makeItem(id: "existing-1", title: "Already Queued 1")
         let existing2 = makeItem(id: "existing-2", title: "Already Queued 2")
         manager.appendToQueue([existing1, existing2])
@@ -104,9 +107,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - Mixed priority and non-priority podcasts
 
-    func test_priorityAndNonPriority_priorityAlwaysOnTop() {
+    func test_priorityAndNonPriority_priorityAlwaysOnTop() async throws {
         // GIVEN: Non-priority episodes are appended first
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let normalEp = makeItem(id: "normal-1", title: "Normal Episode")
         manager.appendToQueue([normalEp])
 
@@ -119,9 +123,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
         XCTAssertEqual(manager.queue[1].id, "normal-1", "Normal follows priority")
     }
 
-    func test_nonPriorityAppendedAfterPriority_doesNotDisplace() {
+    func test_nonPriorityAppendedAfterPriority_doesNotDisplace() async throws {
         // GIVEN: Priority episodes are already at the top
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let priorityEp = makeItem(id: "priority-1", title: "Priority Episode")
         manager.insertNext([priorityEp])
 
@@ -136,9 +141,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - Duplicate filtering with priority insert
 
-    func test_insertNext_skipsItemAlreadyInQueue() {
+    func test_insertNext_skipsItemAlreadyInQueue() async throws {
         // GIVEN: An episode already in the queue
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let existing = makeItem(id: "ep-1", title: "Already Queued")
         manager.appendToQueue([existing])
 
@@ -150,9 +156,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
         XCTAssertEqual(manager.queue.count, 1, "Duplicate should be filtered out")
     }
 
-    func test_insertNext_skipsCurrentlyPlayingItem() {
+    func test_insertNext_skipsCurrentlyPlayingItem() async throws {
         // GIVEN: An episode is currently playing
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let playing = makeItem(id: "playing-1", title: "Now Playing")
         manager.currentItem = playing
 
@@ -166,9 +173,10 @@ final class PriorityQueueInsertionTests: XCTestCase {
 
     // MARK: - Multiple priority podcasts
 
-    func test_multiplePriorityPodcasts_allAtTop() {
+    func test_multiplePriorityPodcasts_allAtTop() async throws {
         // GIVEN: Existing items in queue
         let manager = AudioManager()
+        try await manager.awaitQueueRestoration()
         let existing = makeItem(id: "existing-1", title: "Existing")
         manager.appendToQueue([existing])
 

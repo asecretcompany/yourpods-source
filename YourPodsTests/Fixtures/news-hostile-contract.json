@@ -1,0 +1,125 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "YourPods News",
+  "home_page_url": "https://yourpods.app/news/",
+  "feed_url": "https://yourpods.app/news.json",
+  "language": "en",
+  "items": [
+    {
+      "id": "2026-12-05-hostile-foreign-url",
+      "url": "https://evil.example/news/#2026-12-05-hostile-foreign-url",
+      "title": "Hostile: url on another host",
+      "content_text": "The item's url is not on yourpods.app. Show the text without a link.",
+      "date_published": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "2026-12-04-hostile-unparseable-expires",
+      "url": "https://yourpods.app/news/#2026-12-04-hostile-unparseable-expires",
+      "title": "Hostile: unparseable expires",
+      "content_text": "expires is not a timestamp. Hide the item: a reader that cannot tell when an item ends must not show it.",
+      "date_published": "2026-12-04T00:00:00Z",
+      "_yourpods": { "expires": "next tuesday" }
+    },
+    {
+      "id": "2026-12-03-hostile-target-wrong-type",
+      "url": "https://yourpods.app/news/#2026-12-03-hostile-target-wrong-type",
+      "title": "Hostile: target of the wrong type",
+      "content_text": "target.platforms is a string and minVersion is a number. Hide the item.",
+      "date_published": "2026-12-03T00:00:00Z",
+      "_yourpods": { "target": { "platforms": "ios", "minVersion": 26 } }
+    },
+    {
+      "id": "2026-12-02-hostile-html",
+      "url": "https://yourpods.app/news/#2026-12-02-hostile-html",
+      "title": "Hostile: <b>markup</b> in text",
+      "content_text": "<script>alert(1)</script> Show every character as text; never interpret it as HTML.",
+      "content_html": "<script>alert(1)</script>",
+      "date_published": "2026-12-02T00:00:00Z"
+    },
+    {
+      "id": "2026-11-30-hostile-expires-year-only",
+      "url": "https://yourpods.app/news/#2026-11-30-hostile-expires-year-only",
+      "title": "Hostile: expires is a bare year",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-30T00:00:00Z",
+      "_yourpods": { "expires": "2099" }
+    },
+    {
+      "id": "2026-11-29-hostile-expires-us-date",
+      "url": "https://yourpods.app/news/#2026-11-29-hostile-expires-us-date",
+      "title": "Hostile: expires is a US-style date",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-29T00:00:00Z",
+      "_yourpods": { "expires": "12/31/2099" }
+    },
+    {
+      "id": "2026-11-28-hostile-expires-no-z",
+      "url": "https://yourpods.app/news/#2026-11-28-hostile-expires-no-z",
+      "title": "Hostile: expires is no Z, which some parsers read as local time",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-28T00:00:00Z",
+      "_yourpods": { "expires": "2099-01-01T00:00:00" }
+    },
+    {
+      "id": "2026-11-27-hostile-expires-fractional-seconds",
+      "url": "https://yourpods.app/news/#2026-11-27-hostile-expires-fractional-seconds",
+      "title": "Hostile: expires is fractional seconds",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-27T00:00:00Z",
+      "_yourpods": { "expires": "2099-01-01T00:00:00.000Z" }
+    },
+    {
+      "id": "2026-11-26-hostile-expires-numeric-offset",
+      "url": "https://yourpods.app/news/#2026-11-26-hostile-expires-numeric-offset",
+      "title": "Hostile: expires is a numeric offset instead of Z",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-26T00:00:00Z",
+      "_yourpods": { "expires": "2099-01-01T00:00:00+00:00" }
+    },
+    {
+      "id": "2026-11-25-hostile-expires-impossible-date",
+      "url": "https://yourpods.app/news/#2026-11-25-hostile-expires-impossible-date",
+      "title": "Hostile: expires is the right form but not a real date",
+      "content_text": "expires is not exactly YYYY-MM-DDTHH:MM:SSZ with a real date. Hide the item, even though a lenient parser would read it as far in the future.",
+      "date_published": "2026-11-25T00:00:00Z",
+      "_yourpods": { "expires": "2099-02-31T00:00:00Z" }
+    },
+    {
+      "id": "2026-11-20-hostile-platform-not-a-string",
+      "url": "https://yourpods.app/news/#2026-11-20-hostile-platform-not-a-string",
+      "title": "Hostile: a platform that is not a string",
+      "content_text": "target.platforms holds a number beside real names. That is a wrong type, not an unknown name: hide the item on every platform.",
+      "date_published": "2026-11-20T00:00:00Z",
+      "_yourpods": { "target": { "platforms": ["ios", "mac", "web", 7] } }
+    },
+    {
+      "id": "2026-11-19-hostile-bound-one-component",
+      "url": "https://yourpods.app/news/#2026-11-19-hostile-bound-one-component",
+      "title": "Hostile: minVersion is a single number",
+      "content_text": "A version bound must be two or three dot-separated numbers. Hide the item on every platform, the web player included, although it ignores bounds when web is listed.",
+      "date_published": "2026-11-19T00:00:00Z",
+      "_yourpods": { "target": { "platforms": ["ios", "web"], "minVersion": "26" } }
+    },
+    {
+      "id": "2026-11-18-hostile-bound-not-a-version",
+      "url": "https://yourpods.app/news/#2026-11-18-hostile-bound-not-a-version",
+      "title": "Hostile: maxVersion is a word",
+      "content_text": "A version bound must be two or three dot-separated numbers. Hide the item on every platform, the web player included, although it ignores bounds when web is listed.",
+      "date_published": "2026-11-18T00:00:00Z",
+      "_yourpods": { "target": { "platforms": ["ios", "mac", "web"], "maxVersion": "banana" } }
+    },
+    {
+      "id": "2026-11-17-hostile-date-published-missing",
+      "url": "https://yourpods.app/news/#2026-11-17-hostile-date-published-missing",
+      "title": "Hostile: no date_published",
+      "content_text": "date_published is only displayed. Keep the item and show it without a date."
+    },
+    {
+      "id": "2026-11-16-hostile-date-published-not-a-string",
+      "url": "https://yourpods.app/news/#2026-11-16-hostile-date-published-not-a-string",
+      "title": "Hostile: date_published is a number",
+      "content_text": "date_published is only displayed. Keep the item and show it without a date.",
+      "date_published": 20261116
+    }
+  ]
+}

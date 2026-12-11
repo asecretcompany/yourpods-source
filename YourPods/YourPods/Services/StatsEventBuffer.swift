@@ -62,9 +62,28 @@ actor StatsEventBuffer {
 
     /// Appends a new event to the buffer.
     /// If the buffer reaches `bufferLimit`, triggers an automatic flush.
+    ///
+    /// The buffer is bounded here as well as in `restore(_:)`, because the
+    /// auto-flush below is not a guarantee that anything drains:
+    /// `PlayerManager.flushStatsIfAuthenticated` returns immediately unless the
+    /// active sync client is a `YourPodsProClient`. On Vault Mode, on gPodder
+    /// accounts, and in any signed-out state, `record` is still called on every
+    /// pause / seek / skip / episode change but nothing ever empties `_pending`,
+    /// so without a cap it grew for the entire life of the process.
+    ///
+    /// The cap runs BEFORE the flush trigger and leaves the count at exactly
+    /// `bufferLimit`, so the `>= bufferLimit` trigger still fires — capping must
+    /// never mask a flush that would otherwise happen. Oldest events are dropped,
+    /// and the drop is logged.
     func record(_ event: ProStatsEvent) {
         _pending.append(event)
         logger.debug("Recorded \(event.eventType.rawValue) event — \(self._pending.count) pending")
+
+        if _pending.count > Self.bufferLimit {
+            let dropped = _pending.count - Self.bufferLimit
+            _pending.removeFirst(dropped)
+            logger.warning("Buffer holding at the \(Self.bufferLimit)-event cap — dropped \(dropped) oldest event(s); nothing is draining the buffer")
+        }
 
         if _pending.count >= Self.bufferLimit {
             logger.info("Buffer limit (\(Self.bufferLimit)) reached — triggering auto-flush")
@@ -106,10 +125,53 @@ actor StatsEventBuffer {
 
     /// Re-enqueues events after a failed upload so they aren't lost.
     /// Prepends the failed events so they are uploaded first on the next sync.
+    ///
+    /// Capped at `bufferLimit`. An endpoint that fails *every* time — which the
+    /// stats endpoint did for the whole life of the snake_case wire-format bug —
+    /// otherwise makes flush→fail→restore grow `_pending` without bound for the
+    /// lifetime of the process. The OLDEST events are dropped: the newest are the
+    /// ones the user just generated, and the oldest are the ones that have already
+    /// failed the most times. The drop is logged, never silent.
     func restore(_ events: [ProStatsEvent]) {
         guard !events.isEmpty else { return }
-        _pending = events + _pending
-        logger.warning("Restored \(events.count) events after upload failure — \(self._pending.count) total pending")
+        let combined = events + _pending
+        guard combined.count > Self.bufferLimit else {
+            _pending = combined
+            logger.warning("Restored \(events.count) events after upload failure — \(self._pending.count) total pending")
+            return
+        }
+        let dropped = combined.count - Self.bufferLimit
+        _pending = Array(combined.suffix(Self.bufferLimit))
+        logger.warning("Restored \(events.count) events after upload failure — dropped \(dropped) oldest to hold the \(Self.bufferLimit)-event cap; \(self._pending.count) pending")
+    }
+
+    /// Flushes the pending batch through `push` and settles the outcome — the one
+    /// place every stats upload goes through, so no call site can settle it differently.
+    ///
+    /// - success: the batch is gone.
+    /// - permanent rejection (`YourPodsProError.isPermanentRejection`, e.g. 400 "no
+    ///   valid events"): the batch is DROPPED. Restoring it re-POSTed the same batch
+    ///   every ~30s forever, hundreds of times a day for a single account. Batches
+    ///   never exceed `bufferLimit` (~20 KB), far under the
+    ///   server's 1 MB body cap, so a 400 here is never "too big".
+    /// - anything else (5xx, 429, 408, auth, network, cancel): restored for next time.
+    ///
+    /// Returns true when a batch was uploaded.
+    func upload(via push: ([ProStatsEvent]) async throws -> Void) async -> Bool {
+        let events = flush()
+        guard !events.isEmpty else { return false }
+        do {
+            try await push(events)
+            logger.info("Uploaded \(events.count) stats events")
+            return true
+        } catch where YourPodsProError.isPermanentRejection(error) {
+            logger.error("Stats upload permanently rejected — dropping \(events.count) events: \(error.localizedDescription)")
+            return false
+        } catch {
+            logger.error("Stats upload failed — restoring \(events.count) events: \(error.localizedDescription)")
+            restore(events)
+            return false
+        }
     }
 
     // MARK: - Periodic Flush Timer

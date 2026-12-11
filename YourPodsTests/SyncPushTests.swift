@@ -16,8 +16,8 @@ final class SyncPushTests: XCTestCase {
     private var manager: PodcastManager!
     private let testProfileId = "test-profile-sync-push"
     
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         clearTestDefaults()
         
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -28,12 +28,12 @@ final class SyncPushTests: XCTestCase {
         manager = PodcastManager(modelContext: context)
     }
     
-    override func tearDown() {
+    override func tearDown() async throws {
         clearTestDefaults()
         manager = nil
         context = nil
         container = nil
-        super.tearDown()
+        try await super.tearDown()
     }
     
     private func clearTestDefaults() {
@@ -43,6 +43,7 @@ final class SyncPushTests: XCTestCase {
             "lastSubscriptionSync_\(testProfileId)",
             "lastEpisodeActionSync_\(testProfileId)",
             "pendingSubscriptionAdds_\(testProfileId)",
+            "pendingSubscriptionFetches_\(testProfileId)",
             "pendingSubscriptionRemovals_\(testProfileId)",
             "episodeActionMap",
             "serverProfiles",
@@ -137,21 +138,6 @@ final class SyncPushTests: XCTestCase {
                       "Nothing to push when there are no pending adds")
     }
     
-    // MARK: - Bug 2: Force Push must include subscription sync
-    
-    /// Compile-time verification that forcePushToServer exists and includes
-    /// subscription sync (not just episode actions). If the method signature
-    /// changes or is removed, this test will fail to compile.
-    func test_forcePushToServer_methodExists() {
-        // This test verifies the method signature exists.
-        // The actual method needs a GPodderClient to execute, but verifying
-        // the signature compiles confirms the fix is in place.
-        let _: () async -> [SyncConflict] = {
-            return await self.manager.forcePushToServer()
-        }
-        // If this compiles, forcePushToServer() exists on PodcastManager
-    }
-    
     // MARK: - Bug 3: refreshAndSync must include subscription sync
     
     /// refreshAndSync should call syncSubscriptions() so that the
@@ -187,37 +173,4 @@ final class SyncPushTests: XCTestCase {
                        "Subscriptions must survive refreshAndSync in Vault mode")
     }
     
-    /// Verify that refreshAndSync includes subscription sync by checking
-    /// that it calls syncSubscriptions (which sets lastSubscriptionSync).
-    /// Without a GPodder client, syncSubscriptions is a no-op.
-    /// With a client, it would hit the server — but we can verify the
-    /// call path exists by checking that the code compiles and the
-    /// subscription sync infrastructure is integrated.
-    ///
-    /// This is a regression test for the bug where refreshAndSync only
-    /// called refreshAllFeeds() + syncEpisodeActions() — omitting
-    /// syncSubscriptions() entirely.
-    func test_refreshAndSync_includesSubscriptionSync_compiletime() {
-        // This test documents the contract: refreshAndSync must trigger
-        // subscription sync. We verify by confirming that syncSubscriptions
-        // is reachable from refreshAndSync at the type level.
-        
-        // Verify syncSubscriptions exists and returns URLRewriteConflicts
-        let _: () async throws -> [URLRewriteConflict] = {
-            return try await self.manager.syncSubscriptions()
-        }
-        
-        // Verify refreshAndSync exists with proper signature
-        let _: (PlayerManager, DownloadManager, SettingsManager, SyncStrategy) async -> [SyncConflict] = { pm, dm, sm, strategy in
-            return await self.manager.refreshAndSync(
-                playerManager: pm,
-                downloadManager: dm,
-                settingsManager: sm,
-                strategy: strategy
-            )
-        }
-        
-        // Both methods exist and are callable — the implementation fix
-        // wires syncSubscriptions into refreshAndSync's code path.
-    }
 }

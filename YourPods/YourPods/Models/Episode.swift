@@ -21,6 +21,8 @@ final class Episode {
     var transcriptType: String?
     /// Inline Podlove Simple Chapters, serialized as JSON for persistence
     var chaptersJSON: String?
+    /// `<podcast:person>` credits on this item, as `FeedPerson.encode` JSON. Local only: never synced.
+    var personsJSON: String?
     
     // MARK: - Apple itunes: 1.x / Podcasting 2.0 metadata
     
@@ -54,6 +56,11 @@ final class Episode {
     /// but retained if the user has downloads or playback progress.
     var isStale: Bool = false
     
+    /// Local-only work recorded atomically with a newly discovered RSS episode.
+    /// Existing stores migrate these optional fields to nil, so the historic library is never replayed.
+    var pendingDiscoveryOwnerKey: String?
+    var pendingDiscoveryData: Data?
+
     /// Relationship to parent podcast
     var podcast: Podcast?
     

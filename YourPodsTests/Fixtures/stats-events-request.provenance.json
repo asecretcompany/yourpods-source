@@ -1,0 +1,7 @@
+{
+  "fixture": "stats-events-request.json",
+  "source": "yourpods-pro commit 4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd docs/sync-contract/fixtures/stats-events-request.json, vendored with its descriptive text shortened for this repository (sha256 14f0111449c4f8c4d49a004f94f51fb7310710af2a2f9b6e4f67978661f7fcfd, 3021 bytes)",
+  "server_main_commit_checked": "4f8557ad365fbee2cc8be4d8de2c4d0ec57482cd",
+  "server_commit_that_last_changed_the_fixture": "6f4f66b41d43a8493e0d35a8295f14863c345c1a",
+  "used_by": "ServerRequestFixtureTests.test_statsEventsRequest_everyCanonicalKeyIsSent_andNothingBeyondActuallyPlayed"
+}

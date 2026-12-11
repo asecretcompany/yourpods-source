@@ -1,0 +1,8 @@
+{
+  "fixture": "list-put-request.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/list-put-request.json at cef02bf13a62b955b2681401d3ae26ca1e6baaa5, vendored byte for byte (sha256 68c99aa0b9b7e9e001447343a0d0da66533f9e8761c33d836b4c751620b1f076, 7425 bytes)",
+  "server_main_commit_checked": "cef02bf13a62b955b2681401d3ae26ca1e6baaa5",
+  "server_commit_that_last_changed_the_fixture": "c9acefd3452c8d3112f85d3a755fe4e9955dde25",
+  "server_commit_that_added_the_fixture": "f0ee49a4c30e8b31858b02f943f1d42aefa2a2b4",
+  "used_by": "SavedListFixtureWireTests (test_putCreate_sendsTheFixturesCanonical, test_putRename_sendsCanonicalRename_withoutItems, test_put201_isCreated_withRefusedAndMerged, test_put200_isNotCreated, test_errorMapping_table): the real putList(id:name:clientUpdatedAt:items:) body equals canonical / canonicalRename exactly (clientUpdatedAt as an instant), sent to the fixture's endpoint and never legacySnake; createdMerged, replayedCreate and renamed decode; listDeleted, listLimit, invalidName, invalidItem and invalidItemNoId map to SavedListWireError"
+}

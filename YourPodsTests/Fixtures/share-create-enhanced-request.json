@@ -1,0 +1,88 @@
+{
+  "endpoint": "POST /api/yourpods/share/create",
+  "contract": "SYNC_CONTRACT.md §5",
+  "note": "An enhanced episode share: the same plain episode share (or moment share, canonicalClip) with one added field, enhanced: true, asking that the link's page also show the episode's Ultra results. enhanced is a bool, optional, default false; an old client that never sends it is answered as before, plus enhanced: false. It is honoured only for kind 'episode', from a request that carries the Firebase Bearer token and NOT the X-Firebase-AppCheck header (a request with the header has no user, so it is never enhanced, except for a showcase podcast below), whose account has the Ultra flag on, has unlocked that episode (the unlock's own, not a showcase's), and whose episode is ready, with a slot left. The limit is 3 distinct episodes per allowance period, counted per episode and not per link: sharing an episode again, or a moment or topic of it, uses no slot. Anything short of that is NOT an error: the answer is 200 with a plain link and enhanced: false, and enhancedReason says why (limit_reached, not_unlocked, not_ready or not_ultra; not_unlocked also answers an episode of a podcast on the publisher opt-out list); a client must show the sharer the plain link it was given. enhancedReason is present only when enhanced: true was sent and not granted, and never for a kind other than 'episode'. enhancedLeft is the number of episodes the account can still enhance this allowance period, after this request (limit_reached always carries 0), and is present only when the launch switch is open, the share is of kind 'episode', the request carries the Firebase Bearer token and no App Check header, and that account's Ultra flag is on: so it is absent on not_ultra, on a podcast share and on any App Check request (share-create-enhanced-response.json pins each case). An episode share of a showcase podcast (§10.10) is answered enhanced: true for every request, whoever sends it and whether or not it asks, with no slot used and no user needed (its page shows the Ultra section whenever the episode has ready results, decided each time the page is opened); enhancedLeft is still reported when a signed-in request is from an Ultra account. The whole feature is behind a launch switch kept by hand (ultra_settings.enhanced_share_open): while it is off every answer is just shareId, shareUrl and enhanced: false, and enhanced in the request is ignored. This endpoint decodes with encoding/json alone, so it reads only these camelCase keys: the file has no legacySnake and is not in the casing guard. The shareId in each answer is a placeholder: the server mints ten characters of a-z, A-Z and 0-9 today, which is not a contract promise (treat it as opaque). The episode and moment are those of queue-sync-clips-request.json.",
+  "canonical": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "startSec": 300,
+    "enhanced": true
+  },
+  "canonicalClip": {
+    "kind": "episode",
+    "podcastUrl": "https://feeds.example.com/the-long-road.xml",
+    "episodeUrl": "https://cdn.example.com/412.mp3",
+    "episodeGuid": "ep-412",
+    "startSec": 300,
+    "clipId": "ultra-moment:3b9e5c1a-72d4-4f08-8a6e-1c4d9b0f2e57",
+    "enhanced": true
+  },
+  "responses": {
+    "granted": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": true,
+        "enhancedLeft": 2
+      }
+    },
+    "limitReached": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "limit_reached",
+        "enhancedLeft": 0
+      }
+    },
+    "notUltra": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_ultra"
+      }
+    },
+    "notUnlocked": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_unlocked",
+        "enhancedLeft": 3
+      }
+    },
+    "notReady": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false,
+        "enhancedReason": "not_ready",
+        "enhancedLeft": 3
+      }
+    },
+    "plain": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": false
+      }
+    },
+    "showcase": {
+      "status": 200,
+      "body": {
+        "shareId": "qZ7mK3vR9t",
+        "shareUrl": "https://share.yourpods.app/s/qZ7mK3vR9t",
+        "enhanced": true
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "fixture": "share-create-enhanced-response.json",
+  "source": "yourpods-pro origin/main docs/sync-contract/fixtures/share-create-enhanced-response.json at 5f4cae3c0562e68d1611205c01ebb2ba554023bf, vendored with its descriptive text shortened for this repository (sha256 702162adb1c36ba9a67ea9c2cf781d29d84812c1bb1da8f00622047627517a2c, 4095 bytes)",
+  "server_main_commit_checked": "5f4cae3c0562e68d1611205c01ebb2ba554023bf",
+  "server_commit_that_last_changed_the_fixture": "b8767ead663d77f71bfe28439ae2cd896ceb52ef",
+  "server_commit_that_added_the_fixture": "15da0875b7fea00abf12fe62070ec506460d36d4",
+  "used_by": "ShareClientTests (each of the ten answers through the real ShareClient.createEnhancedShare)"
+}

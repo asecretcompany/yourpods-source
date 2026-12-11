@@ -96,8 +96,41 @@ final class ProStatsActivityListTests: XCTestCase {
     /// and gPodder/Nextcloud behavior.
     func test_navigationTitle_isEpisodeActivity() {
         XCTAssertEqual(
-            ProStatsView.navigationTitleText, "Episode Activity",
+            ProStatsView.navigationTitleText.key, "Episode Activity",
             "Navigation title must be 'Episode Activity' to match settings row and gPodder behavior"
         )
+    }
+
+    // MARK: - Localized labels (VIEWB-9, VIEWA-8)
+
+    /// A file under YourPods/YourPods, read from disk.
+    private func appSource(_ relative: String) throws -> String {
+        try String(contentsOf: SourceScanning.repoRoot().appendingPathComponent("YourPods/YourPods/\(relative)"),
+                   encoding: .utf8)
+    }
+
+    /// The languages a key of the app catalog is translated into.
+    private func catalogLocales(_ key: String) throws -> Set<String> {
+        let strings = LocalizationCatalogFixture.strings(
+            in: try LocalizationCatalogFixture.load("YourPods/YourPods/Localizable.xcstrings"))
+        return Set((((strings[key] as? [String: Any])?["localizations"]) as? [String: Any] ?? [:]).keys)
+    }
+
+    func test_statsLabelKeys_areTranslatedInEveryLanguage() throws {
+        for key in ["activity.sort.recent", "activity.sort.byPodcast", "stats.period.week", "stats.period.month",
+                    "stats.period.year", "stats.period.allTime", "stats.card.listenTime", "stats.card.streak",
+                    "stats.skips.total", "stats.skips.manual", "stats.skips.auto", "stats.skips.chapter", "stats.streak.days"] {
+            XCTAssertTrue(Set(["de", "es", "fr", "it", "nl"]).isSubset(of: try catalogLocales(key)), key)
+        }
+    }
+
+    func test_statsScreens_passNoStringToAVerbatimLabel() throws {
+        let pro = try appSource("Views/ProStatsView.swift")
+        // The old call-site shapes; the GREEN's own `defaultValue: "\(n) days"` must not trip the guard.
+        for banned in ["Text(order.rawValue)", "var label: String {", "let title: String", "let label: String",
+                       "static let navigationTitleText = \"", "value: \"\\(resp.streak ?? 0) days\"", "m \\(s)s\""] {
+            XCTAssertFalse(pro.contains(banned), "ProStatsView: \(banned)")
+        }
+        XCTAssertFalse(try appSource("Views/EpisodeActivityView.swift").contains("Text(order.rawValue)"))
     }
 }

@@ -1,0 +1,9 @@
+{
+  "queueVersion": 8,
+  "added": 1,
+  "alreadyThere": 1,
+  "locked": 2,
+  "full": 0,
+  "lockedItemIds": ["9c2b7d41-6e5f-4a38-b0c9-d8e7f6a5b4c3", "e4d3c2b1-a098-4765-8432-1fedcba09876"],
+  "fullItemIds": []
+}
